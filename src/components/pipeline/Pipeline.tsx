@@ -360,7 +360,7 @@ export function Pipeline(props: {
             </thead>
             <tbody>
               {sorted.map((d) => (
-                <DealRow key={d.id} d={d} drive={drive(d)} customOrigin={origin.isCustom} me={props.currentUser} selected={d.id === openId} onOpen={() => setOpenId(d.id)} onStatus={(s) => patchDeal(d.id, { status: s })} />
+                <DealRow key={d.id} d={d} drive={drive(d)} customOrigin={origin.isCustom} me={props.currentUser} selected={d.id === openId} onOpen={() => setOpenId(d.id)} team={team} onStatus={(s) => patchDeal(d.id, { status: s })} onAssign={async (name) => { const r = await patchDeal(d.id, { assignedTo: name, ifAssignedTo: d.assignedTo }); if (typeof r === "string") window.alert(r); }} />
               ))}
             </tbody>
           </table>
@@ -441,7 +441,8 @@ function Th({ children, onClick, active, dir, right, className }: { children: Re
   );
 }
 
-function DealRow({ d, drive, customOrigin, me, selected, onOpen, onStatus }: { d: DealDTO; drive: DriveView; customOrigin: boolean; me: string; selected: boolean; onOpen: () => void; onStatus: (s: string) => void }) {
+function DealRow({ d, drive, customOrigin, me, team, selected, onOpen, onStatus, onAssign }: { d: DealDTO; drive: DriveView; customOrigin: boolean; me: string; team: TeamMemberLite[]; selected: boolean; onOpen: () => void; onStatus: (s: string) => void; onAssign: (name: string | null) => void }) {
+  const assignNames = [...new Set([...team.map((m) => m.name), ...(d.assignedTo ? [d.assignedTo] : [])])].sort();
   const margin = ebitdaMargin(d.revenue, d.ebitda);
   const mult = multiple(d.askingPrice, d.ebitda);
   const rel = relativeDay(d.dateAdded);
@@ -514,7 +515,19 @@ function DealRow({ d, drive, customOrigin, me, selected, onOpen, onStatus }: { d
         {d.status === "Passed" && d.passReason && <div className="mt-1 text-[10.5px] leading-tight text-faint">{d.passReason}</div>}
         <div className={cx("mt-1.5 flex items-center gap-1 text-[11px]", d.assignedTo ? (d.assignedTo === me ? "font-medium text-gold-deep" : "text-ink-2") : "text-faint")} title={d.assignedAt ? `Assigned ${new Date(d.assignedAt).toLocaleString()}` : undefined}>
           <UserRound size={11} />
-          <span className="truncate">{d.assignedTo ? (d.assignedTo === me ? "You" : d.assignedTo) : "Unassigned"}</span>
+          <select
+            value={d.assignedTo ?? ""}
+            onChange={(e) => onAssign(e.target.value || null)}
+            aria-label="Assigned to"
+            className="min-w-0 max-w-[130px] cursor-pointer truncate rounded border border-transparent bg-transparent py-0.5 pr-1 text-[11px] outline-none hover:border-line focus:border-gold"
+          >
+            <option value="">Unassigned</option>
+            {assignNames.map((n) => (
+              <option key={n} value={n}>
+                {n === me ? `${n} (you)` : n}
+              </option>
+            ))}
+          </select>
         </div>
       </td>
     </tr>
