@@ -1,0 +1,171 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  /// Vercel: use the pooled connection string (Neon/Supabase/Vercel Postgres) — see README
+  url      = env("DATABASE_URL")
+}
+
+/// Deal platforms, brokers and directories from deal_sourcing_tracker.csv + "LCP_ Tools & Resources Sean.pdf"
+model Source {
+  id              String    @id @default(cuid())
+  name            String    @unique
+  category        String
+  url             String?
+  loginEmail      String?
+  password        String?
+  credentialNote  String?
+  regionFocus     String?
+  originalFit     String? /// "Fit for LCP Mandate" as written in the CSV
+  fitTier         String /// 2026 re-classification
+  feedTier        String /// Daily Core Feed | Weekly Broad Sweep | Directory Only | Out of Mandate
+  fitRationale    String? /// why the 2026 tier was assigned
+  isGated         Boolean   @default(false)
+  notes           String?
+  existingContact String?
+  inPdf           Boolean   @default(false)
+  inCsv           Boolean   @default(true)
+  scraperKey      String? /// key into src/lib/scrapers registry
+  lastScrapedAt   DateTime?
+  lastScrapeOk    Boolean?
+  lastScrapeNote  String?
+  deals           Deal[]
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+}
+
+model BrokerContact {
+  id                   String   @id @default(cuid())
+  name                 String
+  firm                 String
+  title                String?
+  workPhone            String?
+  directPhone          String?
+  email                String?
+  notes                String?
+  existingRelationship Boolean  @default(false)
+  deals                Deal[]
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@unique([name, firm])
+}
+
+model Deal {
+  id             String         @id @default(cuid())
+  title          String
+  summary        String?
+  sector         String? /// Healthcare | Professional Services | Home Services | Transportation & Logistics | Other
+  subVertical    String?
+  rawText        String?
+
+  sourceId       String?
+  source         Source?        @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  sourcePlatform String?
+  listingUrl     String?        @unique
+
+  revenue        Float?
+  ebitda         Float?
+  cashFlow       Float?
+  askingPrice    Float?
+
+  address        String?
+  city           String?
+  state          String?
+  zip            String?
+  locationText   String?
+  lat            Float?
+  lng            Float?
+  driveMinutes   Float?
+  driveMiles     Float?
+  driveMethod    String? /// google | osrm | estimate
+  driveError     String?
+
+  brokerFirm     String?
+  contactName    String?
+  workPhone      String?
+  directPhone    String?
+  email          String?
+  contactId      String?
+  contact        BrokerContact? @relation(fields: [contactId], references: [id], onDelete: SetNull)
+
+  status         String         @default("New") /// New | Reviewing | NDA Sent | CIM Received | Passed
+  passReason     String?
+  notes          String?
+  /// Team member who owns broker outreach (null = Unassigned) — prevents duplicate outreach across time zones
+  assignedTo     String?
+  assignedAt     DateTime?
+  activity       DealActivity[]
+
+  fitBadge       String         @default("Partial Fit") /// Strong Fit | Partial Fit | Out of Box
+  sizeFit        String? /// pass | fail | unknown
+  geoFit         String?
+  sectorFit      String?
+  fitReasons     String? /// JSON string[]
+
+  /// Available | Accepted Offer | Under Contract | Sold — detected from the listing card, editable
+  listingStatus  String         @default("Available")
+  dedupeKey      String?
+  origin         String         @default("manual") /// seed | scrape | import | manual
+  dateAdded      DateTime       @default(now())
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  @@index([dedupeKey])
+  @@index([dateAdded])
+  @@index([fitBadge])
+  @@index([assignedTo])
+}
+
+/// Timestamped, append-only activity log per deal (notes, calls, status / assignment changes).
+model DealActivity {
+  id        String   @id @default(cuid())
+  dealId    String
+  deal      Deal     @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  author    String /// display name entered at sign-in
+  kind      String   @default("note") /// note | call | email | status | assignment | listing | system
+  body      String
+  createdAt DateTime @default(now())
+
+  @@index([dealId, createdAt])
+}
+
+/// Editable roster for the "Assigned to" dropdown.
+model TeamMember {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  timezone  String?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+}
+
+model RefreshLog {
+  id               String    @id @default(cuid())
+  trigger          String    @default("manual")
+  status           String    @default("running") /// running | success | partial | failed
+  startedAt        DateTime  @default(now())
+  finishedAt       DateTime?
+  sourcesAttempted Int       @default(0)
+  sourcesSucceeded Int       @default(0)
+  listingsFound    Int       @default(0)
+  newDeals         Int       @default(0)
+  duplicates       Int       @default(0)
+  details          String? /// JSON: per-source results
+  pending          String? /// JSON: source ids still to scrape — refresh runs in resumable serverless steps
+  lockedUntil      DateTime? /// lease so only one serverless step scrapes at a time
+  updatedAt        DateTime  @default(now()) @updatedAt
+}
+
+model GeoCache {
+  query     String   @id
+  lat       Float?
+  lng       Float?
+  createdAt DateTime @default(now())
+}
+
+model AppMeta {
+  key   String @id
+  value String
+}

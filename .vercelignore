@@ -1,0 +1,9 @@
+# Source files with plaintext credentials are only needed to seed (run locally) — never upload them.
+deal_sourcing_tracker.csv
+*.pdf
+prisma/*.db
+prisma/*.db-journal
+.dev.log
+.playwright-mcp
+scripts/probe.ts
+scripts/discover.ts

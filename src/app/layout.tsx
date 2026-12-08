@@ -1,0 +1,27 @@
+import type { Metadata } from "next";
+import { Inter, Newsreader } from "next/font/google";
+import { Sidebar } from "@/components/Sidebar";
+import { currentUser } from "@/lib/session";
+import "./globals.css";
+
+const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
+const newsreader = Newsreader({ subsets: ["latin"], variable: "--font-newsreader", display: "swap", style: ["normal", "italic"] });
+
+export const metadata: Metadata = {
+  title: "LCP Deal Portal",
+  description: "Legacy Capital Partners — internal deal sourcing & pipeline intelligence",
+};
+
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const user = await currentUser();
+  return (
+    <html lang="en" className={`${inter.variable} ${newsreader.variable}`}>
+      <body className="font-sans text-[13px] leading-5">
+        <div className="flex min-h-screen">
+          <Sidebar user={user} />
+          <main className="min-w-0 flex-1">{children}</main>
+        </div>
+      </body>
+    </html>
+  );
+}

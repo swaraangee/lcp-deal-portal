@@ -1,0 +1,80 @@
+import { prisma } from "@/lib/db";
+import { PageHeader, Chip } from "@/components/ui";
+import { cx, fmtDateTime } from "@/lib/format";
+import type { SourceRunResult } from "@/lib/types";
+
+export const dynamic = "force-dynamic";
+
+function duration(a: Date, b: Date | null) {
+  if (!b) return "running…";
+  const s = Math.round((b.getTime() - a.getTime()) / 1000);
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
+}
+
+export default async function LogsPage() {
+  const [logs, meta] = await Promise.all([prisma.refreshLog.findMany({ orderBy: { startedAt: "desc" }, take: 50 }), prisma.appMeta.findUnique({ where: { key: "lastRefreshed" } })]);
+  return (
+    <div>
+      <PageHeader
+        title="Refresh Logs"
+        subtitle={<span className="num">Every &quot;Refresh Deal Feed&quot; run, per-source results, and dedupe counts · Last refreshed {meta ? fmtDateTime(meta.value) : "never"}</span>}
+      />
+      <div className="space-y-3 px-7 py-5">
+        {logs.length === 0 && (
+          <div className="rounded-lg border border-line bg-white px-6 py-14 text-center">
+            <div className="font-serif text-[18px] text-ink">No refresh runs yet</div>
+            <div className="mt-1 text-[12px] text-muted">Click “Refresh Deal Feed” on the Deal Pipeline to scrape the public listing pages.</div>
+          </div>
+        )}
+        {logs.map((l) => {
+          const details: SourceRunResult[] = l.details ? JSON.parse(l.details) : [];
+          return (
+            <details key={l.id} className="group rounded-lg border border-line bg-white" open={l === logs[0]}>
+              <summary className="flex cursor-pointer list-none items-center gap-4 px-4 py-3">
+                <Chip tone={l.status === "success" ? "pos" : l.status === "running" ? "gold" : l.status === "partial" ? "default" : "neg"}>{l.status}</Chip>
+                <span className="num text-[13px] font-medium text-ink">{fmtDateTime(l.startedAt)}</span>
+                <span className="num text-[12px] text-muted">
+                  {l.sourcesSucceeded}/{l.sourcesAttempted} sources · {l.listingsFound} listings · <b className="font-medium text-ink">{l.newDeals} new</b> · {l.duplicates} duplicates · {duration(l.startedAt, l.finishedAt)}
+                </span>
+                <span className="ml-auto text-[11px] text-faint group-open:hidden">Show sources ▾</span>
+              </summary>
+              <div className="border-t border-line">
+                <table className="w-full border-collapse text-left">
+                  <thead>
+                    <tr className="bg-alabaster text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted">
+                      <th className="px-4 py-2">Source</th>
+                      <th className="px-3 py-2">Method</th>
+                      <th className="px-3 py-2 text-right">Listings</th>
+                      <th className="px-3 py-2 text-right">New</th>
+                      <th className="px-3 py-2 text-right">Dupes</th>
+                      <th className="px-3 py-2">Result</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {details.map((d) => (
+                      <tr key={d.source} className="border-t border-line-2 align-top">
+                        <td className="px-4 py-2 text-[12px]">
+                          <div className="font-medium text-ink-2">{d.source}</div>
+                          {d.url && <a href={d.url} target="_blank" rel="noreferrer" className="block max-w-[340px] truncate text-[11px] text-faint hover:text-gold-deep">{d.url}</a>}
+                        </td>
+                        <td className="px-3 py-2 text-[12px] text-muted">{d.method}</td>
+                        <td className="num px-3 py-2 text-right text-[12px]">{d.listingsFound}</td>
+                        <td className={cx("num px-3 py-2 text-right text-[12px]", d.newDeals ? "font-medium text-gold-deep" : "text-muted")}>{d.newDeals}</td>
+                        <td className="num px-3 py-2 text-right text-[12px] text-muted">{d.duplicates}</td>
+                        <td className="px-3 py-2 text-[12px]">
+                          {d.ok && !d.error ? <span className="text-pos">OK</span> : <span className={d.ok ? "text-muted" : "text-neg"}>{d.error ?? "Failed"}</span>}
+                          {d.newTitles && d.newTitles.length > 0 && <div className="mt-0.5 line-clamp-2 text-[11px] text-faint">{d.newTitles.join(" · ")}</div>}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {details.length === 0 && <div className="px-4 py-3 text-[12px] text-muted">No source results recorded yet.</div>}
+              </div>
+            </details>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

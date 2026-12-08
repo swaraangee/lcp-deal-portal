@@ -1,0 +1,22 @@
+# dependencies / build
+node_modules
+.next
+*.tsbuildinfo
+next-env.d.ts
+
+# secrets — never commit (.env.example IS committed)
+.env
+.env.*
+!.env.example
+
+# local databases
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# local tooling / OS noise
+.dev.log
+.playwright-mcp
+.vercel
+.DS_Store

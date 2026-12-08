@@ -1,0 +1,325 @@
+/** "Refresh Deal Feed" orchestrator. Server-only. */
+import { prisma } from "./db";
+import { classifySector, scoreDeal } from "./criteria";
+import { createDeal, findDuplicate } from "./deals";
+import { summarize } from "./parse";
+import { robotsAllows } from "./robots";
+import { extractDetail, extractListingLinks, extractListings, listingFromDetailPage, loadPage, SCRAPERS, ScrapeContext, type ScrapedListing, type ScraperConfig } from "./scrapers";
+import { domainOf, platformName } from "./sources";
+import type { SourceRunResult } from "./types";
+
+/**
+ * Serverless-safe design (Vercel): a refresh is a RefreshLog row holding the queue of pending source ids.
+ * Each call to runStep() scrapes sources until its time budget is spent, persists progress, and returns —
+ * no work is left running after the response. The client (or cron) calls runStep() again until done.
+ * A DB lease (lockedUntil) guarantees only one step scrapes at a time, even if two teammates click Refresh.
+ */
+const STALE_MS = 15 * 60_000; // a running log untouched this long is considered abandoned
+const SOURCE_CONCURRENCY = 3;
+export const STEP_BUDGET_MS = Number(process.env.REFRESH_STEP_BUDGET_MS ?? 25_000); // start no new source after this (60 s limit incl. overrun)
+const HARD_EXTRA_MS = 12_000; // a source still running at budget+extra is re-queued and resumed next step
+
+export interface RefreshSnapshot {
+  id: string;
+  status: string;
+  sourcesAttempted: number;
+  sourcesSucceeded: number;
+  totalSources: number;
+  remaining: number;
+  listingsFound: number;
+  newDeals: number;
+  duplicates: number;
+  startedAt: string;
+  finishedAt: string | null;
+  busy?: boolean;
+  details: SourceRunResult[];
+}
+
+export async function snapshot(logId: string, busy = false): Promise<RefreshSnapshot | null> {
+  const log = await prisma.refreshLog.findUnique({ where: { id: logId } });
+  if (!log) return null;
+  const details: SourceRunResult[] = log.details ? JSON.parse(log.details) : [];
+  const pendingIds: string[] = log.pending ? JSON.parse(log.pending) : [];
+  // a re-queued source is both in details and pending — count each source once
+  const pendingNames = pendingIds.length ? (await prisma.source.findMany({ where: { id: { in: pendingIds } }, select: { name: true } })).map((s) => s.name) : [];
+  const remaining = pendingNames.length;
+  const totalSources = new Set([...details.map((d) => d.source), ...pendingNames]).size;
+  return {
+    id: log.id, status: log.status, sourcesAttempted: log.sourcesAttempted, sourcesSucceeded: log.sourcesSucceeded,
+    totalSources, remaining, listingsFound: log.listingsFound, newDeals: log.newDeals, duplicates: log.duplicates,
+    startedAt: log.startedAt.toISOString(), finishedAt: log.finishedAt?.toISOString() ?? null, busy, details,
+  };
+}
+
+/** Starts a refresh, or resumes the one already in progress (e.g. a teammate's, or one interrupted by a closed tab). */
+export async function startRefresh(trigger = "manual"): Promise<{ logId: string; resumed: boolean }> {
+  const running = await prisma.refreshLog.findFirst({ where: { status: "running", updatedAt: { gt: new Date(Date.now() - STALE_MS) } }, orderBy: { startedAt: "desc" } });
+  if (running) return { logId: running.id, resumed: true };
+  await prisma.refreshLog.updateMany({ where: { status: "running" }, data: { status: "failed", finishedAt: new Date(), lockedUntil: null } });
+  const sources = await prisma.source.findMany({ where: { scraperKey: { not: null } }, select: { id: true }, orderBy: { name: "asc" } });
+  const log = await prisma.refreshLog.create({ data: { trigger, pending: JSON.stringify(sources.map((s) => s.id)), details: "[]" } });
+  return { logId: log.id, resumed: false };
+}
+
+type KnownFirms = { name: string; domain: string | null }[];
+
+/** Listings that are Out of Box on size or sector no matter where they are — skip the slow enrichment. */
+function clearlyOutOfMandate(l: ScrapedListing) {
+  const s = scoreDeal(l);
+  return s.fitBadge === "Out of Box" && (s.sizeFit === "fail" || s.sectorFit === "fail");
+}
+
+async function collectListings(ctx: ScrapeContext, cfg: ScraperConfig, urls: string[], knownFirms: KnownFirms, r: SourceRunResult): Promise<ScrapedListing[]> {
+  const all: ScrapedListing[] = [];
+  const errors: string[] = [];
+  let okPages = 0;
+  for (const url of urls) {
+    if (!(await robotsAllows(url))) {
+      errors.push(`${url} disallowed by robots.txt`);
+      continue;
+    }
+    try {
+      const { html, method } = await loadPage(ctx, url, cfg.playwright);
+      if (r.method !== "playwright") r.method = method;
+      let listings: ScrapedListing[] = [];
+      if (cfg.followLinks) {
+        for (const link of extractListingLinks(html, url, cfg.followLinks).slice(0, 12)) {
+          if (!(await robotsAllows(link))) continue;
+          try {
+            const page = await loadPage(ctx, link, cfg.playwright === "always" ? "always" : "never");
+            const one = listingFromDetailPage(page.html, link, knownFirms);
+            if (one) listings.push(one);
+          } catch {
+            /* skip unreachable listing page */
+          }
+        }
+      } else {
+        listings = extractListings(html, url, cfg, knownFirms);
+      }
+      if (!listings.length && !cfg.followLinks && method === "http" && cfg.playwright === "fallback" && !ctx.playwrightEnabled) {
+        errors.push("Listings render with JavaScript — needs a headless browser; run `npm run refresh:local` to include this source");
+      }
+      // JS-rendered grid came back empty over HTTP → render it
+      if (!listings.length && !cfg.followLinks && method === "http" && cfg.playwright === "fallback" && ctx.playwrightEnabled) {
+        try {
+          listings = extractListings(await ctx.render(url), url, cfg, knownFirms);
+          r.method = "playwright";
+        } catch {
+          /* keep http result */
+        }
+      }
+      okPages++;
+      all.push(...listings);
+    } catch (e) {
+      errors.push(`${urls.length > 1 ? `${url}: ` : ""}${(e as Error).message.slice(0, 200)}`);
+    }
+  }
+  if (!okPages && errors.length) throw new Error(errors.join(" · "));
+  if (errors.length) r.error = `Some pages failed: ${errors.join(" · ")}`.slice(0, 400);
+  // same listing can appear on several state pages
+  const seen = new Set<string>();
+  return all.filter((l) => (seen.has(l.listingUrl) ? false : (seen.add(l.listingUrl), true)));
+}
+
+async function runSource(
+  ctx: ScrapeContext,
+  src: { id: string; name: string; url: string | null; scraperKey: string | null },
+  knownFirms: KnownFirms,
+  hardDeadline: number,
+): Promise<SourceRunResult & { incomplete?: boolean }> {
+  const cfg = SCRAPERS[src.scraperKey!];
+  const urls = cfg?.urls ?? [cfg?.url ?? src.url].filter((u): u is string => Boolean(u));
+  const r: SourceRunResult = { source: src.name, url: urls[0] ?? "", ok: false, method: "skipped", listingsFound: 0, newDeals: 0, duplicates: 0, newTitles: [] };
+  if (!cfg || !urls.length) {
+    r.error = !cfg ? `No scraper registered for key "${src.scraperKey}"` : "Source has no URL";
+    return r;
+  }
+  if (urls.length > 1) r.url = `${urls[0]} (+${urls.length - 1} more pages)`;
+  if (cfg.playwright === "always" && !ctx.playwrightEnabled) {
+    r.error = "Needs a headless browser (JavaScript-rendered site) — skipped on serverless. Run `npm run refresh:local` from a laptop to include it.";
+    return r;
+  }
+  try {
+    const listings = await collectListings(ctx, cfg, urls, knownFirms, r);
+    r.listingsFound = listings.length;
+    let detailBudget = cfg.maxDetails ?? 12;
+    for (const l of listings) {
+      if (Date.now() > hardDeadline) {
+        // Out of time on this serverless invocation: re-queue; saved listings are skipped as duplicates next step.
+        return { ...r, ok: true, incomplete: true };
+      }
+      const firmGuess = cfg.marketplace ? l.brokerFirm : cfg.firm;
+      if (await findDuplicate({ ...l, brokerFirm: firmGuess })) {
+        r.duplicates++;
+        continue;
+      }
+      const skipEnrich = clearlyOutOfMandate(l);
+      let merged: ScrapedListing = l;
+      if (!l.syntheticUrl && detailBudget > 0 && !skipEnrich && (await robotsAllows(l.listingUrl))) {
+        detailBudget--;
+        merged = await enrichFromDetail(ctx, l, knownFirms);
+        if (await findDuplicate({ ...merged, brokerFirm: cfg.marketplace ? merged.brokerFirm : cfg.firm })) {
+          r.duplicates++;
+          continue;
+        }
+      }
+      const created = await createDeal({
+        title: merged.title,
+        summary: merged.summary,
+        sector: merged.sector,
+        subVertical: merged.subVertical,
+        rawText: merged.rawText,
+        sourceId: src.id,
+        sourcePlatform: platformName(src.name),
+        listingUrl: merged.listingUrl,
+        revenue: merged.revenue,
+        ebitda: merged.ebitda,
+        cashFlow: merged.cashFlow,
+        askingPrice: merged.askingPrice,
+        address: merged.address,
+        city: merged.city,
+        state: merged.state,
+        zip: merged.zip,
+        locationText: merged.locationText,
+        brokerFirm: cfg.marketplace ? merged.brokerFirm : cfg.firm,
+        contactName: merged.contactName,
+        workPhone: merged.workPhone,
+        directPhone: merged.directPhone,
+        email: merged.email,
+        origin: "scrape",
+        skipDrive: skipEnrich,
+      }).catch((e: unknown) => {
+        // Another step/teammate inserted the same listing a moment earlier → duplicate, not an error
+        if ((e as { code?: string }).code === "P2002") return null;
+        throw e;
+      });
+      if (!created) {
+        r.duplicates++;
+        continue;
+      }
+      r.newDeals++;
+      r.newTitles!.push(merged.title);
+    }
+    r.ok = true;
+    if (!listings.length && !r.error) r.error = "Page loaded but no listing cards with financials were found (layout may have changed or listings are gated).";
+  } catch (e) {
+    r.error = (e as Error).message.slice(0, 400);
+  }
+  return r;
+}
+
+function mergeResult(prev: SourceRunResult | undefined, next: SourceRunResult): SourceRunResult {
+  if (!prev) return next;
+  // a re-queued source ran again: listings it saved last time now count as duplicates
+  const newDeals = prev.newDeals + next.newDeals;
+  const listingsFound = Math.max(prev.listingsFound, next.listingsFound, newDeals); // rotating pages can show different subsets per pass
+  return { ...next, listingsFound, newDeals, duplicates: Math.max(0, listingsFound - newDeals), newTitles: [...(prev.newTitles ?? []), ...(next.newTitles ?? [])] };
+}
+
+/**
+ * Scrapes queued sources until the time budget is used, then persists and returns.
+ * Safe to call concurrently: only the lease holder works; others get a progress snapshot.
+ */
+export async function runStep(logId: string, budgetMs = STEP_BUDGET_MS): Promise<RefreshSnapshot | null> {
+  const now = Date.now();
+  const lease = await prisma.refreshLog.updateMany({
+    where: { id: logId, status: "running", OR: [{ lockedUntil: null }, { lockedUntil: { lt: new Date(now) } }] },
+    data: { lockedUntil: new Date(now + budgetMs + HARD_EXTRA_MS + 30_000) },
+  });
+  if (lease.count === 0) return snapshot(logId, true);
+
+  const log = await prisma.refreshLog.findUniqueOrThrow({ where: { id: logId } });
+  const pending: string[] = log.pending ? JSON.parse(log.pending) : [];
+  const results = new Map<string, SourceRunResult>((log.details ? (JSON.parse(log.details) as SourceRunResult[]) : []).map((r) => [r.source, r]));
+  const sources = new Map((await prisma.source.findMany({ where: { id: { in: pending } } })).map((s) => [s.id, s]));
+  const allSources = await prisma.source.findMany({ select: { name: true, url: true } });
+  const knownFirms = allSources.map((s) => ({ name: platformName(s.name), domain: domainOf(s.url) }));
+  const ctx = new ScrapeContext();
+  const softDeadline = now + budgetMs;
+  const hardDeadline = softDeadline + HARD_EXTRA_MS;
+  const requeue: string[] = [];
+
+  const persist = async (final = false) => {
+    const all = [...results.values()].sort((a, b) => a.source.localeCompare(b.source));
+    const totals = all.reduce((t, r) => ({ found: t.found + r.listingsFound, added: t.added + r.newDeals, dupes: t.dupes + r.duplicates, ok: t.ok + (r.ok ? 1 : 0) }), { found: 0, added: 0, dupes: 0, ok: 0 });
+    const left = [...requeue, ...pending];
+    const done = final && left.length === 0;
+    await prisma.refreshLog.update({
+      where: { id: logId },
+      data: {
+        sourcesAttempted: all.length, sourcesSucceeded: totals.ok, listingsFound: totals.found, newDeals: totals.added, duplicates: totals.dupes,
+        details: JSON.stringify(all), pending: JSON.stringify(left),
+        ...(done ? { status: totals.ok === 0 ? "failed" : all.some((x) => !x.ok) ? "partial" : "success", finishedAt: new Date(), lockedUntil: null } : {}),
+        ...(final && !done ? { lockedUntil: null } : {}),
+      },
+    });
+    if (done) await prisma.appMeta.upsert({ where: { key: "lastRefreshed" }, create: { key: "lastRefreshed", value: new Date().toISOString() }, update: { value: new Date().toISOString() } });
+  };
+
+  const worker = async () => {
+    while (pending.length && Date.now() < softDeadline) {
+      const id = pending.shift()!;
+      const src = sources.get(id);
+      if (!src) continue; // source deleted since the refresh started
+      const r = await runSource(ctx, src, knownFirms, hardDeadline);
+      if (r.incomplete) requeue.push(id);
+      const { incomplete: _i, ...clean } = r;
+      void _i;
+      results.set(src.name, mergeResult(results.get(src.name), clean));
+      if (!r.incomplete) {
+        await prisma.source.update({
+          where: { id: src.id },
+          data: { lastScrapedAt: new Date(), lastScrapeOk: r.ok && r.listingsFound > 0, lastScrapeNote: r.error ?? `${r.listingsFound} listings · ${r.newDeals} new · ${r.duplicates} duplicates (${r.method})` },
+        });
+      }
+      await persist();
+    }
+  };
+  try {
+    await Promise.all(Array.from({ length: SOURCE_CONCURRENCY }, worker));
+  } finally {
+    await ctx.close();
+    await persist(true);
+  }
+  return snapshot(logId);
+}
+
+async function enrichFromDetail(ctx: ScrapeContext, l: ScrapedListing, knownFirms: KnownFirms): Promise<ScrapedListing> {
+  try {
+    const { status, html } = await ctx.fetchHttp(l.listingUrl);
+    if (status >= 400) return l;
+    const { text, parsed: d } = extractDetail(html, knownFirms);
+    const pick = <T,>(a: T | null, b: T | null) => (a ?? b) as T | null;
+    return {
+      ...l,
+      revenue: pick(l.revenue, d.revenue),
+      ebitda: pick(l.ebitda, d.ebitda),
+      cashFlow: pick(l.cashFlow, d.cashFlow),
+      askingPrice: pick(l.askingPrice, d.askingPrice),
+      address: pick(l.address, d.address),
+      city: pick(l.city, d.city),
+      state: pick(l.state, d.state),
+      zip: pick(l.zip, d.zip),
+      locationText: pick(l.locationText, d.locationText),
+      brokerFirm: pick(l.brokerFirm, d.brokerFirm),
+      contactName: pick(l.contactName, d.contactName),
+      workPhone: pick(l.workPhone, d.workPhone),
+      directPhone: pick(l.directPhone, d.directPhone),
+      email: pick(l.email, d.email),
+      // classify from the card + the top of the detail page only (sidebars list unrelated listings)
+      ...(() => {
+        if (l.sector) return { sector: l.sector, subVertical: l.subVertical };
+        const c = classifySector(`${l.rawText}\n${text.slice(0, 2000)}`, l.title);
+        return { sector: c.sector, subVertical: c.subVertical };
+      })(),
+      // summarize only the top of the detail page — sidebars carry blog posts and other listings
+      summary: (() => {
+        const top = summarize(text.slice(0, 3000), l.title);
+        return top && top.length > (l.summary?.length ?? 0) ? top : l.summary;
+      })(),
+      rawText: `${l.rawText}\n---\n${text}`.slice(0, 8000),
+    };
+  } catch {
+    return l;
+  }
+}

@@ -1,0 +1,100 @@
+# LCP Deal Portal
+
+Internal deal sourcing & pipeline intelligence for Legacy Capital Partners (Great Neck, NY).
+Next.js 15 (App Router) · Prisma 6 + PostgreSQL · Cheerio (+ Playwright locally) · Tailwind 4 · TypeScript only.
+
+## Deploy to Vercel (multi-user)
+
+1. **Database** — create a Postgres database (Vercel Postgres / Neon / Supabase). Copy the **pooled** connection
+   string and append `?sslmode=require&pgbouncer=true&connection_limit=1`
+   (`pgbouncer=true` disables prepared statements, which transaction-mode poolers reject).
+2. **Schema + seed (from your laptop, once)** — the CSV/PDFs with credentials stay on your machine
+   (`.vercelignore` keeps them out of the deployment):
+   ```bash
+   export DATABASE_URL="postgres://…pooled…?sslmode=require&pgbouncer=true&connection_limit=1"
+   npx prisma db push
+   npx prisma db seed        # idempotent — safe to re-run; never duplicates or overwrites team edits
+   ```
+3. **Vercel → Project → Settings → Environment Variables** (Production + Preview):
+   | Variable | Purpose |
+   | --- | --- |
+   | `DATABASE_URL` | pooled Postgres URL from step 1 |
+   | `TEAM_ACCESS_PASSWORD` | shared team password for the login gate (**required** — sign-in is disabled without it) |
+   | `CRON_SECRET` | random string; Vercel Cron sends it to `/api/cron/refresh` (daily auto-refresh, 11:00 UTC) |
+   | `GOOGLE_MAPS_API_KEY` | *recommended* — traffic-aware drive times and reliable geocoding from cloud IPs |
+4. **Deploy** — `vercel deploy --prod` (or push to the connected Git repo). `npm run build` runs `prisma generate`.
+
+Share the URL and the team password. Each person signs in with their name, which is used for assignments
+and activity-log entries. Rotating `TEAM_ACCESS_PASSWORD` signs everyone out.
+
+### How refresh works on serverless
+`/api/refresh` never runs past the response: each call scrapes sources for ~25 s, saves progress (pending
+queue + per-source results) to `RefreshLog`, and returns; the browser keeps calling `/api/refresh/step` until
+done. A DB lease prevents two teammates from scraping at once — the second click just follows progress.
+The daily cron continues itself across invocations the same way. Only `fetch` + Cheerio run on Vercel;
+the five JavaScript-rendered sources (Route Store, FCBB, Sunbelt, ExecBB, HomeCare BuySell, plus Buy & Sell
+Logistics' grid) need a headless browser and are skipped there with a note in Refresh Logs. Include them by
+running a full refresh from a laptop against the production database:
+```bash
+npx playwright install chromium
+DATABASE_URL="postgres://…" npm run refresh:local
+```
+
+## Run locally
+
+```bash
+npm install
+npx prisma dev --name lcp --detach   # local Postgres (or point DATABASE_URL at any Postgres)
+npx prisma db push && npx prisma db seed
+npm run dev                          # http://localhost:3000
+```
+Locally, if `TEAM_ACCESS_PASSWORD` is unset the gate is open (dev only); in production it fails closed.
+
+> Keep this project **outside** iCloud-synced folders (Desktop/Documents when "Desktop & Documents" sync is on).
+> iCloud gates reads on `node_modules` and the build fails with `ETIMEDOUT`.
+
+All variables are documented in `.env.example`.
+
+## Team features
+- **Assigned to** (drawer + table + filter): one owner per deal for broker outreach. Assignment is
+  conflict-checked — if a teammate claimed the deal after you loaded it, you get a warning instead of
+  silently taking over. Roster = everyone who has signed in, editable via *Manage team*.
+- **Activity log** (drawer → Notes & Team Activity): timestamped notes / calls / emails / meetings, plus automatic
+  entries for status, assignment and listing-status changes. Times render in each viewer's own time zone.
+- **Origin** (filter bar): analysts can view drive times from their own city or airport (saved in their browser).
+  Fit scoring, the 120-min / 60-mi ⚑ flag and the 5-state filter always use Great Neck HQ.
+- The pipeline re-syncs every 45 s (and when the tab regains focus) so teammates' changes appear without reloading.
+
+## Listing coverage
+
+**Refresh Deal Feed** pulls public listing pages from 32 sources: regional brokers (NYBB, Synergy ×5 state pages,
+Inbar, LINK, Lisiten, ECBB, Kensington, Hedgestone, RAPT, VR, Murphy, Sunbelt, FCBB, ExecBB, Calder…), sector
+specialists (Condor, Route Store, Buy & Sell Logistics, Brentwood, Home Care Business Broker) and marketplaces
+(BusinessesForSale.com and BusinessBroker.net state pages for NY/NJ/CT/PA/MA, BizTrader, Business Exits).
+
+- Only pages permitted by each site's `robots.txt` are fetched (`src/lib/robots.ts`).
+- **BizBuySell, BizQuest, LoopNet, DealStream and GlobalBX block automated access** and are not scraped. Set up
+  saved-search email alerts there (NY/NJ/CT/PA/MA, $1M+ cash flow) and paste them into **Quick Import**.
+- Gated networks (Axial, WithKumo, Raincatcher, Interexo, Paragon) are logged-in only → Quick Import.
+- To evaluate a new broker site: `npx tsx scripts/discover.ts https://broker-site.com` — it checks robots.txt,
+  finds the listings page and reports how many listings the generic extractor reads. Add a config to
+  `SCRAPERS` in `src/lib/scrapers.ts` and set `scraper:` on the source in `src/lib/sources.ts`, then `npm run db:seed`.
+- `npm run db:rescore` re-applies the current criteria (incl. the 120-min / 60-mi radius flag) to every deal.
+
+## Where things live
+
+| Concern | File |
+| --- | --- |
+| 2026 criteria, sector taxonomy, Strong/Partial/Out-of-Box scoring | `src/lib/criteria.ts` |
+| Listing / teaser-email text parser (Quick Import + scrapers) | `src/lib/parse.ts` |
+| Source CSV/PDF ingest + 2026 re-tiering of every source | `src/lib/sources.ts` |
+| Scraper configs + generic card extractor + Playwright fallback | `src/lib/scrapers.ts` |
+| Refresh orchestration, dedupe, detail-page enrichment | `src/lib/refresh.ts` |
+| Deal create/update, dedupe key, contact linking | `src/lib/deals.ts` |
+| Geocoding + drive time from 16 Old Mill Road, custom-origin drive matrix | `src/lib/geo.ts` |
+| Login gate (middleware) + session | `src/middleware.ts`, `src/lib/auth.ts` |
+| Assignment, activity log UI | `src/components/pipeline/Collaboration.tsx` |
+| Custom drive-time origin | `src/components/pipeline/Origin.tsx`, `src/app/api/drive-matrix` |
+
+Deals seeded with `origin = "seed"` are fictional samples (555 numbers, example.com emails) and are labelled
+"Sample" in the UI. `npm run db:seed` only creates missing samples; existing rows (and all team edits) are untouched.

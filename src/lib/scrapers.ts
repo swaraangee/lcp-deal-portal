@@ -1,0 +1,495 @@
+/**
+ * Public listing-page scrapers. One generic "repeated card" extractor (Cheerio) driven by a
+ * small per-site config, with a Playwright fallback for JS-rendered / bot-protected pages.
+ * Server-only.
+ */
+import * as cheerio from "cheerio/slim";
+import type { AnyNode, Element } from "domhandler";
+import type { Browser } from "playwright";
+import { deglue, parseListingText, type KnownFirm, type ParsedListing } from "./parse";
+import { STATE_CODES, STATE_NAME_LIST } from "./criteria";
+
+export interface ScraperConfig {
+  key: string;
+  firm: string;
+  /** Overrides the Source URL (e.g. a listings sub-page). */
+  url?: string;
+  /** Several index pages for one source (e.g. one per state). */
+  urls?: string[];
+  /** Aggregator: the broker firm comes from each listing, not from the platform. */
+  marketplace?: boolean;
+  /** State to assume when a card only names a county (single-state brokers). */
+  defaultState?: string;
+  /** Detail-page hrefs look like this. */
+  linkPattern?: RegExp;
+  playwright?: "never" | "fallback" | "always";
+  /** Max detail pages to fetch per run for new listings (contacts, location, description). */
+  maxDetails?: number;
+  /** The page itself is a single listing (no card grid). */
+  singleListing?: boolean;
+  /** Index page only links to listings: follow links matching this and treat each page as one listing. */
+  followLinks?: RegExp;
+  /** Derive the title from the linked file name (e.g. teaser PDFs). */
+  titleFromLink?: boolean;
+}
+
+export const SCRAPERS: Record<string, ScraperConfig> = {
+  nybb: { key: "nybb", firm: "The NYBB Group", linkPattern: /\/listings\/[^/]+\/?$/ },
+  inbar: { key: "inbar", firm: "Inbar Group", linkPattern: /\/listing\/[^/]+\/?$/ },
+  "link-ny": { key: "link-ny", firm: "LINK Business", linkPattern: /\/businesses-for-sale\/[A-Z]{2,5}\d{3,}\//i },
+  rapt: { key: "rapt", firm: "RAPT Business Brokers", linkPattern: /\/listing\/[^/]+\/?$/ },
+  "business-exits": { key: "business-exits", firm: "Business Exits", linkPattern: /\/listing\/[^/]+\/?$/ },
+  brentwood: { key: "brentwood", firm: "Brentwood Growth", linkPattern: /teaser|\.pdf$/i, maxDetails: 0, titleFromLink: true },
+  condor: { key: "condor", firm: "Condor Healthcare Consultants", followLinks: /condorhc\.com\/[^#?]*for-sale[^#?]*$/i, playwright: "fallback" },
+  "route-store": { key: "route-store", firm: "The Route Store", url: "https://www.theroutestore.com/businesslistings/", playwright: "always", maxDetails: 0 },
+  bsl: { key: "bsl", firm: "Buy & Sell Logistics", url: "https://www.buyandselllogistics.com/listings/", linkPattern: /\/listing[s]?\/[^/]+\/?$|[?&]id=/i, playwright: "fallback" },
+  "homecare-buysell": { key: "homecare-buysell", firm: "HomeCare BuySell", playwright: "always", maxDetails: 4 },
+  synergy: { key: "synergy", firm: "Synergy Business Brokers", url: "https://www.synergybb.com/businesses-for-sale/", playwright: "fallback" },
+  "benchmark-ebitda": { key: "benchmark-ebitda", firm: "Benchmark International", playwright: "fallback" },
+  "benchmark-ne": { key: "benchmark-ne", firm: "Benchmark International", playwright: "fallback" },
+  woodbridge: { key: "woodbridge", firm: "Woodbridge International", playwright: "fallback" },
+  "stony-hill": { key: "stony-hill", firm: "Stony Hill Advisors", playwright: "fallback" },
+  "staffing-brokerage": { key: "staffing-brokerage", firm: "StaffingBrokerage.com", playwright: "fallback" },
+  "homecare-business-broker": { key: "homecare-business-broker", firm: "Home Care Business Broker", url: "https://www.homecarebusinessbroker.com/listings/", playwright: "fallback" },
+
+  // ── Added Dec 2026: broader broker + marketplace coverage (robots.txt-permitted public pages) ──
+  "synergy-states": {
+    key: "synergy-states",
+    firm: "Synergy Business Brokers",
+    urls: ["new-york", "new-jersey", "connecticut", "pennsylvania", "massachusetts"].map((s) => `https://synergybb.com/businesses-for-sale-2/${s}/`),
+  },
+  lisiten: { key: "lisiten", firm: "Lisiten Associates", url: "https://lisitenassociates.com/exclusive-listings/" },
+  ecbb: { key: "ecbb", firm: "East Coast Business Brokers", url: "https://www.eastcoastbusinessbrokers.com/" },
+  murphy: { key: "murphy", firm: "Murphy Business", url: "https://murphybusiness.com/business-brokerage/view-our-listings/" },
+  fcbb: { key: "fcbb", firm: "First Choice Business Brokers", url: "https://fcbb.com/", playwright: "always", maxDetails: 6 },
+  calder: { key: "calder", firm: "Calder Capital", url: "https://www.caldergr.com/" },
+  vr: { key: "vr", firm: "VR Business Brokers", url: "https://www.vrbusinessbrokers.com/businesses-for-sale/" },
+  "sunbelt-boston": { key: "sunbelt-boston", firm: "Sunbelt Business Brokers", urls: ["https://www.sunbeltnetwork.com/boston-ma/", "https://www.sunbeltnetwork.com/business-search/"], playwright: "always", maxDetails: 6 },
+  execbb: { key: "execbb", firm: "Executive Business Brokers", url: "https://execbb.com/", playwright: "always", maxDetails: 6, defaultState: "NJ" },
+  hedgestone: { key: "hedgestone", firm: "Hedgestone Business Advisors", url: "https://www.hedgestone.com/" },
+  kensington: { key: "kensington", firm: "The Kensington Company", url: "https://kensingtoncompany.com/business-listings/" },
+  "morgan-westfield": { key: "morgan-westfield", firm: "Morgan & Westfield", url: "https://morganandwestfield.com/buy/businesses-for-sale/" },
+  vested: { key: "vested", firm: "Vested Business Brokers", url: "https://vestedbb.com/" },
+  biztrader: { key: "biztrader", firm: "BizTrader", url: "https://www.biztrader.com/", marketplace: true, maxDetails: 6 },
+  "bfs-states": {
+    key: "bfs-states",
+    firm: "BusinessesForSale.com",
+    marketplace: true,
+    urls: ["new-york", "new-jersey", "connecticut", "pennsylvania", "massachusetts"].map((s) => `https://us.businessesforsale.com/us/search/businesses-for-sale-in-${s}`),
+  },
+  "bbn-states": {
+    key: "bbn-states",
+    firm: "BusinessBroker.net",
+    marketplace: true,
+    urls: ["new-york", "new-jersey", "connecticut", "pennsylvania", "massachusetts"].map((s) => `https://www.businessbroker.net/state/${s}-businesses-for-sale.aspx`),
+  },
+};
+
+export interface ScrapedListing extends ParsedListing {
+  title: string;
+  listingUrl: string;
+  rawText: string;
+  syntheticUrl: boolean;
+}
+
+const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
+
+export class ScrapeContext {
+  private browser: Browser | null = null;
+  private browserFailed: string | null = null;
+  /** Never on Vercel/serverless (no browser binary, short timeouts) — fetch + Cheerio only there. */
+  playwrightEnabled = !process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME && (process.env.ENABLE_PLAYWRIGHT ?? "true").toLowerCase() !== "false";
+
+  async fetchHttp(url: string): Promise<{ status: number; html: string }> {
+    const res = await fetch(url, {
+      headers: { "User-Agent": UA, Accept: "text/html,application/xhtml+xml", "Accept-Language": "en-US,en;q=0.9" },
+      redirect: "follow",
+      signal: AbortSignal.timeout(15_000),
+    });
+    return { status: res.status, html: await res.text() };
+  }
+
+  async render(url: string): Promise<string> {
+    if (!this.playwrightEnabled) throw new Error("headless browser unavailable here (serverless / ENABLE_PLAYWRIGHT=false)");
+    if (this.browserFailed) throw new Error(this.browserFailed);
+    if (!this.browser) {
+      try {
+        const { chromium } = await import("playwright");
+        this.browser = await chromium.launch({ headless: true });
+      } catch (e) {
+        this.browserFailed = `Playwright unavailable — run "npx playwright install chromium" (${(e as Error).message.split("\n")[0]})`;
+        throw new Error(this.browserFailed);
+      }
+    }
+    const page = await this.browser.newPage({ userAgent: UA });
+    try {
+      const resp = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 });
+      if (resp && resp.status() >= 400) throw new Error(`HTTP ${resp.status()} (headless browser)`);
+      await page.waitForLoadState("networkidle", { timeout: 12_000 }).catch(() => undefined);
+      const parts: string[] = [];
+      for (const f of page.frames()) parts.push(await f.content().catch(() => ""));
+      return parts.join("\n");
+    } finally {
+      await page.close().catch(() => undefined);
+    }
+  }
+
+  async close() {
+    await this.browser?.close().catch(() => undefined);
+    this.browser = null;
+  }
+}
+
+// ── Card detection ─────────────────────────────────────────────────────────
+const FIN_PAIR = /(revenue|sales|cash\s*flow|ebitda|sde|profit|income|asking|price|net)\b[^$\d]{0,28}\$\s?\d/gi;
+const MONEY_ANY = /\$\s?\d/;
+
+function blockText($: cheerio.CheerioAPI, el: AnyNode): string {
+  const clone = $(el).clone();
+  clone.find("br").replaceWith("\n");
+  clone.find("p,div,li,h1,h2,h3,h4,h5,h6,tr,dt,dd,section,article,header").each((_, n) => {
+    $(n).append("\n");
+  });
+  return clone
+    .text()
+    .replace(/\r/g, "")
+    .replace(/[ \t\u00a0]+/g, " ")
+    .replace(/\n\s*\n+/g, "\n")
+    .trim();
+}
+
+const classes = (el: Element) => (el.attribs?.class ?? "").split(/\s+/).filter(Boolean);
+/** Same tag and (both classless or at least one shared class) — tolerant of state classes like "sold" / "featured". */
+const sameKind = (a: Element, b: Element) => {
+  if (a.tagName !== b.tagName) return false;
+  const ca = classes(a);
+  const cb = classes(b);
+  if (!ca.length && !cb.length) return true;
+  return ca.some((c) => cb.includes(c));
+};
+
+function findCards($: cheerio.CheerioAPI): Element[] {
+  const textMemo = new Map<AnyNode, string>();
+  const textOf = (el: AnyNode) => {
+    let t = textMemo.get(el);
+    if (t === undefined) {
+      t = $(el).text();
+      textMemo.set(el, t);
+    }
+    return t;
+  };
+  const repeatMemo = new Map<Element, number>();
+  const repeats = (el: Element) => {
+    let n = repeatMemo.get(el);
+    if (n === undefined) {
+      const parent = el.parent as Element | null;
+      n = (parent?.children ?? []).filter((c) => c.type === "tag" && sameKind(c as Element, el) && MONEY_ANY.test(textOf(c))).length;
+      repeatMemo.set(el, n);
+    }
+    return n;
+  };
+
+  const cards = new Set<Element>();
+  const visited = new Set<Element>();
+  const seeds: Element[] = [];
+  $("body *").each((_, el) => {
+    if (el.type !== "tag") return;
+    const own = (el.children ?? []).filter((c) => c.type === "text").map((c) => (c as unknown as { data: string }).data).join("");
+    if (MONEY_ANY.test(own)) seeds.push(el as Element);
+  });
+  for (const seed of seeds) {
+    let cur: Element | null = seed;
+    while (cur && cur.parent && (cur.parent as Element).tagName && (cur.parent as Element).tagName !== "body") {
+      if (visited.has(cur)) break; // an earlier seed already climbed through here
+      visited.add(cur);
+      const me: Element = cur;
+      if (repeats(me) >= 2) {
+        const text = textOf(me);
+        const hasAnchorOrHeading = /^(a|h\d)$/.test(me.tagName) || $(me).find("a,h1,h2,h3,h4,h5,h6").length > 0;
+        if (text.replace(/\s+/g, " ").length >= 60 && (hasAnchorOrHeading || (deglue(text).match(FIN_PAIR) ?? []).length >= 2)) {
+          cards.add(me);
+          break;
+        }
+      }
+      cur = me.parent as Element;
+    }
+  }
+  // keep innermost cards only; drop filter panels (many $ amounts)
+  const list = [...cards].filter((c) => (textOf(c).match(/\$/g) ?? []).length <= 14);
+  const set = new Set(list);
+  const hasCardAncestor = new Set<Element>();
+  for (const c of list) {
+    let p = c.parent as Element | null;
+    while (p && p.type === "tag") {
+      if (set.has(p)) hasCardAncestor.add(p);
+      p = p.parent as Element | null;
+    }
+  }
+  return list.filter((c) => !hasCardAncestor.has(c));
+}
+
+const STATE_WORDS = new RegExp(`^(${[...STATE_NAME_LIST, ...STATE_CODES].join("|")}|usa|united states|latin america|canada|mexico)$`, "i");
+/** "NYC, New York", "Midland County, Texas", "New Jersey" — location tags, not titles. */
+function looksLikeLocation(t: string): boolean {
+  const parts = t.split(",").map((x) => x.trim());
+  if (parts.length === 1) return STATE_WORDS.test(parts[0]);
+  return parts.length <= 3 && t.split(/\s+/).length <= 6 && STATE_WORDS.test(parts[parts.length - 1]);
+}
+
+function pickTitle($: cheerio.CheerioAPI, card: Element): string | null {
+  // Order: headings → explicit title classes → the card's first text line → links → bold text
+  const firstLine = blockText($, card).split("\n").map((l) => l.trim()).find((l) => l.length >= 8 && !/^(new|active|under contract|under loi|featured|sold)$/i.test(l));
+  const cands: (Element | string)[] = [
+    ...$(card).find("h1,h2,h3,h4,h5,h6").toArray(),
+    ...$(card).find("[class*=title],[class*=heading]").toArray(),
+    ...(firstLine ? [firstLine] : []),
+    ...$(card).find("a").toArray(),
+    ...$(card).find("strong,b").toArray(),
+  ];
+  for (const c of cands) {
+    const t = (typeof c === "string" ? c : $(c).text()).replace(/\s+/g, " ").trim();
+    if (t.length >= 8 && t.length <= 160 && !looksLikeLocation(t) && !JUNK_TITLE.test(t) && t.split(/\s+/).length >= 3 && !/^(view|more|learn|details|request|read|click|see|introduce|contact|teaser|pending|sold|under contract|call now|call us|featured|start your|any |hot listing|new listing|price reduced|save|share|favorite|\d+\s*(photos?|images?))\b/i.test(t) && !/^\$|^(annual |gross )?(revenue|sales|price|asking|cash flow|net cash|ebitda|sde|listing id|location)/i.test(t) && !/\$\s?\d/.test(t)) return t;
+  }
+  return null;
+}
+
+function pickUrl($: cheerio.CheerioAPI, card: Element, base: string, pattern?: RegExp): string | null {
+  const hrefs = $(card)
+    .find("a[href]")
+    .toArray()
+    .map((a) => $(a).attr("href") ?? "")
+    .concat(card.tagName === "a" ? [card.attribs.href ?? ""] : [])
+    .filter((h) => h && !h.startsWith("#") && !/^(mailto|tel|javascript):/i.test(h));
+  const abs = hrefs
+    .map((h) => {
+      try {
+        return new URL(h, base).toString();
+      } catch {
+        return null;
+      }
+    })
+    .filter((x): x is string => Boolean(x));
+  if (pattern) return abs.find((h) => pattern.test(h)) ?? null;
+  return abs.find((h) => !/(listingPrice|sde\?|sales\?|\/location\/|\/industry\/|\/type\/|facebook|linkedin|twitter|instagram)/i.test(h)) ?? null;
+}
+
+const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
+
+/**
+ * Fallback for broken / nested markup: walk the DOM in document order and cut the text stream at
+ * each new detail-page link, so each segment holds one listing's title + financials.
+ */
+function segmentByLinks($: cheerio.CheerioAPI, base: string, pattern: RegExp): { url: string; title: string | null; text: string }[] {
+  const segs: { url: string; title: string | null; text: string[] }[] = [];
+  const index = new Map<string, number>();
+  let cur: (typeof segs)[number] | null = null;
+  const BLOCK = /^(p|div|li|h\d|tr|dt|dd|section|article|br)$/;
+  const walk = (node: AnyNode) => {
+    if (node.type === "text") {
+      cur?.text.push((node as unknown as { data: string }).data);
+      return;
+    }
+    if (node.type !== "tag") return;
+    const el = node as Element;
+    if (el.tagName === "a" && el.attribs.href) {
+      let abs: string | null = null;
+      try {
+        abs = new URL(el.attribs.href, base).toString();
+      } catch {
+        /* ignore */
+      }
+      if (abs && pattern.test(abs)) {
+        const t = $(el).text().replace(/\s+/g, " ").trim();
+        if (!index.has(abs)) {
+          index.set(abs, segs.length);
+          cur = { url: abs, title: null, text: [] };
+          segs.push(cur);
+        }
+        const seg = segs[index.get(abs)!];
+        if (!seg.title && t.length >= 8 && !/^(more info|view|details|learn more|read more)/i.test(t)) seg.title = t;
+      }
+    }
+    for (const c of el.children ?? []) walk(c);
+    if (BLOCK.test(el.tagName)) cur?.text.push("\n");
+  };
+  const body = $("body").get(0);
+  if (body) walk(body);
+  return segs.map((s) => ({
+    url: s.url,
+    title: s.title,
+    text: s.text.join("").replace(/\r/g, "").replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n").trim().slice(0, 1500),
+  }));
+}
+
+const STATUS_PREFIX = /^(?:(?:new|under contract|under loi|sold|pending|active|reduced)\s*[-–:]?\s*)+/i;
+function cleanTitle(t: string) {
+  let out = t.replace(STATUS_PREFIX, "").trim() || t;
+  // "Industry: Service Businesses – Premier Electrical Contractor" → "Premier Electrical Contractor"
+  out = out.replace(/^(industry|category|sector|type)\s*:\s*[^–—|]{2,40}\s+[–—|-]\s+/i, "").trim() || out;
+  // glued card text ("F-05Tropicana Route - Net $120k Ask $375k$375000$375000…") → keep the headline
+  if (out.length > 90) out = out.split(/\$\d[\d,]{4,}(?!\s*[kKmM]\b)/)[0].replace(/^[A-Z]{1,3}-?\d{1,5}(?=[A-Z])/, "").trim();
+  if (out.length > 120) out = `${out.slice(0, 117).replace(/\s+\S*$/, "")}…`;
+  return out || t;
+}
+
+/** Category tags, status badges and labels that cards sometimes put where a headline would be. */
+const JUNK_PREFIX = /^(call (now|us|today)|click|view (listing|details)|request (info|cim)|contact (us|broker))\b|^[A-Za-z*/ .]{2,30}:\s*(\$|-|\d)/i;
+export const JUNK_TITLE = /^(any business|business for sale|businesses for sale|featured( listing| deal)?|active|pending|sold|asking price|price|franchise opportunity|hot listing|new listing|call now|call us|start your|view (details|listing)|learn more|\w+( \/ \w+)?)$/i;
+
+/** No headline on the card: build one from its category tag + location ("Wholesale Business — Kings County, NY"). */
+function composedTitle(text: string): string | null {
+  const lines = text.split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean);
+  const category = lines.find((l) => l.length >= 4 && l.length <= 40 && !/\d|\$/.test(l) && !JUNK_PREFIX.test(l) && !/^(owner|weekly benefit|new listing|featured|active|pending|sold|view listing)$/i.test(l) && !looksLikeLocation(l));
+  const county = lines.map((l) => l.match(/^county\s*:\s*([A-Z][A-Za-z .]+)$/i)?.[1]).find(Boolean);
+  const place = lines.find((l) => looksLikeLocation(l) || /,\s*[A-Z]{2}$/.test(l)) ?? (county ? `${county} County` : undefined);
+  const id = text.match(/\blisting\s*#?\s*(\d{3,})/i)?.[1];
+  if (!category && !place) return null;
+  return [category ?? "Business", place].filter(Boolean).join(" — ") + (id ? ` (#${id})` : "");
+}
+
+/** "/properties/high-volume-restaurant-bar-aeur-24m-gross-2" → "High Volume Restaurant Bar 24m Gross". */
+function slugTitle(href: string): string | null {
+  try {
+    const seg = decodeURIComponent(new URL(href).pathname.split("/").filter(Boolean).pop() ?? "");
+    const words = seg.replace(/\.[a-z]{2,4}$/i, "").replace(/-\d{1,2}$/, "").split(/[-_]+/).filter((w) => w && !/^(aeur|amp|nbsp)$/i.test(w));
+    if (words.length < 3 || /^\d+$/.test(seg)) return null;
+    return words.map((w) => (/^\d/.test(w) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1))).join(" ").slice(0, 120);
+  } catch {
+    return null;
+  }
+}
+
+/** First line of card text that reads like a headline. */
+function headlineFromText(text: string, banned: Set<string> = new Set()): string | null {
+  for (const raw of text.split("\n")) {
+    let l = raw.replace(/\s+/g, " ").trim();
+    if (l.length > 160) l = cleanTitle(l); // glued card text → its headline
+    if (JUNK_PREFIX.test(l) || banned.has(l.toLowerCase())) continue;
+    const words = l.split(" ").length;
+    if (l.length < 12 || l.length > 160 || words < 3) continue;
+    if (JUNK_TITLE.test(l) || looksLikeLocation(l) || /^(revenue|sales|cash flow|ebitda|sde|price|asking|location|listing|industry|state|city|county)\b/i.test(l) || /^\$/.test(l)) continue;
+    return l;
+  }
+  return null;
+}
+
+function titleFromHref(href: string): string | null {
+  try {
+    const file = decodeURIComponent(new URL(href).pathname.split("/").pop() ?? "");
+    const t = file.replace(/\.(pdf|html?)$/i, "").replace(/[_-]+/g, " ").replace(/\bteaser\b/i, "").replace(/\s+/g, " ").trim();
+    return t.length >= 6 ? t : null;
+  } catch {
+    return null;
+  }
+}
+
+export function extractListings(html: string, pageUrl: string, cfg: ScraperConfig, knownFirms: KnownFirm[]): ScrapedListing[] {
+  const $ = cheerio.load(html);
+  $("script,style,noscript,svg,select,option,nav,footer,[role=navigation]").remove();
+  const raw: { text: string; title: string | null; url: string | null }[] = findCards($).map((card) => ({
+    text: blockText($, card),
+    title: pickTitle($, card),
+    url: pickUrl($, card, pageUrl, cfg.linkPattern),
+  }));
+  if (!raw.length && cfg.linkPattern) {
+    for (const s of segmentByLinks($, pageUrl, cfg.linkPattern)) raw.push({ text: s.text, title: s.title, url: s.url });
+  }
+  if (!raw.length && cfg.singleListing !== false) {
+    // single-listing page: use the densest financial block
+    const best = $("main,article,.entry-content,#content,body")
+      .toArray()
+      .map((el) => ({ el: el as Element, n: (deglue($(el).text()).match(FIN_PAIR) ?? []).length }))
+      .filter((x) => x.n >= 2)
+      .sort((a, b) => b.n - a.n)[0];
+    if (best && best.n <= 8) raw.push({ text: blockText($, best.el), title: $("h1").first().text().trim() || null, url: null });
+  }
+
+  // A "title" shared by several cards on one page is a category tag ("With Real Estate"), not a headline.
+  const titleCounts = new Map<string, number>();
+  for (const r of raw) if (r.title) titleCounts.set(r.title.trim().toLowerCase(), (titleCounts.get(r.title.trim().toLowerCase()) ?? 0) + 1);
+  const repeated = new Set([...titleCounts].filter(([, n]) => n >= 2 && raw.length >= 3).map(([t]) => t));
+
+  const out: ScrapedListing[] = [];
+  const seen = new Set<string>();
+  for (const r of raw) {
+    const fromCard = r.title && !repeated.has(r.title.trim().toLowerCase()) && !JUNK_TITLE.test(r.title.trim()) && !JUNK_PREFIX.test(r.title) && !looksLikeLocation(r.title) ? r.title : null;
+    let title =
+      (cfg.titleFromLink && r.url ? titleFromHref(r.url) : null) ??
+      fromCard ??
+      headlineFromText(r.text, repeated) ??
+      (r.url && !/\.pdf$/i.test(r.url) ? slugTitle(r.url) : null) ??
+      composedTitle(r.text) ??
+      "Untitled listing";
+    // Closed deals are not opportunities
+    if (/\b(sold|closed)\b\s*[!)]?\s*$|^\s*sold\b|[–\-|]\s*sold\b/i.test(title)) continue;
+    title = cleanTitle(title);
+    const parsed = parseListingText(r.text, { knownFirms, title });
+    if (!parsed.state && cfg.defaultState) {
+      parsed.state = cfg.defaultState;
+      const county = r.text.match(/county\s*:\s*([A-Z][A-Za-z .]+)/i)?.[1]?.trim();
+      if (county && county !== "-" && !parsed.locationText) parsed.locationText = `${county} County, ${cfg.defaultState}`;
+    }
+    const labeledFin = parsed.revenue != null || parsed.ebitda != null || parsed.cashFlow != null;
+    // a lone price with no detail link is usually a marketing tile, not a listing
+    if (!labeledFin && (parsed.askingPrice == null || !r.url)) continue;
+    const listingUrl = r.url ?? `${pageUrl.replace(/#.*$/, "")}#lcp-${slug(title)}`;
+    if (seen.has(listingUrl)) continue;
+    seen.add(listingUrl);
+    out.push({ ...parsed, title, listingUrl, rawText: r.text.slice(0, 4000), syntheticUrl: !r.url || /\.pdf$/i.test(r.url) });
+  }
+  return out;
+}
+
+/** For index pages that only link out to single-listing pages (e.g. Condor). */
+export function extractListingLinks(html: string, pageUrl: string, pattern: RegExp): string[] {
+  const $ = cheerio.load(html);
+  const urls = new Set<string>();
+  $("a[href]").each((_, a) => {
+    try {
+      const abs = new URL($(a).attr("href")!, pageUrl);
+      abs.hash = "";
+      if (pattern.test(abs.toString())) urls.add(abs.toString());
+    } catch {
+      /* ignore */
+    }
+  });
+  return [...urls];
+}
+
+export function listingFromDetailPage(html: string, url: string, knownFirms: KnownFirm[]): ScrapedListing | null {
+  const { text } = extractDetail(html, knownFirms);
+  const $ = cheerio.load(html);
+  const title = cleanTitle(($("h1").first().text() || $("title").text().split(/[|–]/)[0] || "Untitled listing").replace(/\s+/g, " ").trim());
+  const p = parseListingText(text, { knownFirms, title });
+  if (p.revenue == null && p.ebitda == null && p.cashFlow == null && p.askingPrice == null && !p.sector) return null;
+  return { ...p, title, listingUrl: url, rawText: text.slice(0, 4000), syntheticUrl: false };
+}
+
+export function extractDetail(html: string, knownFirms: KnownFirm[]): { text: string; parsed: ParsedListing } {
+  const $ = cheerio.load(html);
+  $("script,style,noscript,svg,select,option,nav,footer,header,aside,form,[role=navigation]").remove();
+  const root = $("main,article,.entry-content,#content,.content").first();
+  const el = (root.length ? root : $("body")).get(0);
+  const text = el ? blockText($, el).slice(0, 20_000) : "";
+  return { text, parsed: parseListingText(text, { knownFirms }) };
+}
+
+export async function loadPage(ctx: ScrapeContext, url: string, mode: ScraperConfig["playwright"] = "never"): Promise<{ html: string; method: "http" | "playwright" }> {
+  if (mode === "always") return { html: await ctx.render(url), method: "playwright" };
+  let httpErr: string | null = null;
+  try {
+    const { status, html } = await ctx.fetchHttp(url);
+    if (status < 400) return { html, method: "http" };
+    httpErr = `HTTP ${status}`;
+  } catch (e) {
+    httpErr = (e as Error).message;
+  }
+  if (mode === "fallback") {
+    try {
+      return { html: await ctx.render(url), method: "playwright" };
+    } catch (e) {
+      throw new Error(`${httpErr}; headless fallback failed: ${(e as Error).message}`);
+    }
+  }
+  throw new Error(httpErr ?? "fetch failed");
+}

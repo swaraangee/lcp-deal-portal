@@ -1,0 +1,37 @@
+import { LoginForm } from "./LoginForm";
+
+export const dynamic = "force-dynamic";
+
+export default async function LoginPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
+  const sp = await searchParams;
+  const next = sp.next && sp.next.startsWith("/") && !sp.next.startsWith("//") ? sp.next : "/";
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-alabaster px-4">
+      <div className="w-full max-w-[380px]">
+        <div className="mb-6 flex items-center gap-3">
+          <svg width="30" height="32" viewBox="0 0 26 28" aria-hidden>
+            <rect x="1" y="0" width="7" height="22" fill="#0F172A" />
+            <rect x="1" y="22" width="7" height="6" fill="#94A3B8" />
+            <path d="M10 28 V22 H18 a7 6 0 0 1 7 6 Z" fill="#0F172A" />
+          </svg>
+          <div className="leading-tight">
+            <div className="font-serif text-[20px] font-medium tracking-tight text-ink">Legacy</div>
+            <div className="text-[10px] font-medium uppercase tracking-[0.16em] text-muted">Capital Partners</div>
+          </div>
+        </div>
+        <div className="rounded-xl border border-line bg-white p-6">
+          <h1 className="font-serif text-[22px] font-medium text-ink">Deal Portal</h1>
+          <p className="mt-1 text-[12.5px] text-muted">Internal pipeline &amp; credentials vault — authorized LCP team members only.</p>
+          {sp.error === "config" ? (
+            <div className="mt-4 rounded-md border border-[#fecdca] bg-neg-soft px-3 py-2 text-[12px] text-neg">
+              Sign-in is disabled: <code>TEAM_ACCESS_PASSWORD</code> is not set on the server. Add it in Vercel → Settings → Environment Variables and redeploy.
+            </div>
+          ) : (
+            <LoginForm next={next} />
+          )}
+        </div>
+        <p className="mt-4 text-center text-[11px] text-faint">Great Neck, NY · acquisitions@legacycp1.com</p>
+      </div>
+    </div>
+  );
+}

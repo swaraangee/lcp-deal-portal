@@ -1,0 +1,201 @@
+/** Deal persistence: scoring, dedupe, contact linking, drive time. Server-only. */
+import type { Deal, BrokerContact, Source, Prisma } from "@prisma/client";
+import { prisma } from "./db";
+import { classifySector, detectListingStatus, normalizeState, scoreDeal } from "./criteria";
+import { computeDrive, type DriveResult } from "./geo";
+import type { DealDTO } from "./types";
+
+export type DealInput = Partial<
+  Pick<
+    Deal,
+    | "title" | "summary" | "sector" | "subVertical" | "rawText" | "sourceId" | "sourcePlatform" | "listingUrl"
+    | "revenue" | "ebitda" | "cashFlow" | "askingPrice" | "address" | "city" | "state" | "zip" | "locationText"
+    | "brokerFirm" | "contactName" | "workPhone" | "directPhone" | "email" | "status" | "passReason" | "notes" | "origin" | "listingStatus" | "assignedTo"
+  >
+> & { dateAdded?: Date; lat?: number | null; lng?: number | null; driveMinutes?: number | null; driveMiles?: number | null; drive?: DriveResult; skipDrive?: boolean };
+
+const round = (v: number | null | undefined, step: number) => (v == null ? "" : String(Math.round(v / step)));
+const norm = (s?: string | null) => (s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/** Broker Firm + Financials + City — catches the same listing syndicated across feeds. */
+export function dedupeKey(d: { brokerFirm?: string | null; revenue?: number | null; ebitda?: number | null; cashFlow?: number | null; askingPrice?: number | null; city?: string | null; locationText?: string | null; title?: string | null }) {
+  const fin = [round(d.revenue, 25_000), round(d.ebitda ?? d.cashFlow, 10_000), round(d.askingPrice, 25_000)];
+  if (fin.every((x) => x === "")) return null; // can't fingerprint without financials
+  const place = norm(d.city || d.locationText) || norm(d.title).slice(0, 24);
+  return [norm(d.brokerFirm), ...fin, place].join("|");
+}
+
+export function normalizeUrl(u?: string | null): string | null {
+  if (!u) return null;
+  try {
+    const url = new URL(u.trim());
+    url.hash = url.hash.startsWith("#lcp-") ? url.hash : "";
+    ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "fbclid", "gclid"].forEach((k) => url.searchParams.delete(k));
+    return url.toString().replace(/\/$/, "");
+  } catch {
+    return u.trim() || null;
+  }
+}
+
+export async function findDuplicate(d: DealInput & { id?: string }): Promise<Deal | null> {
+  const url = normalizeUrl(d.listingUrl);
+  if (url) {
+    const hit = await prisma.deal.findUnique({ where: { listingUrl: url } });
+    if (hit && hit.id !== d.id) return hit;
+  }
+  const key = dedupeKey(d);
+  if (key) {
+    const hit = await prisma.deal.findFirst({ where: { dedupeKey: key, NOT: d.id ? { id: d.id } : undefined } });
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** Links the deal to a Broker Contact (existing LCP relationship or newly captured). */
+async function linkContact(d: DealInput): Promise<{ contactId: string | null; fill: Partial<DealInput> }> {
+  const name = d.contactName?.trim();
+  if (!name) return { contactId: null, fill: {} };
+  const candidates = await prisma.brokerContact.findMany({ where: { name } });
+  let contact: BrokerContact | undefined =
+    candidates.find((c) => d.brokerFirm && norm(c.firm).includes(norm(d.brokerFirm).split(" ")[0] ?? "")) ?? candidates.find((c) => c.existingRelationship) ?? candidates[0];
+  if (!contact) {
+    contact = await prisma.brokerContact.create({
+      data: { name, firm: d.brokerFirm?.trim() || "Unknown firm", workPhone: d.workPhone ?? null, directPhone: d.directPhone ?? null, email: d.email ?? null },
+    });
+  } else {
+    // fill blanks on the contact card from the listing, never overwrite
+    const patch: Prisma.BrokerContactUpdateInput = {};
+    if (!contact.workPhone && d.workPhone) patch.workPhone = d.workPhone;
+    if (!contact.directPhone && d.directPhone) patch.directPhone = d.directPhone;
+    if (!contact.email && d.email) patch.email = d.email;
+    if (Object.keys(patch).length) contact = await prisma.brokerContact.update({ where: { id: contact.id }, data: patch });
+  }
+  return {
+    contactId: contact.id,
+    fill: {
+      brokerFirm: d.brokerFirm || (contact.firm !== "Unknown firm" ? contact.firm : null),
+      workPhone: d.workPhone ?? contact.workPhone,
+      directPhone: d.directPhone ?? contact.directPhone,
+      email: d.email ?? contact.email,
+    },
+  };
+}
+
+function scoreFields(d: DealInput) {
+  const s = scoreDeal(d);
+  return { fitBadge: s.fitBadge, sizeFit: s.sizeFit, geoFit: s.geoFit, sectorFit: s.sectorFit, fitReasons: JSON.stringify(s.reasons) };
+}
+
+/** Only geocode where a drive from Great Neck is plausibly relevant. */
+const NE_STATES = new Set(["NY", "NJ", "CT", "PA", "MA", "RI", "VT", "NH", "ME", "DE", "MD"]);
+function shouldRoute(d: DealInput) {
+  return !d.state || NE_STATES.has(d.state);
+}
+
+export async function createDeal(input: DealInput): Promise<Deal> {
+  const d: DealInput = { ...input, state: normalizeState(input.state) ?? input.state ?? null, listingUrl: normalizeUrl(input.listingUrl) };
+  if (!d.sector) {
+    const c = classifySector(`${d.summary ?? ""} ${(d.rawText ?? "").slice(0, 3000)}`, d.title);
+    d.sector = c.sector;
+    d.subVertical = d.subVertical ?? c.subVertical;
+  }
+  const { contactId, fill } = await linkContact(d);
+  Object.assign(d, Object.fromEntries(Object.entries(fill).filter(([, v]) => v != null)));
+
+  let drive: DriveResult | undefined = d.drive;
+  if (!drive) {
+    drive = d.skipDrive
+      ? { lat: null, lng: null, driveMinutes: null, driveMiles: null, driveMethod: null, driveError: "Not computed — outside size/sector mandate" }
+      : shouldRoute(d)
+        ? await computeDrive(d, { lat: d.lat, lng: d.lng })
+        : { lat: null, lng: null, driveMinutes: null, driveMiles: null, driveMethod: null, driveError: "Outside Northeast — drive time not computed" };
+  }
+  const { drive: _drop, lat: _lat, lng: _lng, driveMinutes: _dm, driveMiles: _dmi, skipDrive: _sd, ...rest } = d;
+  void _drop; void _lat; void _lng; void _dm; void _dmi; void _sd;
+
+  return prisma.deal.create({
+    data: {
+      ...rest,
+      title: d.title?.trim() || "Untitled opportunity",
+      contactId,
+      ...drive,
+      ...scoreFields({ ...d, driveMinutes: drive.driveMinutes, driveMiles: drive.driveMiles }),
+      dedupeKey: dedupeKey(d),
+      listingStatus: d.listingStatus ?? detectListingStatus(d.title, (d.rawText ?? "").split("\n---\n")[0]),
+      dateAdded: d.dateAdded ?? new Date(),
+    },
+  });
+}
+
+const LOCATION_FIELDS = ["address", "city", "state", "zip", "locationText"] as const;
+
+/** Changes worth a timestamped activity-log line (who changed what, when). */
+function activityFor(current: Deal, patch: DealInput, author: string): Prisma.DealActivityCreateManyInput[] {
+  const out: Prisma.DealActivityCreateManyInput[] = [];
+  const add = (kind: string, body: string) => out.push({ dealId: current.id, author, kind, body });
+  if (patch.status !== undefined && patch.status !== current.status) add("status", `Status: ${current.status} → ${patch.status}${patch.status === "Passed" && patch.passReason ? ` (${patch.passReason})` : ""}`);
+  else if (patch.passReason !== undefined && patch.passReason !== current.passReason && patch.passReason) add("status", `Pass reason: ${patch.passReason}`);
+  if (patch.assignedTo !== undefined && (patch.assignedTo ?? null) !== (current.assignedTo ?? null))
+    add("assignment", patch.assignedTo ? `Assigned to ${patch.assignedTo}${current.assignedTo ? ` (was ${current.assignedTo})` : ""}` : `Unassigned (was ${current.assignedTo})`);
+  if (patch.listingStatus !== undefined && patch.listingStatus !== current.listingStatus) add("listing", `Broker listing status: ${current.listingStatus} → ${patch.listingStatus}`);
+  return out;
+}
+
+export async function updateDeal(id: string, patch: DealInput, author = "Team member"): Promise<Deal> {
+  const current = await prisma.deal.findUniqueOrThrow({ where: { id } });
+  const next: DealInput = { ...current, ...patch };
+  if (patch.state !== undefined) next.state = normalizeState(patch.state) ?? patch.state;
+  if (patch.listingUrl !== undefined) next.listingUrl = normalizeUrl(patch.listingUrl);
+  if (patch.status && patch.status !== "Passed") next.passReason = null;
+
+  const data: Prisma.DealUpdateInput = { ...patch, state: next.state, listingUrl: next.listingUrl, passReason: next.passReason };
+  delete (data as Record<string, unknown>).drive;
+
+  if (patch.contactName !== undefined || patch.brokerFirm !== undefined) {
+    const { contactId } = await linkContact(next);
+    data.contact = contactId ? { connect: { id: contactId } } : { disconnect: true };
+  }
+  if (LOCATION_FIELDS.some((f) => patch[f] !== undefined && patch[f] !== current[f])) {
+    const drive = await computeDrive(next);
+    Object.assign(data, drive);
+    next.driveMinutes = drive.driveMinutes;
+    next.driveMiles = drive.driveMiles;
+  }
+  Object.assign(data, scoreFields(next), { dedupeKey: dedupeKey(next) });
+  if (patch.assignedTo !== undefined && (patch.assignedTo ?? null) !== (current.assignedTo ?? null)) data.assignedAt = patch.assignedTo ? new Date() : null;
+  const log = activityFor(current, patch, author);
+  const [updated] = await prisma.$transaction([prisma.deal.update({ where: { id }, data }), ...(log.length ? [prisma.dealActivity.createMany({ data: log })] : [])]);
+  return updated as Deal;
+}
+
+type DealWithRels = Deal & { source: Pick<Source, "feedTier"> | null; contact: Pick<BrokerContact, "existingRelationship"> | null };
+
+export function toDTO(d: DealWithRels): DealDTO {
+  let reasons: string[] = [];
+  try {
+    reasons = d.fitReasons ? JSON.parse(d.fitReasons) : [];
+  } catch {
+    /* ignore */
+  }
+  return {
+    id: d.id, title: d.title, summary: d.summary, sector: d.sector, subVertical: d.subVertical,
+    sourceId: d.sourceId, sourcePlatform: d.sourcePlatform, sourceFeedTier: d.source?.feedTier ?? null, listingUrl: d.listingUrl,
+    revenue: d.revenue, ebitda: d.ebitda, cashFlow: d.cashFlow, askingPrice: d.askingPrice,
+    address: d.address, city: d.city, state: d.state, zip: d.zip, locationText: d.locationText, lat: d.lat, lng: d.lng,
+    driveMinutes: d.driveMinutes, driveMiles: d.driveMiles, driveMethod: d.driveMethod, driveError: d.driveError,
+    brokerFirm: d.brokerFirm, contactName: d.contactName, workPhone: d.workPhone, directPhone: d.directPhone, email: d.email,
+    contactId: d.contactId, contactExisting: d.contact?.existingRelationship ?? false,
+    listingStatus: d.listingStatus,
+    assignedTo: d.assignedTo, assignedAt: d.assignedAt?.toISOString() ?? null,
+    status: d.status, passReason: d.passReason, notes: d.notes,
+    fitBadge: d.fitBadge, sizeFit: d.sizeFit, geoFit: d.geoFit, sectorFit: d.sectorFit, fitReasons: reasons,
+    origin: d.origin, dateAdded: d.dateAdded.toISOString(), updatedAt: d.updatedAt.toISOString(),
+  };
+}
+
+export const dealInclude = { source: { select: { feedTier: true } }, contact: { select: { existingRelationship: true } } } as const;
+
+export async function getDealDTO(id: string) {
+  const d = await prisma.deal.findUnique({ where: { id }, include: dealInclude });
+  return d ? toDTO(d) : null;
+}
