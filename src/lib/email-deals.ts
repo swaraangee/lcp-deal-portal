@@ -1,0 +1,106 @@
+/** Email Dealflow persistence: DTOs, list queries and Promote to Pipeline. Server-only. */
+import type { EmailDeal } from "@prisma/client";
+import { prisma } from "./db";
+import { createDeal, findDuplicate, type DealInput } from "./deals";
+import { loadMandate } from "./mandate";
+import type { ParsedListing } from "./parse";
+
+export interface EmailDealDTO {
+  id: string;
+  subject: string;
+  senderName: string | null;
+  senderEmail: string | null;
+  receivedAt: string;
+  snippet: string | null;
+  bodyText: string | null;
+  attachments: string[];
+  isDeal: boolean;
+  flagReason: string | null;
+  extractedTitle: string | null;
+  brokerFirm: string | null;
+  sector: string | null;
+  subVertical: string | null;
+  geography: string | null;
+  revenue: number | null;
+  ebitda: number | null;
+  cashFlow: number | null;
+  askingPrice: number | null;
+  fitScore: "Strong Fit" | "Partial Fit" | "Low Fit";
+  fitRationale: string[];
+  status: "New" | "Promoted" | "Dismissed";
+  promotedDealId: string | null;
+  actedBy: string | null;
+  actedAt: string | null;
+}
+
+const arr = (s: string | null): string[] => {
+  try {
+    const v = s ? JSON.parse(s) : [];
+    return Array.isArray(v) ? v.map(String) : [];
+  } catch {
+    return [];
+  }
+};
+
+export function toEmailDTO(e: EmailDeal): EmailDealDTO {
+  return {
+    id: e.id, subject: e.subject, senderName: e.senderName, senderEmail: e.senderEmail, receivedAt: e.receivedAt.toISOString(),
+    snippet: e.snippet, bodyText: e.bodyText, attachments: arr(e.attachments), isDeal: e.isDeal, flagReason: e.flagReason,
+    extractedTitle: e.extractedTitle, brokerFirm: e.brokerFirm, sector: e.sector, subVertical: e.subVertical, geography: e.geography,
+    revenue: e.revenue, ebitda: e.ebitda, cashFlow: e.cashFlow, askingPrice: e.askingPrice,
+    fitScore: (e.fitScore as EmailDealDTO["fitScore"]) ?? "Low Fit", fitRationale: arr(e.fitRationale),
+    status: (e.status as EmailDealDTO["status"]) ?? "New", promotedDealId: e.promotedDealId, actedBy: e.actedBy, actedAt: e.actedAt?.toISOString() ?? null,
+  };
+}
+
+/** Sidebar badge: new relevant (Strong / Partial Fit) deal emails not yet promoted or dismissed. */
+export const newRelevantCount = () => prisma.emailDeal.count({ where: { status: "New", isDeal: true, fitScore: { in: ["Strong Fit", "Partial Fit"] } } }).catch(() => 0);
+
+/** The label shown in the pipeline's Source column. */
+export const emailSourceLabel = (e: Pick<EmailDeal, "brokerFirm" | "senderName" | "senderEmail">) =>
+  `Email Dealflow — ${e.brokerFirm || e.senderName || e.senderEmail || "Unknown sender"}`;
+
+export type PromoteResult = { ok: true; dealId: string } | { ok: false; status: number; error: string; duplicateId?: string; duplicateTitle?: string };
+
+export async function promoteEmailDeal(id: string, author: string, force = false): Promise<PromoteResult> {
+  const e = await prisma.emailDeal.findUnique({ where: { id } });
+  if (!e) return { ok: false, status: 404, error: "Email not found" };
+  if (e.status === "Promoted" && e.promotedDealId && (await prisma.deal.findUnique({ where: { id: e.promotedDealId }, select: { id: true } })))
+    return { ok: true, dealId: e.promotedDealId };
+
+  let p: Partial<ParsedListing> = {};
+  try {
+    p = e.parsedJson ? (JSON.parse(e.parsedJson) as ParsedListing) : {};
+  } catch {
+    p = {};
+  }
+  const sourcePlatform = emailSourceLabel(e);
+  const received = e.receivedAt.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/New_York" });
+  const input: DealInput = {
+    title: e.extractedTitle || e.subject,
+    summary: p.summary ?? e.snippet ?? null,
+    sector: e.sector && e.sector !== "Other" ? e.sector : null,
+    subVertical: e.subVertical,
+    revenue: e.revenue, ebitda: e.ebitda, cashFlow: e.cashFlow, askingPrice: e.askingPrice,
+    address: p.address ?? null, city: p.city ?? null, state: p.state ?? null, zip: p.zip ?? null, locationText: p.locationText ?? e.geography,
+    brokerFirm: e.brokerFirm,
+    contactName: p.contactName ?? e.senderName,
+    email: p.email ?? e.senderEmail,
+    workPhone: p.workPhone ?? null, directPhone: p.directPhone ?? null,
+    listingUrl: p.listingUrl ?? null,
+    sourcePlatform,
+    rawText: `Subject: ${e.subject}\nFrom: ${e.senderName ?? ""} <${e.senderEmail ?? ""}>\nReceived: ${received}\n\n${e.bodyText ?? e.snippet ?? ""}`.slice(0, 20_000),
+    origin: "email",
+  };
+  if (!force) {
+    const dup = await findDuplicate(input);
+    if (dup) return { ok: false, status: 409, error: "duplicate", duplicateId: dup.id, duplicateTitle: dup.title };
+  }
+  await loadMandate();
+  const deal = await createDeal(input);
+  await prisma.$transaction([
+    prisma.dealActivity.create({ data: { dealId: deal.id, author, kind: "system", body: `Promoted from Email Dealflow — "${e.subject.slice(0, 140)}" (received ${received})` } }),
+    prisma.emailDeal.update({ where: { id }, data: { status: "Promoted", promotedDealId: deal.id, actedBy: author, actedAt: new Date() } }),
+  ]);
+  return { ok: true, dealId: deal.id };
+}

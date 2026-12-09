@@ -4,6 +4,7 @@ import { Sidebar } from "@/components/Sidebar";
 import { Toaster } from "@/components/ui";
 import { currentUser } from "@/lib/session";
 import { activeSourceCount } from "@/lib/mandate";
+import { newRelevantCount } from "@/lib/email-deals";
 import "./globals.css";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
@@ -15,12 +16,12 @@ export const metadata: Metadata = {
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const [user, activeSources] = await Promise.all([currentUser(), activeSourceCount()]);
+  const [user, activeSources, newEmailDeals] = await Promise.all([currentUser(), activeSourceCount(), newRelevantCount()]);
   return (
     <html lang="en" className={`${inter.variable} ${newsreader.variable}`}>
       <body className="font-sans text-[13px] leading-5">
         <div className="flex min-h-screen flex-col md:flex-row">
-          <Sidebar user={user} activeSources={activeSources} />
+          <Sidebar user={user} activeSources={activeSources} newEmailDeals={newEmailDeals} />
           <main className="min-w-0 flex-1">{children}</main>
         </div>
         <Toaster />

@@ -1,8 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { authMode, SESSION_COOKIE, sessionEmail } from "@/lib/auth";
 
-/** Paths reachable without a session. /api/cron validates CRON_SECRET itself. */
-const PUBLIC = [/^\/login\/?$/, /^\/api\/auth\//, /^\/api\/cron\//];
+/** Paths reachable without a session. /api/cron and /api/email-scan validate CRON_SECRET (or the session) themselves. */
+const PUBLIC = [/^\/login\/?$/, /^\/api\/auth\//, /^\/api\/cron\//, /^\/api\/email-scan\/?$/];
 
 export async function middleware(req: NextRequest) {
   const { pathname, search } = req.nextUrl;

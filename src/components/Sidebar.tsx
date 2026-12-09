@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { BriefcaseBusiness, ChevronsLeft, ChevronsRight, Globe, KeyRound, LogOut, Menu, ScrollText, Target, UsersRound, X } from "lucide-react";
+import { BriefcaseBusiness, ChevronsLeft, ChevronsRight, Globe, KeyRound, LogOut, Mail, Menu, ScrollText, Target, UsersRound, X } from "lucide-react";
 import { cx } from "@/lib/format";
 
 const NAV = [
   { href: "/", label: "Deal Pipeline", icon: BriefcaseBusiness },
+  { href: "/email", label: "Email Dealflow", icon: Mail, badge: "email" as const },
   { href: "/directory", label: "Source Directory", icon: Globe, badge: "sources" as const },
   { href: "/mandate", label: "Mandate & Keywords", icon: Target },
   { href: "/sources", label: "Credentials Vault", icon: KeyRound },
@@ -16,7 +17,7 @@ const NAV = [
 ];
 
 /** Desktop: collapsible rail (state persisted in localStorage). Mobile (< 768px): top bar + slide-over menu. */
-export function Sidebar({ user, activeSources }: { user: string; activeSources: number | null }) {
+export function Sidebar({ user, activeSources, newEmailDeals }: { user: string; activeSources: number | null; newEmailDeals: number | null }) {
   const path = usePathname();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -95,7 +96,7 @@ export function Sidebar({ user, activeSources }: { user: string; activeSources: 
                 <X size={18} />
               </button>
             </div>
-            <NavLinks path={path} collapsed={false} large activeSources={activeSources} />
+            <NavLinks path={path} collapsed={false} large activeSources={activeSources} newEmailDeals={newEmailDeals} />
             <Mandate />
             <SignOut user={user} collapsed={false} />
           </aside>
@@ -111,7 +112,7 @@ export function Sidebar({ user, activeSources }: { user: string; activeSources: 
           </div>
         </div>
 
-        <NavLinks path={path} collapsed={collapsed} activeSources={activeSources} />
+        <NavLinks path={path} collapsed={collapsed} activeSources={activeSources} newEmailDeals={newEmailDeals} />
 
         {!collapsed && <Mandate />}
         <SignOut user={user} collapsed={collapsed} />
@@ -128,17 +129,18 @@ export function Sidebar({ user, activeSources }: { user: string; activeSources: 
   );
 }
 
-function NavLinks({ path, collapsed, large, activeSources }: { path: string; collapsed: boolean; large?: boolean; activeSources: number | null }) {
+function NavLinks({ path, collapsed, large, activeSources, newEmailDeals }: { path: string; collapsed: boolean; large?: boolean; activeSources: number | null; newEmailDeals: number | null }) {
   return (
     <nav className="flex-1 space-y-0.5 p-2.5">
       {NAV.map(({ href, label, icon: Icon, ...rest }) => {
-        const badge = "badge" in rest && activeSources != null ? activeSources : null;
+        const kind = "badge" in rest ? rest.badge : null;
+        const badge = kind === "sources" ? activeSources : kind === "email" && newEmailDeals ? newEmailDeals : null;
         const active = href === "/" ? path === "/" : path.startsWith(href);
         return (
           <Link
             key={href}
             href={href}
-            title={collapsed ? `${label}${badge != null ? ` · ${badge} active` : ""}` : undefined}
+            title={collapsed ? `${label}${badge != null ? ` · ${badge} ${kind === "email" ? "new" : "active"}` : ""}` : undefined}
             className={cx(
               "group relative flex items-center gap-2.5 overflow-hidden whitespace-nowrap rounded-md transition-colors duration-200",
               large ? "px-3 py-3 text-[14px]" : "px-[13px] py-2 text-[13px]",
@@ -152,9 +154,15 @@ function NavLinks({ path, collapsed, large, activeSources }: { path: string; col
             </span>
             <span className={cx("flex-1 truncate transition-opacity duration-200", collapsed ? "opacity-0" : "opacity-100")}>{label}</span>
             {badge != null && !collapsed && (
-              <span className="num shrink-0 rounded-full border border-gold-line bg-gold-soft px-1.5 py-px text-[10.5px] font-medium leading-4 text-gold-deep" title="Websites included in Refresh Deal Feed">
-                {badge} Active
-              </span>
+              kind === "email" ? (
+                <span className="num shrink-0 rounded-full bg-gold px-1.5 py-px text-[10.5px] font-semibold leading-4 text-white" title="New Strong / Partial Fit deal emails">
+                  {badge > 99 ? "99+" : badge} new
+                </span>
+              ) : (
+                <span className="num shrink-0 rounded-full border border-gold-line bg-gold-soft px-1.5 py-px text-[10.5px] font-medium leading-4 text-gold-deep" title="Websites included in Refresh Deal Feed">
+                  {badge} Active
+                </span>
+              )
             )}
           </Link>
         );

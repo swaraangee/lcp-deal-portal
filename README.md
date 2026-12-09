@@ -20,7 +20,8 @@ Next.js 15 (App Router) · Prisma 6 + PostgreSQL · Cheerio (+ Playwright locall
    | --- | --- |
    | `DATABASE_URL` | pooled Postgres URL from step 1 |
    | `TEAM_ACCESS_PASSWORD` | team password paired with an allowed email at sign-in (**required** — sign-in is disabled without it) |
-   | `CRON_SECRET` | random string; Vercel Cron sends it to `/api/cron/refresh` (daily auto-refresh, 11:00 UTC) |
+   | `CRON_SECRET` | random string; Vercel Cron sends it to `/api/cron/refresh` (daily auto-refresh, 11:00 UTC) and `/api/email-scan` (daily inbox scan, 12:00 UTC / 7:00 AM EST) |
+   | `IMAP_HOST`, `IMAP_PORT`, `IMAP_USER`, `IMAP_PASS` | acquisitions mailbox for Email Dealflow (Intermedia Exchange / Outlook / any IMAP server; port defaults to 993). Optional: `IMAP_MAILBOX` (default `INBOX`), `IMAP_SECURE` |
    | `GOOGLE_MAPS_API_KEY` | *recommended* — traffic-aware drive times and reliable geocoding from cloud IPs |
 4. **Deploy** — `vercel deploy --prod` (or push to the connected Git repo). `npm run build` runs `prisma generate`.
 
@@ -61,6 +62,12 @@ All variables are documented in `.env.example`.
 - **Read-only deal data**: financials, sector, location, drive time, broker, source and listing URL come from
   the listing / Quick Import and can't be edited in the app (the API rejects them too). The team changes only
   LCP status (and pass reason), broker listing status, notes, and the CIM Tracker tick.
+- **Email Dealflow** (sidebar, with a "N new" badge): scans the acquisitions inbox over IMAP — daily via Vercel
+  Cron and on demand with *Scan Inbox Now*. Each run reads mail since the last completed scan (first run: last 7
+  days), never re-imports a Message-ID, separates broker teasers from newsletters / notifications / auto-replies,
+  extracts title, broker, location, revenue, EBITDA and asking price, and scores each teaser against the active
+  Mandate & Keywords. *Promote to Pipeline* creates a Deal (source "Email Dealflow — <broker>"); *Dismiss* hides it.
+  Non-deal mail keeps only headers and a snippet.
 - **Source Directory** (sidebar, with an "N Active" badge): every broker firm / listing site in Neon with type,
   fit tier, last-checked time and an Active / Paused switch. Refresh Deal Feed (and the daily cron) scans exactly
   the Active sources — tuned scrapers where one exists, the generic listing-card reader otherwise. *+ Add Website /

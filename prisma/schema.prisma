@@ -171,6 +171,44 @@ model MandateRule {
   @@index([category, active])
 }
 
+/// Deal teasers found in the acquisitions inbox (IMAP scan → "Email Dealflow" tab). Every scanned message is kept
+/// (non-deal newsletters / notifications with isDeal = false and no body) so a messageId is never imported twice.
+model EmailDeal {
+  id             String    @id @default(cuid())
+  messageId      String    @unique /// RFC 5322 Message-ID (or a mailbox/UID fallback)
+  subject        String
+  senderName     String?
+  senderEmail    String?
+  receivedAt     DateTime
+  snippet        String? /// first ~300 characters of the clean body
+  bodyText       String? /// clean plain-text body (deal emails only, capped)
+  attachments    String? /// JSON string[] of attachment file names (e.g. teaser / CIM PDFs)
+  isDeal         Boolean   @default(false) /// deal-signal detector verdict
+  flagReason     String? /// why it was / wasn't treated as a deal
+  extractedTitle String?
+  brokerFirm     String?
+  sector         String?
+  subVertical    String?
+  geography      String?
+  revenue        Float?
+  ebitda         Float?
+  cashFlow       Float?
+  askingPrice    Float?
+  fitScore       String    @default("Low Fit") /// Strong Fit | Partial Fit | Low Fit
+  fitRationale   String? /// JSON string[] — same reasons as the pipeline fit assessment
+  parsedJson     String? /// full parse (contacts, location…) used when promoting to the pipeline
+  status         String    @default("New") /// New | Promoted | Dismissed
+  promotedDealId String?
+  actedBy        String? /// who promoted / dismissed it
+  actedAt        DateTime?
+  mailbox        String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([status, isDeal, fitScore])
+  @@index([receivedAt])
+}
+
 model RefreshLog {
   id               String    @id @default(cuid())
   trigger          String    @default("manual")

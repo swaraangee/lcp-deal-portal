@@ -20,7 +20,9 @@
   "dependencies": {
     "@prisma/client": "^6.19.3",
     "cheerio": "^1.2.0",
+    "imapflow": "^2.12.2",
     "lucide-react": "^1.87.0",
+    "mailparser": "^3.15.2",
     "next": "^15.5.29",
     "playwright": "^1.65.2",
     "react": "^19.1.1",
@@ -28,6 +30,7 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.5",
+    "@types/mailparser": "^3.9.0",
     "@types/node": "^22.20.7",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
