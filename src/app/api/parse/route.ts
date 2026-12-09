@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { loadMandate } from "@/lib/mandate";
 import { prisma } from "@/lib/db";
 import { parseListingText } from "@/lib/parse";
 import { scoreDeal } from "@/lib/criteria";
@@ -9,6 +10,7 @@ import { domainOf, platformName } from "@/lib/sources";
 export async function POST(req: Request) {
   const { text, sourceId } = (await req.json()) as { text?: string; sourceId?: string };
   if (!text || text.trim().length < 20) return NextResponse.json({ error: "Paste the listing text or teaser email (at least a few lines)." }, { status: 400 });
+  await loadMandate();
   const sources = await prisma.source.findMany({ select: { id: true, name: true, url: true } });
   const parsed = parseListingText(text, { knownFirms: sources.map((s) => ({ name: platformName(s.name), domain: domainOf(s.url) })) });
   const src = sources.find((s) => s.id === sourceId);

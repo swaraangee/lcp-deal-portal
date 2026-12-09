@@ -10,6 +10,8 @@ export interface ParsedListing {
   summary: string | null;
   sector: string | null;
   subVertical: string | null;
+  /** Fit weight of the keyword that classified it (Mandate & Keywords). */
+  sectorWeight?: "Strong Fit" | "Partial Fit" | null;
   revenue: number | null;
   ebitda: number | null;
   cashFlow: number | null;
@@ -320,13 +322,14 @@ export function parseListingText(text: string, opts: { knownFirms?: KnownFirm[];
   const loc = extractLocation(deglue(clean));
   const contacts = extractContacts(clean, opts.knownFirms);
   const title = opts.title ?? extractTitle(clean);
-  const { sector, subVertical } = classifySector(clean, title);
+  const { sector, subVertical, weight: sectorWeight } = classifySector(clean, title);
   const url = clean.match(/https?:\/\/[^\s<>")\]]+/)?.[0]?.replace(/[.,;]+$/, "") ?? null;
   return {
     title,
     summary: summarize(clean, title),
     sector,
     subVertical,
+    sectorWeight,
     ...fin,
     ...loc,
     ...contacts,

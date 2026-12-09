@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Check, ChevronDown, ClipboardPaste, SlidersHorizontal, Search, X } from "lucide-react";
 import type { DealDTO } from "@/lib/types";
-import { CORE_STATES, EBITDA_MAX, EBITDA_MIN, ebitdaMargin, FEED_TIERS, LISTING_STATUSES, MARGIN_TARGET, SECTORS, SPOKEN_FOR, STATUSES, withinRadius } from "@/lib/criteria";
+import { CORE_STATES, EBITDA_MAX, EBITDA_MIN, ebitdaMargin, FEED_TIERS, LISTING_STATUSES, MARGIN_TARGET, SPOKEN_FOR, type Taxonomy, STATUSES, withinRadius } from "@/lib/criteria";
 import { cx, fmtDate, fmtDateTime, fmtDrive, fmtMoney, fmtMultiple, fmtPct, multiple, relativeDay } from "@/lib/format";
 import { Button, CimCheck, FitBadge, MultiSelect, PageHeader, Segmented, Toggle, toast, useClickOutside, type Option } from "../ui";
 import { DealDrawer } from "./DealDrawer";
@@ -47,6 +47,7 @@ export function Pipeline(props: {
   initialImportSource: string | null;
   initialOpenId: string | null;
   currentUser: string;
+  taxonomy: Taxonomy;
 }) {
   const [deals, setDeals] = useState(props.initialDeals);
   const [lastRefreshed, setLastRefreshed] = useState(props.lastRefreshed);
@@ -107,11 +108,11 @@ export function Pipeline(props: {
 
   const sectorOptions: Option[] = useMemo(
     () =>
-      SECTORS.flatMap((s) => [
+      props.taxonomy.sectors.flatMap((s) => [
         { value: `S:${s.name}`, label: `All ${s.name}`, group: s.name, count: deals.filter((d) => d.sector === s.name).length },
-        ...s.subs.map((v) => ({ value: `V:${v.name}`, label: v.name, group: s.name, indent: true, count: deals.filter((d) => d.subVertical === v.name).length })),
+        ...s.segments.map((v) => ({ value: `V:${v.name}`, label: v.name, group: s.name, indent: true, count: deals.filter((d) => d.subVertical === v.name).length })),
       ]),
-    [deals],
+    [deals, props.taxonomy],
   );
 
   const sourceOptions: Option[] = useMemo(() => {
@@ -476,6 +477,7 @@ export function Pipeline(props: {
       {importOpen && (
         <QuickImport
           sources={props.sources}
+          taxonomy={props.taxonomy}
           initialSourceId={props.initialImportSource}
           onClose={() => setImportOpen(false)}
           onCreated={(d) => {

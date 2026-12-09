@@ -6,6 +6,7 @@ import { summarize } from "./parse";
 import { robotsAllows } from "./robots";
 import { extractDetail, extractListingLinks, extractListings, listingFromDetailPage, loadPage, SCRAPERS, ScrapeContext, type ScrapedListing, type ScraperConfig } from "./scrapers";
 import { domainOf, platformName } from "./sources";
+import { ensureConfig, loadMandate } from "./mandate";
 import type { SourceRunResult } from "./types";
 
 /**
@@ -56,7 +57,13 @@ export async function startRefresh(trigger = "manual"): Promise<{ logId: string;
   const running = await prisma.refreshLog.findFirst({ where: { status: "running", updatedAt: { gt: new Date(Date.now() - STALE_MS) } }, orderBy: { startedAt: "desc" } });
   if (running) return { logId: running.id, resumed: true };
   await prisma.refreshLog.updateMany({ where: { status: "running" }, data: { status: "failed", finishedAt: new Date(), lockedUntil: null } });
-  const sources = await prisma.source.findMany({ where: { scraperKey: { not: null } }, select: { id: true }, orderBy: { name: "asc" } });
+  await ensureConfig();
+  // Every Active source in the Source Directory: a tuned scraper config if one exists, else the generic one.
+  const sources = await prisma.source.findMany({
+    where: { active: true, OR: [{ scraperKey: { not: null } }, { url: { not: null } }] },
+    select: { id: true },
+    orderBy: { name: "asc" },
+  });
   const log = await prisma.refreshLog.create({ data: { trigger, pending: JSON.stringify(sources.map((s) => s.id)), details: "[]" } });
   return { logId: log.id, resumed: false };
 }
@@ -121,13 +128,22 @@ async function collectListings(ctx: ScrapeContext, cfg: ScraperConfig, urls: str
   return all.filter((l) => (seen.has(l.listingUrl) ? false : (seen.add(l.listingUrl), true)));
 }
 
+/**
+ * Sources added from the Source Directory have no tuned config: scan their URL with the generic
+ * repeated-listing-card extractor (headless fallback where available).
+ */
+function genericConfig(src: { name: string; url: string | null; type: string }): ScraperConfig | undefined {
+  if (!src.url) return undefined;
+  return { key: "generic", firm: platformName(src.name), url: src.url, marketplace: src.type !== "Broker Firm", playwright: "fallback", maxDetails: 6 };
+}
+
 async function runSource(
   ctx: ScrapeContext,
-  src: { id: string; name: string; url: string | null; scraperKey: string | null },
+  src: { id: string; name: string; url: string | null; scraperKey: string | null; type: string },
   knownFirms: KnownFirms,
   hardDeadline: number,
 ): Promise<SourceRunResult & { incomplete?: boolean }> {
-  const cfg = SCRAPERS[src.scraperKey!];
+  const cfg = src.scraperKey ? SCRAPERS[src.scraperKey] : genericConfig(src);
   const urls = cfg?.urls ?? [cfg?.url ?? src.url].filter((u): u is string => Boolean(u));
   const r: SourceRunResult = { source: src.name, url: urls[0] ?? "", ok: false, method: "skipped", listingsFound: 0, newDeals: 0, duplicates: 0, newTitles: [] };
   if (!cfg || !urls.length) {
@@ -168,6 +184,7 @@ async function runSource(
         summary: merged.summary,
         sector: merged.sector,
         subVertical: merged.subVertical,
+        sectorWeight: merged.sectorWeight,
         rawText: merged.rawText,
         sourceId: src.id,
         sourcePlatform: platformName(src.name),
@@ -229,6 +246,7 @@ export async function runStep(logId: string, budgetMs = STEP_BUDGET_MS): Promise
   if (lease.count === 0) return snapshot(logId, true);
 
   const log = await prisma.refreshLog.findUniqueOrThrow({ where: { id: logId } });
+  await loadMandate(); // classify + score new listings against the sectors / segments / keywords active in Neon right now
   const pending: string[] = log.pending ? JSON.parse(log.pending) : [];
   const results = new Map<string, SourceRunResult>((log.details ? (JSON.parse(log.details) as SourceRunResult[]) : []).map((r) => [r.source, r]));
   const sources = new Map((await prisma.source.findMany({ where: { id: { in: pending } } })).map((s) => [s.id, s]));
@@ -269,7 +287,7 @@ export async function runStep(logId: string, budgetMs = STEP_BUDGET_MS): Promise
       if (!r.incomplete) {
         await prisma.source.update({
           where: { id: src.id },
-          data: { lastScrapedAt: new Date(), lastScrapeOk: r.ok && r.listingsFound > 0, lastScrapeNote: r.error ?? `${r.listingsFound} listings · ${r.newDeals} new · ${r.duplicates} duplicates (${r.method})` },
+          data: { lastScrapedAt: new Date(), lastCheckedAt: new Date(), lastScrapeOk: r.ok && r.listingsFound > 0, lastScrapeNote: r.error ?? `${r.listingsFound} listings · ${r.newDeals} new · ${r.duplicates} duplicates (${r.method})` },
         });
       }
       await persist();
@@ -308,9 +326,9 @@ async function enrichFromDetail(ctx: ScrapeContext, l: ScrapedListing, knownFirm
       email: pick(l.email, d.email),
       // classify from the card + the top of the detail page only (sidebars list unrelated listings)
       ...(() => {
-        if (l.sector) return { sector: l.sector, subVertical: l.subVertical };
+        if (l.sector) return { sector: l.sector, subVertical: l.subVertical, sectorWeight: l.sectorWeight };
         const c = classifySector(`${l.rawText}\n${text.slice(0, 2000)}`, l.title);
-        return { sector: c.sector, subVertical: c.subVertical };
+        return { sector: c.sector, subVertical: c.subVertical, sectorWeight: c.weight };
       })(),
       // summarize only the top of the detail page — sidebars carry blog posts and other listings
       summary: (() => {

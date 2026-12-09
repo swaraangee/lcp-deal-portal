@@ -8,7 +8,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { PrismaClient } from "@prisma/client";
-import { buildSourceSeeds, platformName } from "../src/lib/sources";
+import { buildSourceSeeds, platformName, tierFromFitTier, typeFromCategory } from "../src/lib/sources";
+import { loadMandate } from "../src/lib/mandate";
 import { classifySector, scoreDeal } from "../src/lib/criteria";
 import { batchDriveFromHQ } from "../src/lib/geo";
 import { dedupeKey } from "../src/lib/deals";
@@ -106,7 +107,12 @@ async function main() {
   // Sources: upsert by unique name — catalog fields refresh, scrape history (lastScraped*) is never touched.
   for (const s of seeds) {
     const { name, ...data } = s;
-    await prisma.source.upsert({ where: { name }, create: { name, ...data }, update: data });
+    // type / tier / active are managed in the Source Directory: set on create only, never overwritten.
+    await prisma.source.upsert({
+      where: { name },
+      create: { name, ...data, type: typeFromCategory(data.category), tier: tierFromFitTier(data.fitTier), active: Boolean(data.scraperKey) },
+      update: data,
+    });
   }
   console.log(`✓ ${seeds.length} sources upserted (${seeds.filter((s) => s.inCsv).length} from CSV, ${seeds.filter((s) => !s.inCsv).length} not in CSV: PDF-only + added)`);
 
@@ -116,6 +122,7 @@ async function main() {
   }
   console.log(`✓ ${EXISTING_CONTACTS.length} existing LCP broker relationships upserted`);
 
+  await loadMandate(); // seeds MandateRule on first run and classifies with the active mandate
   const sources = new Map((await prisma.source.findMany()).map((s) => [s.name, s]));
   const urlFor = (i: number) => `${sources.get(DEALS[i].source)?.url ?? "https://example.com/"}#lcp-sample-${i + 1}`;
   const existing = new Set((await prisma.deal.findMany({ where: { listingUrl: { in: DEALS.map((_, i) => urlFor(i)) } }, select: { listingUrl: true } })).map((d) => d.listingUrl));
@@ -129,9 +136,9 @@ async function main() {
   const now = new Date();
   for (const { d, i } of missing) {
     const src = sources.get(d.source);
-    const { sector, subVertical } = classifySector(d.summary, d.title);
+    const { sector, subVertical, weight: sectorWeight } = classifySector(d.summary, d.title);
     const drive = driveByIdx.get(i);
-    const score = scoreDeal({ revenue: d.revenue, ebitda: d.ebitda, cashFlow: d.cashFlow ?? null, state: d.state, locationText: d.locationText, sector, subVertical, driveMinutes: drive?.driveMinutes, driveMiles: drive?.driveMiles });
+    const score = scoreDeal({ revenue: d.revenue, ebitda: d.ebitda, cashFlow: d.cashFlow ?? null, state: d.state, locationText: d.locationText, sector, subVertical, sectorWeight, driveMinutes: drive?.driveMinutes, driveMiles: drive?.driveMiles });
     const contact = await prisma.brokerContact.upsert({
       where: { name_firm: { name: d.contact, firm: d.firm } },
       create: { name: d.contact, firm: d.firm, workPhone: d.work ?? null, directPhone: d.direct ?? null, email: d.email ?? null },

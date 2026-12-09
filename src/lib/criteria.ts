@@ -1,3 +1,5 @@
+import { SEED_TAXONOMY, type FitWeight } from "./mandate-seed";
+
 /**
  * LCP 2026 Investment Criteria (source: LCP_Investment_Criteria_2026.pdf)
  * Target EBITDA $1M–$15M · 10%+ EBITDA margin · NY / NJ / CT / PA / MA · 4 core sectors.
@@ -60,56 +62,149 @@ export type FitBadge = (typeof FIT_BADGES)[number];
 
 export const FEED_TIERS = ["Daily Core Feed", "Weekly Broad Sweep", "Directory Only", "Out of Mandate"] as const;
 
-type SubDef = { name: string; patterns: RegExp[] };
-type SectorDef = { name: string; subs: SubDef[] };
-
 const re = (s: string) => new RegExp(s, "i");
 
-export const SECTORS: SectorDef[] = [
-  {
-    name: "Healthcare",
-    subs: [
-      { name: "Home Care", patterns: [re("\\bhome ?(health )?care\\b"), re("\\bhome health\\b"), re("\\blhcsa\\b"), re("\\bchha\\b"), re("\\bcdpap\\b"), re("\\bprivate duty\\b"), re("\\bpersonal care (services|aide)"), re("\\bcompanion care\\b"), re("\\bhospice\\b"), re("\\bmasshealth\\b")] },
-      { name: "Senior & Assisted Living", patterns: [re("\\bassisted living\\b"), re("\\bsenior (living|care|housing)\\b"), re("\\bmemory care\\b"), re("\\bindependent living\\b"), re("\\belder ?care\\b")] },
-      { name: "Adult & Child Day Care", patterns: [re("\\badult day\\b"), re("\\bchild ?care\\b"), re("\\bday ?care\\b"), re("\\bpre-?school\\b"), re("\\bearly (learning|childhood)\\b")] },
-      { name: "Physical Therapy", patterns: [re("\\bphysical therap"), re("\\boccupational therap"), re("\\bphysiotherap"), re("(?<!drug |alcohol |addiction )\\brehab(ilitation)? (clinic|center|services)\\b"), re("\\bpt clinic")] },
-      { name: "Nursing Homes", patterns: [re("\\bnursing (home|facility)"), re("\\bskilled nursing\\b"), re("\\bsnf\\b"), re("\\blong[- ]term care\\b")] },
-      { name: "Medical Labs", patterns: [re("\\b(medical|clinical|diagnostic|testing|independent) lab"), re("\\blaboratory\\b"), re("\\btoxicology\\b")] },
-      { name: "Urgent Care", patterns: [re("\\burgent care\\b"), re("\\bwalk-in (clinic|medical)")] },
-      { name: "Medical Spas", patterns: [re("\\bmed(ical)? ?spa\\b"), re("\\baesthetic (clinic|practice|medicine)")] },
-      { name: "Medical Billing", patterns: [re("\\bmedical (billing|coding)\\b"), re("\\brevenue cycle\\b"), re("\\brcm\\b")] },
-      { name: "Medical Practices", patterns: [re("\\b(medical|physician|healthcare|primary care|pediatric|dermatology|cardiology|psychology|psychiatry|behavioral health|orthopedic|podiatry|chiropractic) (practice|group|clinic)"), re("\\bprimary care\\b"), re("\\bmedical practice\\b"), re("\\bbehavioral health\\b"), re("\\bmedical (supplier|equipment|supply)")] },
-    ],
-  },
-  {
-    name: "Professional Services",
-    subs: [
-      { name: "Recruitment / Executive Search", patterns: [re("\\brecruit(ing|ment|er)\\b"), re("\\bexecutive search\\b"), re("\\bheadhunt"), re("\\btalent acquisition\\b"), re("\\bplacement (firm|agency)")] },
-      { name: "Staffing", patterns: [re("\\bstaffing\\b"), re("\\btemp(orary)? (labor|staff|agency|help)"), re("\\bemployment agency\\b"), re("\\bper[- ]diem\\b"), re("\\bworkforce solutions\\b")] },
-      { name: "B2B Outsourced Services", patterns: [re("\\boutsourc"), re("\\bbpo\\b"), re("\\bpayroll (services|processing)"), re("\\bbookkeeping\\b"), re("\\bmanaged (it|services) provider\\b"), re("\\bmsp\\b"), re("\\bcall cent(er|re)\\b"), re("\\bfacility (services|management)\\b"), re("\\bdocument (management|shredding)\\b"), re("\\bb2b services?\\b"), re("\\baccounting (firm|practice)\\b")] },
-    ],
-  },
-  {
-    name: "Home Services",
-    subs: [
-      { name: "Commercial Cleaning / Janitorial", patterns: [re("\\bjanitorial\\b"), re("\\bcommercial cleaning\\b"), re("\\bcleaning (company|services|business|contractor)"), re("\\bcustodial\\b")] },
-      { name: "HVAC", patterns: [re("\\bhvac\\b"), re("\\bheating,? (ventilation|and air|& air|& cooling|and cooling)"), re("\\bair condition"), re("\\bplumbing,? (&|and) heating\\b"), re("\\bmechanical contractor\\b"), re("\\brefrigeration\\b")] },
-      { name: "Roofing", patterns: [re("\\broof(ing|er|ers)\\b")] },
-      { name: "Landscaping", patterns: [re("\\blandscap"), re("\\blawn (care|maintenance)\\b"), re("\\bsnow (removal|plowing)\\b"), re("\\btree (service|care)\\b"), re("\\bgrounds maintenance\\b"), re("\\birrigation\\b")] },
-      { name: "Electrical", patterns: [re("\\belectrical (contractor|services|contracting|company)"), re("\\belectrician"), re("\\belectrical\\b")] },
-    ],
-  },
-  {
-    name: "Transportation & Logistics",
-    subs: [
-      { name: "Trucking", patterns: [re("\\btrucking\\b"), re("\\bfreight\\b"), re("\\btruckload\\b"), re("\\bltl\\b"), re("\\bfedex\\b"), re("\\bl/?haul"), re("\\bline ?haul\\b"), re("\\bdrayage\\b"), re("\\bcourier\\b"), re("\\b(transportation|logistics|delivery|hauling) (company|business|provider|services)"), re("\\b(motor|freight|ltl|truckload|common) carrier\\b"), re("\\bnon-emergency medical transport"), re("\\bambulette\\b")] },
-      { name: "Distribution / Wholesale Trade", patterns: [re("\\bdistribut(or|ion|ing)\\b"), re("\\bwholesale\\b"), re("\\bwarehous"), re("\\b3pl\\b"), re("\\b(snapple|beverage|bread|snack|vending) route\\b"), re("\\broute (business|for sale)\\b")] },
-    ],
-  },
-];
+// ── Mandate (sectors · industry segments · keywords) ─────────────────────────
+// Stored in the MandateRule table and edited on the "Mandate & Keywords" page. The server compiles the active
+// rules with setActiveMandate() before classifying or scoring; until then the built-in 2026 taxonomy is used.
 
-export const SECTOR_NAMES = SECTORS.map((s) => s.name);
-export const SUB_VERTICALS: Record<string, string[]> = Object.fromEntries(SECTORS.map((s) => [s.name, s.subs.map((x) => x.name)]));
+export const FIT_WEIGHTS = ["Strong Fit", "Partial Fit"] as const;
+export type { FitWeight };
+export const MANDATE_CATEGORIES = ["Sector", "Industry Segment", "Keyword"] as const;
+export type MandateCategory = (typeof MANDATE_CATEGORIES)[number];
+
+export interface MandateRuleLite {
+  category: string;
+  value: string;
+  parent: string | null;
+  fitWeight: string;
+  active: boolean;
+}
+
+/** Active sectors and their active segments — for filters, pickers and the Quick Import form. */
+export interface Taxonomy {
+  sectors: { name: string; weight: FitWeight; segments: { name: string; weight: FitWeight }[] }[];
+}
+
+interface CompiledSegment {
+  sector: string;
+  sub: string | null; // null = keywords attached straight to the sector
+  weight: FitWeight; // min(sector weight, segment weight)
+  keywords: { re: RegExp; weight: FitWeight }[];
+}
+interface CompiledMandate {
+  taxonomy: Taxonomy;
+  segments: CompiledSegment[];
+}
+
+const weakest = (...ws: (FitWeight | undefined | null)[]): FitWeight => (ws.includes("Partial Fit") ? "Partial Fit" : "Strong Fit");
+const asWeight = (w: string): FitWeight => (w === "Partial Fit" ? "Partial Fit" : "Strong Fit");
+
+/**
+ * Keyword phrase → RegExp. Case-insensitive whole words; space or hyphen also matches nothing ("day care" ≈
+ * "daycare"); trailing * = any ending ("landscap*"); (a|b) and ? as in regex; /…/ = raw regular expression.
+ * Throws on an invalid or empty-matching pattern.
+ */
+export function keywordPattern(raw: string): RegExp {
+  const v = raw.trim();
+  let rx: RegExp;
+  if (v.length > 2 && v.startsWith("/") && v.endsWith("/")) {
+    rx = new RegExp(v.slice(1, -1), "i");
+  } else {
+    let body = v.toLowerCase();
+    const open = body.endsWith("*");
+    if (open) body = body.slice(0, -1).trimEnd();
+    let out = "";
+    for (const ch of body) {
+      if (ch === " " || ch === "-") out += out.endsWith("[ -]?") ? "" : "[ -]?"; // one optional space or hyphen, never a line break
+      else if ("()|?".includes(ch)) out += ch;
+      else out += ch.replace(/[.*+^${}[\]\\/]/g, "\\$&");
+    }
+    const start = /^[\w(]/.test(body) ? "\\b" : "";
+    const end = open ? "" : /[\w)?]$/.test(body) ? "\\b" : "";
+    rx = new RegExp(`${start}${out}${end}`, "i");
+  }
+  if (rx.test("") || rx.test(" ")) throw new Error("Keyword would match everything");
+  return rx;
+}
+
+/** Built-in 2026 taxonomy as rules — the MandateRule seed. */
+export function seedRules(): (MandateRuleLite & { position: number })[] {
+  const out: (MandateRuleLite & { position: number })[] = [];
+  let pos = 0;
+  for (const s of SEED_TAXONOMY) {
+    out.push({ category: "Sector", value: s.name, parent: null, fitWeight: "Strong Fit", active: true, position: pos++ });
+    for (const seg of s.segments) {
+      out.push({ category: "Industry Segment", value: seg.name, parent: s.name, fitWeight: "Strong Fit", active: true, position: pos++ });
+      for (const k of seg.keywords) out.push({ category: "Keyword", value: k, parent: seg.name, fitWeight: "Strong Fit", active: true, position: pos++ });
+    }
+  }
+  return out;
+}
+
+/** Rules (in position order) → matcher. Inactive rules, and anything under an inactive parent, are ignored. */
+export function compileMandate(rules: MandateRuleLite[]): CompiledMandate {
+  const key = (s: string) => s.trim().toLowerCase();
+  const on = rules.filter((r) => r.active);
+  const sectors = on.filter((r) => r.category === "Sector" && key(r.value) !== "other");
+  const sectorByKey = new Map(sectors.map((s) => [key(s.value), s]));
+  const segRules = on.filter((r) => r.category === "Industry Segment" && r.parent && sectorByKey.has(key(r.parent)));
+  const segByKey = new Map(segRules.map((s) => [key(s.value), s]));
+
+  const segments: CompiledSegment[] = [];
+  const bySector = new Map<string, CompiledSegment[]>();
+  for (const sec of sectors) {
+    const list: CompiledSegment[] = segRules
+      .filter((g) => key(g.parent!) === key(sec.value))
+      .map((g) => ({ sector: sec.value, sub: g.value, weight: weakest(asWeight(sec.fitWeight), asWeight(g.fitWeight)), keywords: [] }));
+    list.push({ sector: sec.value, sub: null, weight: asWeight(sec.fitWeight), keywords: [] }); // sector-level keywords
+    bySector.set(key(sec.value), list);
+  }
+  for (const k of on.filter((r) => r.category === "Keyword" && r.parent)) {
+    let re: RegExp;
+    try {
+      re = keywordPattern(k.value);
+    } catch {
+      continue;
+    }
+    const seg = segByKey.get(key(k.parent!));
+    const target = seg
+      ? bySector.get(key(seg.parent!))?.find((c) => c.sub && key(c.sub) === key(seg.value))
+      : bySector.get(key(k.parent!))?.find((c) => c.sub === null);
+    target?.keywords.push({ re, weight: asWeight(k.fitWeight) });
+  }
+  for (const sec of sectors) segments.push(...(bySector.get(key(sec.value)) ?? []).filter((c) => c.keywords.length));
+
+  return {
+    segments,
+    taxonomy: {
+      sectors: sectors.map((s) => ({
+        name: s.value,
+        weight: asWeight(s.fitWeight),
+        segments: segRules.filter((g) => key(g.parent!) === key(s.value)).map((g) => ({ name: g.value, weight: asWeight(g.fitWeight) })),
+      })),
+    },
+  };
+}
+
+let ACTIVE: CompiledMandate = compileMandate(seedRules());
+
+/** Server: install the active MandateRule rows before classifying / scoring (see lib/mandate.ts). */
+export function setActiveMandate(rules: MandateRuleLite[]) {
+  ACTIVE = compileMandate(rules);
+}
+export function activeTaxonomy(): Taxonomy {
+  return ACTIVE.taxonomy;
+}
+export const DEFAULT_TAXONOMY: Taxonomy = compileMandate(seedRules()).taxonomy;
+
+/** Fit weight of a classified deal under the active mandate, or null when its sector isn't an active LCP sector. */
+export function sectorWeightFor(sector?: string | null, subVertical?: string | null, keywordWeight?: FitWeight | null): FitWeight | null {
+  const sec = ACTIVE.taxonomy.sectors.find((s) => s.name.toLowerCase() === (sector ?? "").toLowerCase());
+  if (!sec) return null;
+  const seg = subVertical ? sec.segments.find((g) => g.name.toLowerCase() === subVertical.toLowerCase()) : undefined;
+  return weakest(sec.weight, seg?.weight, keywordWeight);
+}
 
 /** Explicitly out-of-mandate business models (hard disqualifiers when no core sector matches). */
 const EXCLUDED: { label: string; pattern: RegExp }[] = [
@@ -156,20 +251,26 @@ export const NON_CORE_REGION =
   /\b(south ?east(ern)?( u\.?s\.?)?|south ?west(ern)?|mid-?west(ern)?|north ?west(ern)?|western u\.?s\.?|west coast|pacific|gulf coast|southern u\.?s\.?|sun ?belt|rocky mountain|great lakes|canada|europe|ireland|united kingdom|mexico|caribbean|puerto rico)\b/i;
 
 /** Title matches count double so "Healthcare Staffing Agency" beats an incidental "recruiting" in the body. */
-export function classifySector(text: string, title?: string | null): { sector: string | null; subVertical: string | null; excluded: string | null } {
-  let best: { sector: string; sub: string; titleHits: number; bodyHits: number } | null = null;
-  for (const s of SECTORS) {
-    for (const sub of s.subs) {
-      const titleHits = title ? sub.patterns.filter((p) => p.test(title)).length : 0;
-      const bodyHits = sub.patterns.filter((p) => p.test(text)).length;
-      const score = titleHits * 3 + bodyHits;
-      if (score > 0 && (!best || score > best.titleHits * 3 + best.bodyHits)) best = { sector: s.name, sub: sub.name, titleHits, bodyHits };
+export function classifySector(text: string, title?: string | null): { sector: string | null; subVertical: string | null; excluded: string | null; weight: FitWeight | null } {
+  let best: { seg: CompiledSegment; titleHits: number; bodyHits: number; weight: FitWeight } | null = null;
+  for (const seg of ACTIVE.segments) {
+    let titleHits = 0;
+    let bodyHits = 0;
+    let strongHit = false;
+    for (const k of seg.keywords) {
+      const t = title ? k.re.test(title) : false;
+      const b = k.re.test(text);
+      if (t) titleHits++;
+      if (b) bodyHits++;
+      if ((t || b) && k.weight === "Strong Fit") strongHit = true;
     }
+    const score = titleHits * 3 + bodyHits;
+    if (score > 0 && (!best || score > best.titleHits * 3 + best.bodyHits)) best = { seg, titleHits, bodyHits, weight: weakest(seg.weight, strongHit ? "Strong Fit" : "Partial Fit") };
   }
   const exTitle = title ? (EXCLUDED.find((e) => e.pattern.test(title))?.label ?? null) : null;
   const exBody = EXCLUDED.find((e) => e.pattern.test(text))?.label ?? null;
-  const core = best ? { sector: best.sector, subVertical: best.sub, excluded: null } : null;
-  const out = (label: string) => ({ sector: "Other", subVertical: label, excluded: label });
+  const core = best ? { sector: best.seg.sector, subVertical: best.seg.sub, excluded: null, weight: best.weight } : null;
+  const out = (label: string) => ({ sector: "Other", subVertical: label, excluded: label, weight: null });
 
   // 0. Property listings ("Warehouse Space for Lease") aren't operating businesses, whatever else they mention.
   if (exTitle?.startsWith("Real estate")) return out(exTitle);
@@ -181,10 +282,10 @@ export function classifySector(text: string, title?: string | null): { sector: s
   if (core && best!.bodyHits >= 2) return core;
   if (exBody) return out(exBody);
   if (core) return core;
-  return { sector: null, subVertical: null, excluded: null };
+  return { sector: null, subVertical: null, excluded: null, weight: null };
 }
 
-export type Pillar = "pass" | "fail" | "unknown";
+export type Pillar = "pass" | "partial" | "fail" | "unknown";
 
 export interface ScoreInput {
   revenue?: number | null;
@@ -194,6 +295,8 @@ export interface ScoreInput {
   locationText?: string | null;
   sector?: string | null;
   subVertical?: string | null;
+  /** Weight of the keyword that classified the deal (from classifySector), when known. */
+  sectorWeight?: FitWeight | null;
   driveMinutes?: number | null;
   driveMiles?: number | null;
 }
@@ -294,18 +397,22 @@ export function scoreDeal(d: ScoreInput): ScoreResult {
     reasons.push("Location undisclosed — verify it is within 120 min / 60 mi of Great Neck");
   }
 
-  // ── Sector pillar ────────────────────────────────────────────
+  // ── Sector pillar (active mandate: sector + segment + keyword weights) ───────
   let sectorFit: Pillar = "unknown";
-  if (d.sector && SECTOR_NAMES.includes(d.sector)) {
+  const weight = d.sector && d.sector !== "Other" ? sectorWeightFor(d.sector, d.subVertical, d.sectorWeight) : null;
+  if (weight === "Strong Fit") {
     sectorFit = "pass";
     reasons.push(`Core sector: ${d.sector}${d.subVertical ? ` · ${d.subVertical}` : ""}`);
+  } else if (weight === "Partial Fit") {
+    sectorFit = "partial";
+    reasons.push(`Partial-fit sector: ${d.sector}${d.subVertical ? ` · ${d.subVertical}` : ""} (weighted Partial Fit in the mandate)`);
   } else if (d.sector === "Other") {
     sectorFit = "fail";
     hard = true;
     reasons.push(`Out of mandate sector${d.subVertical ? `: ${d.subVertical}` : ""}`);
   } else {
     sectorFit = "fail";
-    reasons.push("Not matched to an LCP core sector");
+    reasons.push(d.sector ? `${d.sector} is not an active LCP sector` : "Not matched to an LCP core sector");
   }
 
   const pillars = [sizeFit, geoFit, sectorFit];
@@ -315,7 +422,7 @@ export function scoreDeal(d: ScoreInput): ScoreResult {
   let fitBadge: FitBadge;
   if (passes === 3) fitBadge = "Strong Fit";
   else if (hard) fitBadge = "Out of Box";
-  else if (passes >= 2 || unknowns > 0) fitBadge = "Partial Fit";
+  else if (passes >= 2 || unknowns > 0 || sectorFit === "partial") fitBadge = "Partial Fit";
   else fitBadge = "Out of Box";
 
   return { fitBadge, sizeFit, geoFit, sectorFit, reasons, margin, radius: near === true ? "inside" : near === false ? "outside" : "unknown" };

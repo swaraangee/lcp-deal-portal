@@ -1,7 +1,7 @@
 /** Deal persistence: scoring, dedupe, contact linking, drive time. Server-only. */
 import type { Deal, BrokerContact, Source, Prisma } from "@prisma/client";
 import { prisma } from "./db";
-import { classifySector, detectListingStatus, normalizeState, scoreDeal } from "./criteria";
+import { classifySector, detectListingStatus, normalizeState, scoreDeal, type FitWeight } from "./criteria";
 import { computeDrive, type DriveResult } from "./geo";
 import type { DealDTO } from "./types";
 
@@ -12,7 +12,7 @@ export type DealInput = Partial<
     | "revenue" | "ebitda" | "cashFlow" | "askingPrice" | "address" | "city" | "state" | "zip" | "locationText"
     | "brokerFirm" | "contactName" | "workPhone" | "directPhone" | "email" | "status" | "passReason" | "notes" | "origin" | "listingStatus" | "movedToCimTracker"
   >
-> & { dateAdded?: Date; lat?: number | null; lng?: number | null; driveMinutes?: number | null; driveMiles?: number | null; drive?: DriveResult; skipDrive?: boolean };
+> & { dateAdded?: Date; sectorWeight?: FitWeight | null; lat?: number | null; lng?: number | null; driveMinutes?: number | null; driveMiles?: number | null; drive?: DriveResult; skipDrive?: boolean };
 
 const round = (v: number | null | undefined, step: number) => (v == null ? "" : String(Math.round(v / step)));
 const norm = (s?: string | null) => (s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -98,6 +98,7 @@ export async function createDeal(input: DealInput): Promise<Deal> {
     const c = classifySector(`${d.summary ?? ""} ${(d.rawText ?? "").slice(0, 3000)}`, d.title);
     d.sector = c.sector;
     d.subVertical = d.subVertical ?? c.subVertical;
+    d.sectorWeight = c.weight;
   }
   const { contactId, fill } = await linkContact(d);
   Object.assign(d, Object.fromEntries(Object.entries(fill).filter(([, v]) => v != null)));
@@ -110,8 +111,8 @@ export async function createDeal(input: DealInput): Promise<Deal> {
         ? await computeDrive(d, { lat: d.lat, lng: d.lng })
         : { lat: null, lng: null, driveMinutes: null, driveMiles: null, driveMethod: null, driveError: "Outside Northeast — drive time not computed" };
   }
-  const { drive: _drop, lat: _lat, lng: _lng, driveMinutes: _dm, driveMiles: _dmi, skipDrive: _sd, ...rest } = d;
-  void _drop; void _lat; void _lng; void _dm; void _dmi; void _sd;
+  const { drive: _drop, lat: _lat, lng: _lng, driveMinutes: _dm, driveMiles: _dmi, skipDrive: _sd, sectorWeight: _sw, ...rest } = d;
+  void _drop; void _lat; void _lng; void _dm; void _dmi; void _sd; void _sw;
 
   return prisma.deal.create({
     data: {
@@ -128,6 +129,7 @@ export async function createDeal(input: DealInput): Promise<Deal> {
 }
 
 const LOCATION_FIELDS = ["address", "city", "state", "zip", "locationText"] as const;
+const SCORED_FIELDS = ["revenue", "ebitda", "cashFlow", "askingPrice", "sector", "subVertical", "brokerFirm", "title", ...LOCATION_FIELDS] as const;
 
 /** Changes worth a timestamped activity-log line (who changed what, when). */
 function activityFor(current: Deal, patch: DealInput, author: string): Prisma.DealActivityCreateManyInput[] {
@@ -150,6 +152,7 @@ export async function updateDeal(id: string, patch: DealInput, author = "Team me
 
   const data: Prisma.DealUpdateInput = { ...patch, state: next.state, listingUrl: next.listingUrl, passReason: next.passReason };
   delete (data as Record<string, unknown>).drive;
+  delete (data as Record<string, unknown>).sectorWeight;
 
   if (patch.contactName !== undefined || patch.brokerFirm !== undefined) {
     const { contactId } = await linkContact(next);
@@ -161,7 +164,9 @@ export async function updateDeal(id: string, patch: DealInput, author = "Team me
     next.driveMinutes = drive.driveMinutes;
     next.driveMiles = drive.driveMiles;
   }
-  Object.assign(data, scoreFields(next), { dedupeKey: dedupeKey(next) });
+  // Workflow edits (status, notes, CIM tick) don't change the fit score; re-scoring happens via
+  // "Re-Score Existing Deals" so a stale mandate on this instance can't silently rewrite badges.
+  if (SCORED_FIELDS.some((f) => patch[f] !== undefined)) Object.assign(data, scoreFields(next), { dedupeKey: dedupeKey(next) });
   const log = activityFor(current, patch, author);
   const [updated] = await prisma.$transaction([prisma.deal.update({ where: { id }, data }), ...(log.length ? [prisma.dealActivity.createMany({ data: log })] : [])]);
   return updated as Deal;

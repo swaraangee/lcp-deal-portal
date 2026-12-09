@@ -53,7 +53,7 @@ export function SourceVault({ sources }: { sources: SourceDTO[] }) {
   return (
     <div>
       <PageHeader
-        title="Source Directory & Credentials Vault"
+        title="Credentials Vault"
         subtitle={
           <span className="num">
             {sources.length} sources · <b className="font-medium text-ink-2">{auto} auto-scraped</b> on every refresh · {blocked} block automated access (use saved-search alerts + Quick Import) · {withCreds} stored logins · re-tiered against the 2026 criteria

@@ -5,7 +5,7 @@ import { AlertTriangle, ArrowLeft, Loader2, Sparkles, X } from "lucide-react";
 import type { DealDTO } from "@/lib/types";
 import type { ParsedListing } from "@/lib/parse";
 import type { ScoreResult } from "@/lib/criteria";
-import { SECTORS } from "@/lib/criteria";
+import { DEFAULT_TAXONOMY, type Taxonomy } from "@/lib/criteria";
 import { cx, fmtMoney, parseMoney } from "@/lib/format";
 import { Button, FitBadge } from "../ui";
 import type { SourceLite } from "./Pipeline";
@@ -44,7 +44,8 @@ Office: (516) 555-0192
 Cell: 631-555-0147
 jalvarez@bayviewma.example.com`;
 
-export function QuickImport({ sources, initialSourceId, onClose, onCreated, onOpenExisting }: { sources: SourceLite[]; initialSourceId: string | null; onClose: () => void; onCreated: (d: DealDTO) => void; onOpenExisting: (id: string) => void }) {
+export function QuickImport({ sources, taxonomy = DEFAULT_TAXONOMY, initialSourceId, onClose, onCreated, onOpenExisting }: { sources: SourceLite[]; taxonomy?: Taxonomy; initialSourceId: string | null; onClose: () => void; onCreated: (d: DealDTO) => void; onOpenExisting: (id: string) => void }) {
+  const SECTORS = taxonomy.sectors;
   const gated = sources.filter((s) => s.isGated);
   const [sourceId, setSourceId] = useState(initialSourceId ?? gated.find((s) => /axial/i.test(s.name))?.id ?? "");
   const [text, setText] = useState("");
@@ -179,7 +180,7 @@ export function QuickImport({ sources, initialSourceId, onClose, onCreated, onOp
                 ))}
                 <label className="col-span-3 block" style={{ gridColumn: "span 3 / span 3" }}>
                   <span className="mb-1 block text-[11px] text-muted">Sector</span>
-                  <select value={sector.sector} onChange={(e) => setSector({ sector: e.target.value, subVertical: SECTORS.find((s) => s.name === e.target.value)?.subs[0]?.name ?? "" })} className="h-8 w-full rounded-md border border-line bg-white px-2 text-[12.5px] outline-none focus:border-gold">
+                  <select value={sector.sector} onChange={(e) => setSector({ sector: e.target.value, subVertical: SECTORS.find((s) => s.name === e.target.value)?.segments[0]?.name ?? "" })} className="h-8 w-full rounded-md border border-line bg-white px-2 text-[12.5px] outline-none focus:border-gold">
                     <option value="">Unclassified</option>
                     {SECTORS.map((s) => <option key={s.name}>{s.name}</option>)}
                     <option value="Other">Other (out of mandate)</option>
@@ -189,7 +190,7 @@ export function QuickImport({ sources, initialSourceId, onClose, onCreated, onOp
                   <span className="mb-1 block text-[11px] text-muted">Sub-vertical</span>
                   <select value={sector.subVertical} onChange={(e) => setSector({ ...sector, subVertical: e.target.value })} className="h-8 w-full rounded-md border border-line bg-white px-2 text-[12.5px] outline-none focus:border-gold">
                     <option value="">—</option>
-                    {(SECTORS.find((s) => s.name === sector.sector)?.subs ?? []).map((s) => <option key={s.name}>{s.name}</option>)}
+                    {(SECTORS.find((s) => s.name === sector.sector)?.segments ?? []).map((s) => <option key={s.name}>{s.name}</option>)}
                     {sector.sector === "Other" && sector.subVertical && <option>{sector.subVertical}</option>}
                   </select>
                 </label>

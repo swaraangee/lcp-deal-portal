@@ -27,13 +27,22 @@ model Source {
   existingContact String?
   inPdf           Boolean   @default(false)
   inCsv           Boolean   @default(true)
-  scraperKey      String? /// key into src/lib/scrapers registry
+  scraperKey      String? /// key into src/lib/scrapers registry (none → generic listing-card scraper)
+  /// Source Directory: Broker Firm | Marketplace | Aggregator | PE / M&A Portal
+  type            String    @default("Broker Firm")
+  /// Source Directory fit tier: High Fit | Medium Fit | General
+  tier            String    @default("General")
+  /// Included in "Refresh Deal Feed" when true (Active); false = Paused
+  active          Boolean   @default(true)
+  lastCheckedAt   DateTime? /// last time Refresh visited this source
   lastScrapedAt   DateTime?
   lastScrapeOk    Boolean?
   lastScrapeNote  String?
   deals           Deal[]
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
+
+  @@index([active])
 }
 
 model BrokerContact {
@@ -142,6 +151,24 @@ model TeamMember {
   timezone  String?
   active    Boolean  @default(true)
   createdAt DateTime @default(now())
+}
+
+/// LCP investment mandate, editable on the "Mandate & Keywords" page. Drives sector classification and the
+/// sector pillar of fit scoring. Seeded from the built-in 2026 taxonomy the first time the table is empty.
+model MandateRule {
+  id        String   @id @default(cuid())
+  category  String /// Sector | Industry Segment | Keyword
+  value     String /// sector / segment name, or keyword phrase (see src/lib/criteria.ts → keywordPattern)
+  /// Segment → its sector's name. Keyword → the segment (or sector) it classifies into. Null for sectors.
+  parent    String?
+  fitWeight String   @default("Strong Fit") /// Strong Fit | Partial Fit
+  active    Boolean  @default(true)
+  position  Int      @default(0) /// display + tie-break order (earlier wins a tie, as in the original taxonomy)
+  createdBy String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([category, active])
 }
 
 model RefreshLog {

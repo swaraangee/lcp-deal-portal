@@ -300,3 +300,33 @@ export function domainOf(url?: string | null): string | null {
 export function platformName(name: string): string {
   return name.replace(/\s*\((?:opportunities|current engagements|saved search|Current Deals email feed)[^)]*\)\s*$/i, "").replace(/ - New York Listings$/, "").trim();
 }
+
+// ── Source Directory classification ──────────────────────────────────────────
+export const SOURCE_TYPES = ["Broker Firm", "Marketplace", "Aggregator", "PE / M&A Portal"] as const;
+export type SourceType = (typeof SOURCE_TYPES)[number];
+export const SOURCE_TIERS = ["High Fit", "Medium Fit", "General"] as const;
+export type SourceTier = (typeof SOURCE_TIERS)[number];
+
+/** CSV category → Source Directory type. */
+export function typeFromCategory(category: string): SourceType {
+  if (/marketplace/i.test(category)) return "Marketplace";
+  if (/directory|matching/i.test(category)) return "Aggregator";
+  if (/gated|search fund|^m&a$/i.test(category)) return "PE / M&A Portal";
+  return "Broker Firm";
+}
+
+/** 2026 re-classification → Source Directory tier. */
+export function tierFromFitTier(fitTier: string): SourceTier {
+  if (fitTier.startsWith("Core")) return "High Fit";
+  if (["Sector Specialist", "Secondary", "Evaluate"].includes(fitTier)) return "Medium Fit";
+  return "General";
+}
+
+/** Legacy catalog fields for a source added from the Source Directory. */
+export function catalogFieldsFor(type: SourceType, tier: SourceTier) {
+  return {
+    category: type,
+    fitTier: tier === "High Fit" ? "Core / Direct Fit" : tier === "Medium Fit" ? "Secondary" : "Evaluate",
+    feedTier: tier === "High Fit" ? "Daily Core Feed" : "Weekly Broad Sweep",
+  };
+}

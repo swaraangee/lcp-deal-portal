@@ -61,6 +61,16 @@ All variables are documented in `.env.example`.
 - **Read-only deal data**: financials, sector, location, drive time, broker, source and listing URL come from
   the listing / Quick Import and can't be edited in the app (the API rejects them too). The team changes only
   LCP status (and pass reason), broker listing status, notes, and the CIM Tracker tick.
+- **Source Directory** (sidebar, with an "N Active" badge): every broker firm / listing site in Neon with type,
+  fit tier, last-checked time and an Active / Paused switch. Refresh Deal Feed (and the daily cron) scans exactly
+  the Active sources — tuned scrapers where one exists, the generic listing-card reader otherwise. *+ Add Website /
+  Broker Firm* saves a new source as Active so the next Refresh includes it. On first run, only sources that were
+  already auto-scraped start Active; the rest start Paused.
+- **Mandate & Keywords** (sidebar): the sectors, industry segments and keywords that classify deals, stored in the
+  `MandateRule` table (seeded from the built-in 2026 taxonomy when empty — identical results to the old hard-coded
+  rules). Each item can be paused, removed or weighted *Strong Fit* / *Partial Fit* (Partial caps a deal at a Partial
+  Fit badge). New listings use the active rules on the next Refresh; **Re-Score Existing Deals** re-classifies and
+  re-scores the whole pipeline (CLI: `npm run db:rescore`). Size and geography rules stay in `src/lib/criteria.ts`.
 - **Moved to CIM Tracker**: once a deal has been copied into the team's CIM Tracker Google Sheet, tick it
   (table, mobile card or drawer). Ticked deals drop out of the default *Active* view; switch to
   *Moved to CIM* or *All* (or untick *Hide Moved to CIM*) to see them again.

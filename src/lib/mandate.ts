@@ -1,0 +1,79 @@
+/** Server-only: loads the investment mandate and source-directory config from the database. */
+import { prisma } from "./db";
+import { seedRules, setActiveMandate, type Taxonomy, activeTaxonomy } from "./criteria";
+import { tierFromFitTier, typeFromCategory } from "./sources";
+
+const SOURCES_V2_FLAG = "sources.directory.v2";
+const MANDATE_FLAG = "mandate.seeded.v1";
+let ensured = false;
+
+/**
+ * One-time, idempotent setup (safe on every cold start):
+ *  - seeds MandateRule from the built-in 2026 taxonomy when the table is empty;
+ *  - backfills Source.type / tier / active / lastCheckedAt once. Only sources that Refresh already scraped
+ *    (those with a scraper config) start Active, so Refresh behaves exactly as before until someone toggles.
+ */
+export async function ensureConfig(): Promise<void> {
+  if (ensured) return;
+  const a = await once(MANDATE_FLAG, async () => {
+    if ((await prisma.mandateRule.count()) === 0) {
+      await prisma.mandateRule.createMany({ data: seedRules().map((r) => ({ ...r, createdBy: "system (2026 criteria)" })) });
+    }
+  });
+  const b = await once(SOURCES_V2_FLAG, async () => {
+    const sources = await prisma.source.findMany({ select: { id: true, category: true, fitTier: true, scraperKey: true, lastScrapedAt: true } });
+    await prisma.$transaction(
+      sources.map((s) =>
+        prisma.source.update({
+          where: { id: s.id },
+          data: { type: typeFromCategory(s.category), tier: tierFromFitTier(s.fitTier), active: Boolean(s.scraperKey), lastCheckedAt: s.lastScrapedAt },
+        }),
+      ),
+    );
+  });
+  ensured = a && b; // retried on the next call if another instance was still mid-setup
+}
+
+/** Runs fn once per database: the AppMeta row doubles as a lock, so concurrent cold starts can't both run it. */
+async function once(key: string, fn: () => Promise<void>): Promise<boolean> {
+  const row = await prisma.appMeta.findUnique({ where: { key } });
+  if (row?.value.startsWith("done")) return true;
+  if (row) {
+    // another instance is mid-setup (or crashed): wait briefly, then let the caller carry on
+    await new Promise((r) => setTimeout(r, 1500));
+    return false;
+  }
+  try {
+    await prisma.appMeta.create({ data: { key, value: "running" } });
+  } catch {
+    return false; // lost the race — the winner does the work
+  }
+  try {
+    await fn();
+    await prisma.appMeta.update({ where: { key }, data: { value: `done ${new Date().toISOString()}` } });
+    return true;
+  } catch (e) {
+    await prisma.appMeta.delete({ where: { key } }).catch(() => undefined);
+    throw e;
+  }
+}
+
+/** Reads the active rules from Neon and installs them for classifySector / scoreDeal. Call at each entry point. */
+export async function loadMandate(): Promise<Taxonomy> {
+  await ensureConfig();
+  const rules = await prisma.mandateRule.findMany({ where: { active: true }, orderBy: [{ position: "asc" }, { createdAt: "asc" }] });
+  // An empty table means seeding hasn't landed yet (another instance is mid-setup) — keep the built-in taxonomy.
+  // Every rule paused is a deliberate choice and is honoured.
+  if (rules.length || (await prisma.mandateRule.count()) > 0) setActiveMandate(rules);
+  else setActiveMandate(seedRules());
+  return activeTaxonomy();
+}
+
+export async function activeSourceCount(): Promise<number | null> {
+  try {
+    await ensureConfig();
+    return await prisma.source.count({ where: { active: true } });
+  } catch {
+    return null;
+  }
+}

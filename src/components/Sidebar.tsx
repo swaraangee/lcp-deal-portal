@@ -3,18 +3,20 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { BriefcaseBusiness, ChevronsLeft, ChevronsRight, KeyRound, LogOut, Menu, ScrollText, UsersRound, X } from "lucide-react";
+import { BriefcaseBusiness, ChevronsLeft, ChevronsRight, Globe, KeyRound, LogOut, Menu, ScrollText, Target, UsersRound, X } from "lucide-react";
 import { cx } from "@/lib/format";
 
 const NAV = [
   { href: "/", label: "Deal Pipeline", icon: BriefcaseBusiness },
-  { href: "/sources", label: "Source Directory & Vault", icon: KeyRound },
+  { href: "/directory", label: "Source Directory", icon: Globe, badge: "sources" as const },
+  { href: "/mandate", label: "Mandate & Keywords", icon: Target },
+  { href: "/sources", label: "Credentials Vault", icon: KeyRound },
   { href: "/contacts", label: "Broker Contacts", icon: UsersRound },
   { href: "/logs", label: "Refresh Logs", icon: ScrollText },
 ];
 
 /** Desktop: collapsible rail (state persisted in localStorage). Mobile (< 768px): top bar + slide-over menu. */
-export function Sidebar({ user }: { user: string }) {
+export function Sidebar({ user, activeSources }: { user: string; activeSources: number | null }) {
   const path = usePathname();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -93,7 +95,7 @@ export function Sidebar({ user }: { user: string }) {
                 <X size={18} />
               </button>
             </div>
-            <NavLinks path={path} collapsed={false} large />
+            <NavLinks path={path} collapsed={false} large activeSources={activeSources} />
             <Mandate />
             <SignOut user={user} collapsed={false} />
           </aside>
@@ -101,7 +103,7 @@ export function Sidebar({ user }: { user: string }) {
       )}
 
       {/* ── Desktop rail ── */}
-      <aside className={cx("sticky top-0 hidden h-screen shrink-0 flex-col overflow-hidden border-r border-line bg-white/95 backdrop-blur transition-[width] duration-300 ease-spring md:flex", collapsed ? "w-[64px]" : "w-[240px]")}>
+      <aside className={cx("sticky top-0 hidden h-screen shrink-0 flex-col overflow-hidden border-r border-line bg-white/95 backdrop-blur transition-[width] duration-300 ease-spring md:flex", collapsed ? "w-[64px]" : "w-[256px]")}>
         <div className={cx("flex h-16 shrink-0 items-center border-b border-line transition-[padding] duration-300 ease-spring", collapsed ? "px-[19px]" : "gap-2.5 px-5")}>
           <LogoMark />
           <div className={cx("whitespace-nowrap transition-opacity duration-200", collapsed ? "pointer-events-none opacity-0" : "opacity-100")}>
@@ -109,7 +111,7 @@ export function Sidebar({ user }: { user: string }) {
           </div>
         </div>
 
-        <NavLinks path={path} collapsed={collapsed} />
+        <NavLinks path={path} collapsed={collapsed} activeSources={activeSources} />
 
         {!collapsed && <Mandate />}
         <SignOut user={user} collapsed={collapsed} />
@@ -126,16 +128,17 @@ export function Sidebar({ user }: { user: string }) {
   );
 }
 
-function NavLinks({ path, collapsed, large }: { path: string; collapsed: boolean; large?: boolean }) {
+function NavLinks({ path, collapsed, large, activeSources }: { path: string; collapsed: boolean; large?: boolean; activeSources: number | null }) {
   return (
     <nav className="flex-1 space-y-0.5 p-2.5">
-      {NAV.map(({ href, label, icon: Icon }) => {
+      {NAV.map(({ href, label, icon: Icon, ...rest }) => {
+        const badge = "badge" in rest && activeSources != null ? activeSources : null;
         const active = href === "/" ? path === "/" : path.startsWith(href);
         return (
           <Link
             key={href}
             href={href}
-            title={collapsed ? label : undefined}
+            title={collapsed ? `${label}${badge != null ? ` · ${badge} active` : ""}` : undefined}
             className={cx(
               "group relative flex items-center gap-2.5 overflow-hidden whitespace-nowrap rounded-md transition-colors duration-200",
               large ? "px-3 py-3 text-[14px]" : "px-[13px] py-2 text-[13px]",
@@ -143,8 +146,16 @@ function NavLinks({ path, collapsed, large }: { path: string; collapsed: boolean
             )}
           >
             <span className={cx("absolute inset-y-1.5 left-0 w-[2px] rounded-full bg-gold transition-transform duration-300 ease-spring", active ? "scale-y-100" : "scale-y-0")} />
-            <Icon size={16} strokeWidth={1.75} className={cx("shrink-0", active ? "text-gold-deep" : "text-muted group-hover:text-ink-2")} />
-            <span className={cx("truncate transition-opacity duration-200", collapsed ? "opacity-0" : "opacity-100")}>{label}</span>
+            <span className="relative shrink-0">
+              <Icon size={16} strokeWidth={1.75} className={active ? "text-gold-deep" : "text-muted group-hover:text-ink-2"} />
+              {badge != null && collapsed && <span className="absolute -right-1.5 -top-1.5 h-2 w-2 rounded-full border border-white bg-gold" />}
+            </span>
+            <span className={cx("flex-1 truncate transition-opacity duration-200", collapsed ? "opacity-0" : "opacity-100")}>{label}</span>
+            {badge != null && !collapsed && (
+              <span className="num shrink-0 rounded-full border border-gold-line bg-gold-soft px-1.5 py-px text-[10.5px] font-medium leading-4 text-gold-deep" title="Websites included in Refresh Deal Feed">
+                {badge} Active
+              </span>
+            )}
           </Link>
         );
       })}

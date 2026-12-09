@@ -1,0 +1,326 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { AlertTriangle, CheckCircle2, ExternalLink, Loader2, Plus, Search, Trash2, X } from "lucide-react";
+import type { DirectoryRow } from "@/lib/source-directory";
+import { SOURCE_TIERS, SOURCE_TYPES } from "@/lib/sources";
+import { cx, fmtDateTime } from "@/lib/format";
+import { Button, MultiSelect, PageHeader, Segmented, toast, type Option } from "@/components/ui";
+
+type StatusView = "all" | "active" | "paused";
+
+export function SourceDirectory({ initial, lastRefreshed }: { initial: DirectoryRow[]; lastRefreshed: string | null }) {
+  const router = useRouter();
+  const [rows, setRows] = useState(initial);
+  const [q, setQ] = useState("");
+  const [view, setView] = useState<StatusView>("all");
+  const [types, setTypes] = useState<string[]>([]);
+  const [tiers, setTiers] = useState<string[]>([]);
+  const [adding, setAdding] = useState(false);
+  const [busy, setBusy] = useState<Set<string>>(new Set());
+
+  const counts = useMemo(() => ({ active: rows.filter((r) => r.active).length, paused: rows.filter((r) => !r.active).length }), [rows]);
+  const typeOptions: Option[] = SOURCE_TYPES.map((t) => ({ value: t, label: t, count: rows.filter((r) => r.type === t).length }));
+  const tierOptions: Option[] = SOURCE_TIERS.map((t) => ({ value: t, label: t, count: rows.filter((r) => r.tier === t).length }));
+
+  const shown = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    return rows
+      .filter((r) => (view === "active" ? r.active : view === "paused" ? !r.active : true))
+      .filter((r) => !types.length || types.includes(r.type))
+      .filter((r) => !tiers.length || tiers.includes(r.tier))
+      .filter((r) => !needle || `${r.name} ${r.url ?? ""} ${r.type} ${r.tier} ${r.notes ?? ""}`.toLowerCase().includes(needle))
+      .sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name));
+  }, [rows, q, view, types, tiers]);
+
+  const replace = (r: DirectoryRow) => setRows((rs) => rs.map((x) => (x.id === r.id ? r : x)));
+
+  const toggle = async (r: DirectoryRow) => {
+    const next = !r.active;
+    replace({ ...r, active: next }); // optimistic
+    setBusy((s) => new Set(s).add(r.id));
+    const res = await fetch(`/api/sources/${r.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ active: next }) });
+    setBusy((s) => {
+      const n = new Set(s);
+      n.delete(r.id);
+      return n;
+    });
+    if (!res.ok) {
+      replace(r);
+      toast("Couldn't update this source", { tone: "error" });
+      return;
+    }
+    replace(await res.json());
+    toast(next ? `${r.name} will be scanned on the next Refresh` : `${r.name} paused — skipped on Refresh`, { tone: "success", ms: 2400 });
+    router.refresh(); // sidebar "N Active" badge
+  };
+
+  const remove = async (r: DirectoryRow) => {
+    if (!confirm(`Remove "${r.name}" from the directory? Deals already found keep their data.`)) return;
+    const res = await fetch(`/api/sources/${r.id}`, { method: "DELETE" });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) return toast(body.error ?? "Couldn't remove", { tone: "error" });
+    setRows((rs) => rs.filter((x) => x.id !== r.id));
+    toast(`${r.name} removed`);
+    router.refresh();
+  };
+
+  return (
+    <div className="flex min-h-screen flex-col">
+      <PageHeader
+        title="Source Directory"
+        subtitle={
+          <span className="num">
+            Every broker firm and listing site Refresh Deal Feed can scan · <span className="font-medium text-ink-2">{counts.active} active</span> · {counts.paused} paused
+            {lastRefreshed && <> · last refresh {fmtDateTime(lastRefreshed)}</>}
+          </span>
+        }
+        right={
+          <Button variant="primary" onClick={() => setAdding(true)}>
+            <Plus size={14} /> Add Website / Broker Firm
+          </Button>
+        }
+      />
+
+      <div className="rise z-20 flex flex-wrap items-center gap-2 border-b border-line bg-white/90 px-4 py-3 backdrop-blur md:sticky md:top-0 md:px-8">
+        <div className="relative w-full sm:w-auto">
+          <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search firms, websites, notes…" className="h-8 w-full rounded-md border border-line bg-white pl-8 pr-7 text-[12px] outline-none transition-colors placeholder:text-faint focus:border-gold sm:w-[260px]" />
+          {q && (
+            <button className="absolute right-2 top-1/2 -translate-y-1/2 text-faint hover:text-ink" onClick={() => setQ("")} aria-label="Clear search">
+              <X size={13} />
+            </button>
+          )}
+        </div>
+        <Segmented<StatusView>
+          value={view}
+          onChange={setView}
+          options={[
+            ["all", <>All <span className="num ml-0.5 text-[11px] text-faint">{rows.length}</span></>],
+            ["active", <>Active <span className="num ml-0.5 text-[11px] text-faint">{counts.active}</span></>],
+            ["paused", <>Paused <span className="num ml-0.5 text-[11px] text-faint">{counts.paused}</span></>],
+          ]}
+        />
+        <MultiSelect label="Type" options={typeOptions} value={types} onChange={setTypes} searchable={false} width={230} />
+        <MultiSelect label="Fit tier" options={tierOptions} value={tiers} onChange={setTiers} searchable={false} width={200} />
+      </div>
+
+      <div className="flex-1 px-4 py-5 md:px-8 md:py-6">
+        {/* Phones: cards with the switch in reach */}
+        <div className="space-y-2.5 md:hidden">
+          {shown.map((r, i) => (
+            <article key={r.id} className={cx("deal-card rise rounded-xl border border-line bg-white p-3.5", !r.active && "bg-alabaster")} style={{ "--i": Math.min(i, 10) + 3 } as React.CSSProperties}>
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className={cx("text-[14px] font-medium", r.active ? "text-ink" : "text-ink-2")}>{r.name}</div>
+                  {r.url && (
+                    <a href={r.url} target="_blank" rel="noreferrer" className="mt-0.5 flex items-center gap-1 text-[12px] text-gold-deep">
+                      <span className="truncate">{r.url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}</span>
+                      <ExternalLink size={11} className="shrink-0" />
+                    </a>
+                  )}
+                </div>
+                <Switch on={r.active} busy={busy.has(r.id)} onChange={() => toggle(r)} label={r.name} />
+              </div>
+              <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[11.5px] text-muted">
+                <TierBadge tier={r.tier} />
+                <span>{r.type}</span>
+                <span className="num">· {r.lastCheckedAt ? `checked ${fmtDateTime(r.lastCheckedAt)}` : "not checked yet"}</span>
+                {r.userAdded && (
+                  <button onClick={() => remove(r)} className="ml-auto text-faint hover:text-neg" aria-label={`Remove ${r.name}`}>
+                    <Trash2 size={13} />
+                  </button>
+                )}
+              </div>
+            </article>
+          ))}
+          {shown.length === 0 && <div className="rounded-xl border border-line bg-white px-6 py-10 text-center text-[13px] text-muted">No sources match these filters.</div>}
+        </div>
+
+        <div className="rise scroll-thin hidden overflow-x-auto md:block rounded-xl border border-line bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]" style={{ "--i": 2 } as React.CSSProperties}>
+          <table className="w-full min-w-[940px] border-collapse text-left">
+            <thead>
+              <tr className="border-b border-line bg-alabaster text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted">
+                <th className="sticky left-0 z-10 min-w-[230px] bg-alabaster px-4 py-3 shadow-[1px_0_0_#E2E8F0]">Firm / Platform</th>
+                <th className="px-4 py-3">Website</th>
+                <th className="px-4 py-3">Type</th>
+                <th className="px-4 py-3">Fit tier</th>
+                <th className="px-4 py-3">Last checked</th>
+                <th className="px-4 py-3 text-right">Refresh</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((r, i) => (
+                <tr key={r.id} className={cx("deal-row rise group border-b border-line-2 align-top last:border-b-0 hover:bg-alabaster", !r.active && "text-muted")} style={{ "--i": Math.min(i, 12) + 3 } as React.CSSProperties}>
+                  <td className="sticky left-0 z-[1] bg-white px-4 py-3.5 shadow-[1px_0_0_#F1F5F9] transition-colors group-hover:bg-alabaster">
+                    <div className={cx("text-[13px] font-medium", r.active ? "text-ink" : "text-ink-2")}>{r.name}</div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-faint">
+                      {r.userAdded ? <span className="text-gold-deep">Added by team</span> : r.tuned ? <span>Tuned scraper</span> : <span>Generic scraper</span>}
+                      {r.isGated && <span>· Login required</span>}
+                      {r.dealCount > 0 && <span className="num">· {r.dealCount} deals</span>}
+                    </div>
+                  </td>
+                  <td className="max-w-[230px] px-4 py-3.5 text-[12.5px]">
+                    {r.url ? (
+                      <a href={r.url} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1 text-gold-deep hover:underline">
+                        <span className="truncate">{r.url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}</span>
+                        <ExternalLink size={11} className="shrink-0" />
+                      </a>
+                    ) : (
+                      <span className="text-faint">—</span>
+                    )}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3.5 text-[12.5px] text-ink-2">{r.type}</td>
+                  <td className="px-4 py-3.5">
+                    <TierBadge tier={r.tier} />
+                  </td>
+                  <td className="px-4 py-3.5 text-[12px]">
+                    {r.lastCheckedAt ? (
+                      <div className="flex items-start gap-1.5" title={r.lastScrapeNote ?? undefined}>
+                        {r.lastScrapeOk ? <CheckCircle2 size={13} className="mt-px shrink-0 text-pos" /> : <AlertTriangle size={13} className="mt-px shrink-0 text-[#b45309]" />}
+                        <div>
+                          <div className="num whitespace-nowrap text-ink-2">{fmtDateTime(r.lastCheckedAt)}</div>
+                          {r.lastScrapeNote && <div className="mt-0.5 line-clamp-1 max-w-[190px] text-[11px] text-faint">{r.lastScrapeNote}</div>}
+                        </div>
+                      </div>
+                    ) : (
+                      <span className="text-faint">{r.active ? "Next refresh" : "Never"}</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-3.5">
+                    <div className="flex items-center justify-end gap-2">
+                      {r.userAdded && (
+                        <button onClick={() => remove(r)} className="rounded p-1 text-faint opacity-0 transition-opacity hover:text-neg group-hover:opacity-100" aria-label={`Remove ${r.name}`} title="Remove">
+                          <Trash2 size={13} />
+                        </button>
+                      )}
+                      <Switch on={r.active} busy={busy.has(r.id)} onChange={() => toggle(r)} label={r.name} />
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {shown.length === 0 && <div className="fade-in px-6 py-14 text-center text-[13px] text-muted">No sources match these filters.</div>}
+        </div>
+        <p className="mt-3 text-[11px] text-faint">
+          Active sources are scanned on every Refresh Deal Feed (and the daily auto-refresh). Sources with a tuned scraper use a site-specific parser; new websites use the generic listing-card reader. JavaScript-only sites are scanned from a laptop with <code>npm run refresh:local</code>.
+        </p>
+      </div>
+
+      {adding && (
+        <AddSourceModal
+          onClose={() => setAdding(false)}
+          onCreated={(r) => {
+            setRows((rs) => [...rs, r]);
+            setAdding(false);
+            setView("all");
+            toast(`${r.name} added — included in the next Refresh`, { tone: "success" });
+            router.refresh();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function TierBadge({ tier }: { tier: string }) {
+  const tone = tier === "High Fit" ? "border-gold bg-gold-soft text-gold-deep" : tier === "Medium Fit" ? "border-[#cbd5e1] bg-line-2 text-ink-2" : "border-line bg-white text-muted";
+  return <span className={cx("inline-flex whitespace-nowrap rounded-full border px-2 py-px text-[11px] font-medium", tone)}>{tier}</span>;
+}
+
+/** Active / Paused switch with a springy knob. */
+export function Switch({ on, onChange, busy, label }: { on: boolean; onChange: () => void; busy?: boolean; label: string }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={`${label}: ${on ? "Active" : "Paused"}`}
+      onClick={onChange}
+      disabled={busy}
+      className="group/sw flex items-center gap-2 disabled:opacity-70"
+    >
+      <span className={cx("w-[46px] text-right text-[11.5px] font-medium transition-colors", on ? "text-gold-deep" : "text-faint")}>{on ? "Active" : "Paused"}</span>
+      <span className={cx("relative inline-flex h-[20px] w-[36px] shrink-0 items-center rounded-full transition-colors duration-300", on ? "bg-gold" : "bg-[#cbd5e1]")}>
+        <span className={cx("ease-spring absolute left-[2px] flex h-4 w-4 items-center justify-center rounded-full bg-white shadow-[0_1px_2px_rgba(15,23,42,0.25)] transition-transform duration-300", on ? "translate-x-4" : "translate-x-0")}>
+          {busy && <Loader2 size={10} className="animate-spin text-muted" />}
+        </span>
+      </span>
+    </button>
+  );
+}
+
+function AddSourceModal({ onClose, onCreated }: { onClose: () => void; onCreated: (r: DirectoryRow) => void }) {
+  const [name, setName] = useState("");
+  const [url, setUrl] = useState("");
+  const [type, setType] = useState<string>("Broker Firm");
+  const [tier, setTier] = useState<string>("Medium Fit");
+  const [notes, setNotes] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setErr(null);
+    const res = await fetch("/api/sources", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, url, type, tier, notes }) });
+    const body = await res.json().catch(() => ({}));
+    setSaving(false);
+    if (!res.ok) return setErr(body.error ?? "Couldn't save");
+    onCreated(body as DirectoryRow);
+  };
+
+  const field = "h-9 w-full rounded-md border border-line bg-white px-3 text-[13px] outline-none transition-colors placeholder:text-faint focus:border-gold";
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center md:items-center" role="dialog" aria-modal="true" aria-label="Add website or broker firm">
+      <div className="fade-in absolute inset-0 bg-ink/25 backdrop-blur-[2px]" onClick={onClose} />
+      <form onSubmit={submit} className="drawer-in relative w-full max-w-[520px] rounded-t-2xl bg-white p-5 shadow-[0_24px_64px_-24px_rgba(15,23,42,0.45)] md:rounded-2xl md:p-6">
+        <div className="flex items-start justify-between">
+          <div>
+            <h2 className="font-serif text-[21px] font-medium text-ink">Add website / broker firm</h2>
+            <p className="mt-0.5 text-[12px] text-muted">Saved to the directory as Active — the very next Refresh scans it.</p>
+          </div>
+          <button type="button" onClick={onClose} className="rounded-md p-1.5 text-muted hover:bg-line-2 hover:text-ink" aria-label="Close">
+            <X size={17} />
+          </button>
+        </div>
+        <div className="mt-5 space-y-3.5">
+          <label className="block">
+            <span className="mb-1 block text-[11px] text-muted">Broker firm / platform name</span>
+            <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Tri-State Business Advisors" className={field} required />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-[11px] text-muted">Listings page URL</span>
+            <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://www.example.com/businesses-for-sale" className={field} inputMode="url" required />
+            <span className="mt-1 block text-[11px] text-faint">Link straight to the page that lists businesses for sale.</span>
+          </label>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="block">
+              <span className="mb-1 block text-[11px] text-muted">Type</span>
+              <select value={type} onChange={(e) => setType(e.target.value)} className={field}>
+                {SOURCE_TYPES.map((t) => <option key={t}>{t}</option>)}
+              </select>
+            </label>
+            <div>
+              <span className="mb-1 block text-[11px] text-muted">Fit tier</span>
+              <Segmented value={tier} onChange={setTier} options={SOURCE_TIERS.map((t) => [t, t.replace(" Fit", "")] as [string, string])} className="h-9 w-full [&>button]:flex-1" />
+            </div>
+          </div>
+          <label className="block">
+            <span className="mb-1 block text-[11px] text-muted">Notes (optional)</span>
+            <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} placeholder="Relationship, focus, login details live in the Credentials Vault…" className="w-full rounded-md border border-line bg-white px-3 py-2 text-[13px] outline-none transition-colors placeholder:text-faint focus:border-gold" />
+          </label>
+        </div>
+        {err && <div role="alert" className="fade-in mt-3 rounded-md border border-[#fecdca] bg-neg-soft px-3 py-2 text-[12px] text-neg">{err}</div>}
+        <div className="mt-5 flex justify-end gap-2">
+          <Button type="button" onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant="primary" disabled={saving || name.trim().length < 2 || !url.trim()}>
+            {saving ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />} Add to directory
+          </Button>
+        </div>
+      </form>
+    </div>
+  );
+}

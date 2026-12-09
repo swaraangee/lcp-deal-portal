@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { loadMandate } from "@/lib/mandate";
 import { prisma } from "@/lib/db";
 import { createDeal, dealInclude, findDuplicate, getDealDTO, toDTO } from "@/lib/deals";
 import { sanitize } from "@/lib/sanitize";
@@ -23,6 +24,7 @@ export async function POST(req: Request) {
     const dup = await findDuplicate(input);
     if (dup) return NextResponse.json({ error: "duplicate", duplicateId: dup.id, duplicateTitle: dup.title }, { status: 409 });
   }
+  await loadMandate();
   const deal = await createDeal({ ...input, origin: (body.origin as string) || "import" });
   await prisma.dealActivity.create({ data: { dealId: deal.id, author: await currentUser(), kind: "system", body: `Added via Quick Import${input.sourcePlatform ? ` (${input.sourcePlatform})` : ""}` } });
   return NextResponse.json(await getDealDTO(deal.id), { status: 201 });
