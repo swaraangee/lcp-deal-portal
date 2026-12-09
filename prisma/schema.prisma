@@ -73,7 +73,15 @@ model Deal {
   sourceId       String?
   source         Source?        @relation(fields: [sourceId], references: [id], onDelete: SetNull)
   sourcePlatform String?
-  listingUrl     String?        @unique
+  /// Not unique across origins: Website Deals and Email Dealflow are deduplicated separately (see listingKey).
+  listingUrl     String?
+  /// Website Deals only (origin "scrape"): canonical listing URL — tracking params, fragment, www. and trailing
+  /// slash stripped — the upsert key, unique per origin so a re-scan never adds a second row.
+  listingKey     String?
+  /// Website Deals only: the broker's own listing / reference number, unique per source.
+  brokerListingId String?
+  /// Website Deals only: last scan that still saw this listing on the broker site.
+  lastSeenAt     DateTime?
 
   revenue        Float?
   ebitda         Float?
@@ -124,6 +132,10 @@ model Deal {
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt
 
+  @@unique([origin, listingKey])
+  @@unique([sourceId, brokerListingId])
+  @@index([listingUrl])
+  @@index([origin, createdAt])
   @@index([dedupeKey])
   @@index([dateAdded])
   @@index([fitBadge])
@@ -224,6 +236,15 @@ model RefreshLog {
   pending          String? /// JSON: source ids still to scrape — refresh runs in resumable serverless steps
   lockedUntil      DateTime? /// lease so only one serverless step scrapes at a time
   updatedAt        DateTime  @default(now()) @updatedAt
+}
+
+/// Tombstones for Website Deals removed by the 30-day retention cleanup, so a listing still on a broker site
+/// is not re-imported as "new" by the next scan. Keys only — no listing content. Expire after 180 days.
+model PurgedListing {
+  key      String   @id /// "url|<listingKey>" or "id|<sourceId>|<brokerListingId>"
+  purgedAt DateTime @default(now())
+
+  @@index([purgedAt])
 }
 
 model GeoCache {

@@ -2,6 +2,7 @@
 import type { EmailDeal } from "@prisma/client";
 import { prisma } from "./db";
 import { createDeal, findDuplicate, type DealInput } from "./deals";
+import { LIMITS } from "./limits";
 import { loadMandate } from "./mandate";
 import type { ParsedListing } from "./parse";
 import { getScanStatus, imapConfig, type ScanStatus } from "./email-scan";
@@ -90,11 +91,12 @@ export async function promoteEmailDeal(id: string, author: string, force = false
     workPhone: p.workPhone ?? null, directPhone: p.directPhone ?? null,
     listingUrl: p.listingUrl ?? null,
     sourcePlatform,
-    rawText: `Subject: ${e.subject}\nFrom: ${e.senderName ?? ""} <${e.senderEmail ?? ""}>\nReceived: ${received}\n\n${e.bodyText ?? e.snippet ?? ""}`.slice(0, 20_000),
+    rawText: `Subject: ${e.subject}\nFrom: ${e.senderName ?? ""} <${e.senderEmail ?? ""}>\nReceived: ${received}\n\n${e.bodyText ?? e.snippet ?? ""}`.slice(0, LIMITS.rawText),
     origin: "email",
   };
   if (!force) {
-    const dup = await findDuplicate(input);
+    // Email Dealflow is kept separate from Website Deals: only another email-promoted deal counts as a duplicate
+    const dup = await findDuplicate(input, { origin: "email" });
     if (dup) return { ok: false, status: 409, error: "duplicate", duplicateId: dup.id, duplicateTitle: dup.title };
   }
   await loadMandate();

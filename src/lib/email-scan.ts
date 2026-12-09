@@ -20,6 +20,7 @@ import { computeDrive } from "./geo";
 import { domainOf, platformName } from "./sources";
 import { analyzeEmail, bestBodyText, cleanBody } from "./email-analyze";
 import { CORE_STATES } from "./criteria";
+import { cappedJson, clampText, LIMITS } from "./limits";
 
 const STATUS_KEY = "emailScan.status";
 const CURSOR_KEY = "emailScan.cursor";
@@ -289,12 +290,13 @@ async function processMessage(
         senderName: senderName?.slice(0, 200) ?? null,
         senderEmail,
         receivedAt: new Date(m.internalDate ?? env?.date ?? Date.now()),
-        snippet: text.replace(/\s+/g, " ").slice(0, 300) || null,
-        bodyText: a.isDeal ? text : null, // non-deal mail: headers + snippet only
+        snippet: clampText(text.replace(/\s+/g, " "), LIMITS.snippet),
+        // plain text only (HTML is converted, attachments are never stored) — non-deal mail keeps headers + snippet only
+        bodyText: a.isDeal ? clampText(text, LIMITS.bodyText) : null,
         attachments: attachments.length ? JSON.stringify(attachments.slice(0, 20)) : null,
         isDeal: a.isDeal,
         flagReason: a.flagReason.slice(0, 500),
-        extractedTitle: a.title,
+        extractedTitle: a.title?.slice(0, LIMITS.title) ?? null,
         brokerFirm: a.brokerFirm,
         sector: a.isDeal ? p.sector : null,
         subVertical: a.isDeal ? p.subVertical : null,
@@ -305,7 +307,7 @@ async function processMessage(
         askingPrice: a.isDeal ? p.askingPrice : null,
         fitScore: a.fitScore,
         fitRationale: a.isDeal ? JSON.stringify(a.reasons) : null,
-        parsedJson: a.isDeal ? JSON.stringify(p) : null,
+        parsedJson: a.isDeal ? cappedJson({ ...p }) : null,
         status: "New",
         mailbox: mailboxKey,
       },

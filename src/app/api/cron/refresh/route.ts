@@ -19,7 +19,8 @@ export async function GET(req: Request) {
 
   const url = new URL(req.url);
   const hop = Number(url.searchParams.get("hop") ?? 0);
-  const { logId } = await startRefresh(hop === 0 ? "cron" : "cron-continue");
+  // a new scan first runs the 30-day Website Deals retention cleanup (see startRefresh)
+  const { logId, purged } = await startRefresh(hop === 0 ? "cron" : "cron-continue");
   const snap = await runStep(logId);
 
   if (snap?.status === "running" && hop < MAX_HOPS) {
@@ -29,5 +30,5 @@ export async function GET(req: Request) {
       await fetch(next, { headers: { authorization: `Bearer ${secret}` } }).catch(() => undefined);
     });
   }
-  return NextResponse.json({ hop, ...snap, details: undefined });
+  return NextResponse.json({ hop, purged, ...snap, details: undefined });
 }

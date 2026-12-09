@@ -1,7 +1,9 @@
 /** "Refresh Deal Feed" orchestrator. Server-only. */
 import { prisma } from "./db";
 import { classifySector, scoreDeal } from "./criteria";
-import { createDeal, findDuplicate } from "./deals";
+import { prepareDeal } from "./deals";
+import { LIMITS } from "./limits";
+import { findWebsiteDuplicate, purgeStaleWebsiteDeals, WEBSITE_ORIGIN, websiteIdentity } from "./website-deals";
 import { summarize } from "./parse";
 import { robotsAllows } from "./robots";
 import { extractDetail, extractListingLinks, extractListings, listingFromDetailPage, loadPage, SCRAPERS, ScrapeContext, type ScrapedListing, type ScraperConfig } from "./scrapers";
@@ -52,10 +54,19 @@ export async function snapshot(logId: string, busy = false): Promise<RefreshSnap
   };
 }
 
-/** Starts a refresh, or resumes the one already in progress (e.g. a teammate's, or one interrupted by a closed tab). */
-export async function startRefresh(trigger = "manual"): Promise<{ logId: string; resumed: boolean }> {
+/**
+ * Starts a refresh, or resumes the one already in progress (e.g. a teammate's, or one interrupted by a closed tab).
+ * Every new scan (manual, daily cron or local) first applies the 30-day Website Deals retention cleanup.
+ */
+export async function startRefresh(trigger = "manual"): Promise<{ logId: string; resumed: boolean; purged?: number }> {
   const running = await prisma.refreshLog.findFirst({ where: { status: "running", updatedAt: { gt: new Date(Date.now() - STALE_MS) } }, orderBy: { startedAt: "desc" } });
   if (running) return { logId: running.id, resumed: true };
+  const purged = await purgeStaleWebsiteDeals()
+    .then((r) => r.purged)
+    .catch((e: unknown) => {
+      console.error("Website Deals retention cleanup failed", e); // never block the scan on it
+      return 0;
+    });
   await prisma.refreshLog.updateMany({ where: { status: "running" }, data: { status: "failed", finishedAt: new Date(), lockedUntil: null } });
   await ensureConfig();
   // Every Active source in the Source Directory: a tuned scraper config if one exists, else the generic one.
@@ -65,7 +76,7 @@ export async function startRefresh(trigger = "manual"): Promise<{ logId: string;
     orderBy: { name: "asc" },
   });
   const log = await prisma.refreshLog.create({ data: { trigger, pending: JSON.stringify(sources.map((s) => s.id)), details: "[]" } });
-  return { logId: log.id, resumed: false };
+  return { logId: log.id, resumed: false, purged };
 }
 
 type KnownFirms = { name: string; domain: string | null }[];
@@ -164,8 +175,10 @@ async function runSource(
         // Out of time on this serverless invocation: re-queue; saved listings are skipped as duplicates next step.
         return { ...r, ok: true, incomplete: true };
       }
+      // Website Deals dedupe only against other Website Deals (never Email Dealflow): broker listing id, canonical URL, fingerprint.
+      const identity = websiteIdentity(l);
       const firmGuess = cfg.marketplace ? l.brokerFirm : cfg.firm;
-      if (await findDuplicate({ ...l, brokerFirm: firmGuess })) {
+      if (await findWebsiteDuplicate(src.id, identity, { ...l, brokerFirm: firmGuess })) {
         r.duplicates++;
         continue;
       }
@@ -174,12 +187,12 @@ async function runSource(
       if (!l.syntheticUrl && detailBudget > 0 && !skipEnrich && (await robotsAllows(l.listingUrl))) {
         detailBudget--;
         merged = await enrichFromDetail(ctx, l, knownFirms);
-        if (await findDuplicate({ ...merged, brokerFirm: cfg.marketplace ? merged.brokerFirm : cfg.firm })) {
+        if (await findWebsiteDuplicate(src.id, identity, { ...merged, brokerFirm: cfg.marketplace ? merged.brokerFirm : cfg.firm })) {
           r.duplicates++;
           continue;
         }
       }
-      const created = await createDeal({
+      const data = await prepareDeal({
         title: merged.title,
         summary: merged.summary,
         sector: merged.sector,
@@ -203,19 +216,29 @@ async function runSource(
         workPhone: merged.workPhone,
         directPhone: merged.directPhone,
         email: merged.email,
-        origin: "scrape",
+        origin: WEBSITE_ORIGIN,
         skipDrive: skipEnrich,
-      }).catch((e: unknown) => {
-        // Another step/teammate inserted the same listing a moment earlier → duplicate, not an error
-        if ((e as { code?: string }).code === "P2002") return null;
-        throw e;
       });
-      if (!created) {
+      const seenAt = new Date();
+      const row = identity.listingKey
+        ? await prisma.deal
+            .upsert({
+              where: { origin_listingKey: { origin: WEBSITE_ORIGIN, listingKey: identity.listingKey } },
+              create: { ...data, ...identity, lastSeenAt: seenAt, createdAt: seenAt },
+              update: { lastSeenAt: seenAt }, // already here (a concurrent step won the race) — never a second row
+            })
+            .catch((e: unknown) => {
+              // same broker listing id under a different URL → the existing row is that listing
+              if ((e as { code?: string }).code === "P2002") return null;
+              throw e;
+            })
+        : null;
+      if (!row || row.createdAt.getTime() !== seenAt.getTime()) {
         r.duplicates++;
         continue;
       }
       r.newDeals++;
-      r.newTitles!.push(merged.title);
+      if (r.newTitles!.length < LIMITS.newTitlesPerSource) r.newTitles!.push(merged.title.slice(0, 160));
     }
     r.ok = true;
     if (!listings.length && !r.error) r.error = "Page loaded but no listing cards with financials were found (layout may have changed or listings are gated).";
@@ -230,7 +253,7 @@ function mergeResult(prev: SourceRunResult | undefined, next: SourceRunResult): 
   // a re-queued source ran again: listings it saved last time now count as duplicates
   const newDeals = prev.newDeals + next.newDeals;
   const listingsFound = Math.max(prev.listingsFound, next.listingsFound, newDeals); // rotating pages can show different subsets per pass
-  return { ...next, listingsFound, newDeals, duplicates: Math.max(0, listingsFound - newDeals), newTitles: [...(prev.newTitles ?? []), ...(next.newTitles ?? [])] };
+  return { ...next, listingsFound, newDeals, duplicates: Math.max(0, listingsFound - newDeals), newTitles: [...(prev.newTitles ?? []), ...(next.newTitles ?? [])].slice(0, LIMITS.newTitlesPerSource) };
 }
 
 /**

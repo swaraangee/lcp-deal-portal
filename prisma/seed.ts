@@ -145,11 +145,9 @@ async function main() {
       update: {},
     });
     const dateAdded = new Date(now.getTime() - d.daysAgo * 86_400_000 - (i % 5) * 3_600_000);
-    // Upsert on the deterministic sample URL: a re-run never duplicates, and never overwrites team edits.
-    await prisma.deal.upsert({
-      where: { listingUrl: urlFor(i) },
-      update: {},
-      create: {
+    // Only sample URLs not already present are created (see `missing`): a re-run never duplicates or overwrites team edits.
+    await prisma.deal.create({
+      data: {
         title: d.title, summary: d.summary, sector, subVertical,
         sourceId: src?.id ?? null, sourcePlatform: platformName(d.source),
         listingUrl: urlFor(i),

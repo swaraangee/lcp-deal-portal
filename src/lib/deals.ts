@@ -4,6 +4,7 @@ import { prisma } from "./db";
 import { classifySector, detectListingStatus, normalizeState, scoreDeal, type FitWeight } from "./criteria";
 import { computeDrive, type DriveResult } from "./geo";
 import type { DealDTO } from "./types";
+import { clampText, LIMITS } from "./limits";
 
 export type DealInput = Partial<
   Pick<
@@ -37,15 +38,20 @@ export function normalizeUrl(u?: string | null): string | null {
   }
 }
 
-export async function findDuplicate(d: DealInput & { id?: string }): Promise<Deal | null> {
+/**
+ * Likely duplicate in the pipeline. `origin` limits the match to one intake channel: Email Dealflow passes
+ * "email" so it never matches (or merges into) Website Deals — those dedupe on their own in website-deals.ts.
+ */
+export async function findDuplicate(d: DealInput & { id?: string }, scope: { origin?: string } = {}): Promise<Deal | null> {
+  const base: Prisma.DealWhereInput = { ...(scope.origin ? { origin: scope.origin } : {}), ...(d.id ? { NOT: { id: d.id } } : {}) };
   const url = normalizeUrl(d.listingUrl);
   if (url) {
-    const hit = await prisma.deal.findUnique({ where: { listingUrl: url } });
-    if (hit && hit.id !== d.id) return hit;
+    const hit = await prisma.deal.findFirst({ where: { ...base, listingUrl: url } });
+    if (hit) return hit;
   }
   const key = dedupeKey(d);
   if (key) {
-    const hit = await prisma.deal.findFirst({ where: { dedupeKey: key, NOT: d.id ? { id: d.id } : undefined } });
+    const hit = await prisma.deal.findFirst({ where: { ...base, dedupeKey: key } });
     if (hit) return hit;
   }
   return null;
@@ -92,8 +98,16 @@ function shouldRoute(d: DealInput) {
   return !d.state || NE_STATES.has(d.state);
 }
 
-export async function createDeal(input: DealInput): Promise<Deal> {
-  const d: DealInput = { ...input, state: normalizeState(input.state) ?? input.state ?? null, listingUrl: normalizeUrl(input.listingUrl) };
+/** Scores, classifies, links the contact and routes the drive — everything but the insert. */
+export async function prepareDeal(input: DealInput): Promise<Prisma.DealUncheckedCreateInput> {
+  const d: DealInput = {
+    ...input,
+    state: normalizeState(input.state) ?? input.state ?? null,
+    listingUrl: normalizeUrl(input.listingUrl),
+    // plain text only, capped — never a raw page or a whole email thread
+    rawText: clampText(input.rawText, LIMITS.rawText),
+    summary: clampText(input.summary, LIMITS.summary),
+  };
   if (!d.sector) {
     const c = classifySector(`${d.summary ?? ""} ${(d.rawText ?? "").slice(0, 3000)}`, d.title);
     d.sector = c.sector;
@@ -114,18 +128,20 @@ export async function createDeal(input: DealInput): Promise<Deal> {
   const { drive: _drop, lat: _lat, lng: _lng, driveMinutes: _dm, driveMiles: _dmi, skipDrive: _sd, sectorWeight: _sw, ...rest } = d;
   void _drop; void _lat; void _lng; void _dm; void _dmi; void _sd; void _sw;
 
-  return prisma.deal.create({
-    data: {
-      ...rest,
-      title: d.title?.trim() || "Untitled opportunity",
-      contactId,
-      ...drive,
-      ...scoreFields({ ...d, driveMinutes: drive.driveMinutes, driveMiles: drive.driveMiles }),
-      dedupeKey: dedupeKey(d),
-      listingStatus: d.listingStatus ?? detectListingStatus(d.title, (d.rawText ?? "").split("\n---\n")[0]),
-      dateAdded: d.dateAdded ?? new Date(),
-    },
-  });
+  return {
+    ...rest,
+    title: d.title?.trim().slice(0, LIMITS.title) || "Untitled opportunity",
+    contactId,
+    ...drive,
+    ...scoreFields({ ...d, driveMinutes: drive.driveMinutes, driveMiles: drive.driveMiles }),
+    dedupeKey: dedupeKey(d),
+    listingStatus: d.listingStatus ?? detectListingStatus(d.title, (d.rawText ?? "").split("\n---\n")[0]),
+    dateAdded: d.dateAdded ?? new Date(),
+  };
+}
+
+export async function createDeal(input: DealInput): Promise<Deal> {
+  return prisma.deal.create({ data: await prepareDeal(input) });
 }
 
 const LOCATION_FIELDS = ["address", "city", "state", "zip", "locationText"] as const;
