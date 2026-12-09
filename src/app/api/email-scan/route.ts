@@ -2,6 +2,8 @@ import { after, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { authMode, safeEqual, SESSION_COOKIE, sessionEmail } from "@/lib/auth";
 import { scanInbox } from "@/lib/email-scan";
+import { emailGate } from "@/lib/email-access-server";
+import { EMAIL_NOT_CONFIGURED } from "@/lib/email-access";
 
 export const dynamic = "force-dynamic";
 // Each scan is time-boxed to ~35 s (EMAIL_SCAN_BUDGET_MS); 60 s is only the hard ceiling.
@@ -36,9 +38,17 @@ export async function GET(req: Request) {
   return NextResponse.json({ hop, ...status });
 }
 
-/** "Scan Inbox Now" (signed-in team member) — one time-boxed batch; click again while `remaining` > 0. */
+/**
+ * "Scan Inbox Now" (signed-in team member with the inbox unlocked) — one time-boxed batch; click again while
+ * `remaining` > 0.
+ */
 export async function POST(req: Request) {
-  if (!cronOk(req) && !(await sessionOk())) return NextResponse.json({ error: "Sign in required" }, { status: 401 });
+  if (!cronOk(req)) {
+    if (!(await sessionOk())) return NextResponse.json({ error: "Sign in required" }, { status: 401 });
+    const gate = await emailGate();
+    if (gate === "not-configured") return NextResponse.json({ error: EMAIL_NOT_CONFIGURED }, { status: 503 });
+    if (gate === "locked") return NextResponse.json({ error: "Email Dealflow is locked — enter the inbox passcode." }, { status: 401 });
+  }
   const status = await scanInbox("manual");
   return NextResponse.json(status, { status: status.ok ? 200 : status.error?.startsWith("A scan is already") ? 409 : 502 });
 }

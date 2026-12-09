@@ -20,6 +20,7 @@ Next.js 15 (App Router) · Prisma 6 + PostgreSQL · Cheerio (+ Playwright locall
    | --- | --- |
    | `DATABASE_URL` | pooled Postgres URL from step 1 |
    | `TEAM_ACCESS_PASSWORD` | team password paired with an allowed email at sign-in (**required** — sign-in is disabled without it) |
+   | `EMAIL_ACCESS_PASSWORD` | separate passcode for Email Dealflow (`/email`, `/api/email-deals/*`, manual scans) on top of the team sign-in. **Required** — the inbox stays locked without it; unlocking lasts the browser session (max 8 h) and rotating it re-locks everyone |
    | `CRON_SECRET` | random string; Vercel Cron sends it to `/api/cron/refresh` (daily auto-refresh, 11:00 UTC) and `/api/email-scan` (daily inbox scan, 12:00 UTC / 7:00 AM EST) |
    | `IMAP_HOST`, `IMAP_PORT`, `IMAP_USER`, `IMAP_PASS` | acquisitions mailbox for Email Dealflow (Intermedia Exchange / Outlook / any IMAP server; port defaults to 993). Optional: `IMAP_MAILBOX` (default `INBOX`), `IMAP_SECURE` |
    | `GOOGLE_MAPS_API_KEY` | *recommended* — traffic-aware drive times and reliable geocoding from cloud IPs |

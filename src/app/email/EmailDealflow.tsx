@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowUpRight, Check, ChevronDown, Inbox, Mail, MailX, MapPin, Paperclip, RefreshCw, RotateCcw, Search, SlidersHorizontal, Undo2, X } from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, Inbox, Lock, Mail, MailX, MapPin, Paperclip, RefreshCw, RotateCcw, Search, SlidersHorizontal, Undo2, X } from "lucide-react";
 import type { EmailDealDTO, EmailDealflowData } from "@/lib/email-deals";
 import type { ScanStatus } from "@/lib/email-scan";
 import { cx, fmtDateTime, fmtMoney } from "@/lib/format";
@@ -186,6 +186,15 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
     }
   };
 
+  /** "Lock Inbox": drop the passcode cookie and re-render the page server-side as the lock screen. */
+  const [locking, setLocking] = useState(false);
+  const lock = async () => {
+    setLocking(true);
+    await fetch("/api/email/authorize", { method: "DELETE" }).catch(() => null);
+    setOpenId(null);
+    router.refresh();
+  };
+
   const open = items.find((e) => e.id === openId) ?? null;
   const connected = Boolean(mailbox);
   const backlog = status?.ok ? status.remaining : 0;
@@ -218,10 +227,15 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
         }
         right={
           <div className="flex w-full flex-col items-stretch gap-1.5 md:w-auto md:items-end">
-            <Button variant="primary" onClick={scan} disabled={scanning} className="h-9 justify-center px-4 text-[12.5px]">
+            <div className="flex items-stretch gap-2">
+            <Button onClick={lock} disabled={locking} className="h-9 justify-center px-3 text-[12.5px]" title="Re-lock the acquisitions inbox on this browser">
+              <Lock size={13} /> Lock Inbox
+            </Button>
+            <Button variant="primary" onClick={scan} disabled={scanning} className="h-9 flex-1 justify-center px-4 text-[12.5px]">
               <RefreshCw size={14} className={cx(scanning && "animate-spin [animation-duration:1.2s]")} />
               {scanning ? "Scanning inbox…" : backlog > 0 ? `Continue Scan · ${backlog.toLocaleString("en-US")} left` : "Scan Inbox Now"}
             </Button>
+            </div>
             {status?.ok && status.totalInMailbox > 0 && backlog > 0 && (
               <div className="h-1 w-full overflow-hidden rounded-full bg-line md:w-[220px]" title={`${progress}% of the mailbox scanned`}>
                 <div className="ease-spring h-full rounded-full bg-accent transition-[width] duration-700" style={{ width: `${progress}%` }} />
