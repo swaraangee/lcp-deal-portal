@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { BriefcaseBusiness, ChevronsLeft, ChevronsRight, Globe, KeyRound, LogOut, Mail, Menu, ScrollText, Target, UsersRound, X } from "lucide-react";
+import { BriefcaseBusiness, Globe, KeyRound, LogOut, Mail, Menu, PanelLeftClose, PanelLeftOpen, ScrollText, Target, UsersRound, X } from "lucide-react";
 import { cx } from "@/lib/format";
+import { ThemeToggle } from "./Theme";
 
 const NAV = [
   { href: "/", label: "Deal Pipeline", icon: BriefcaseBusiness },
@@ -16,7 +17,10 @@ const NAV = [
   { href: "/logs", label: "Refresh Logs", icon: ScrollText },
 ];
 
-/** Desktop: collapsible rail (state persisted in localStorage). Mobile (< 768px): top bar + slide-over menu. */
+/**
+ * Desktop: collapsible sidebar — the collapse / expand button sits at the top beside the logo; collapsed, it becomes a
+ * 68px icon rail with hover tooltips. State persisted in localStorage. Mobile (< 768px): top bar + slide-over menu.
+ */
 export function Sidebar({ user, activeSources, newEmailDeals }: { user: string; activeSources: number | null; newEmailDeals: number | null }) {
   const path = usePathname();
   const [collapsed, setCollapsed] = useState(false);
@@ -73,20 +77,23 @@ export function Sidebar({ user, activeSources, newEmailDeals }: { user: string; 
   return (
     <>
       {/* ── Mobile top bar ── */}
-      <header className="sticky top-0 z-40 flex h-14 items-center justify-between border-b border-line bg-white/90 px-4 backdrop-blur md:hidden">
+      <header className="sticky top-0 z-40 flex h-14 items-center justify-between border-b border-line bg-surface/90 px-4 backdrop-blur md:hidden">
         <Link href="/" className="flex items-center gap-2.5">
           <LogoMark />
           <Wordmark />
         </Link>
-        <button onClick={() => setMobileOpen(true)} className="press rounded-md p-2 text-ink-2 hover:bg-line-2" aria-label="Open menu" aria-expanded={mobileOpen}>
-          <Menu size={20} />
-        </button>
+        <div className="flex items-center gap-1.5">
+          <ThemeToggle />
+          <button onClick={() => setMobileOpen(true)} className="press rounded-md p-2 text-ink-2 hover:bg-line-2" aria-label="Open menu" aria-expanded={mobileOpen}>
+            <Menu size={20} />
+          </button>
+        </div>
       </header>
 
       {mobileOpen && (
         <div className="fixed inset-0 z-[60] md:hidden" role="dialog" aria-modal="true" aria-label="Navigation">
-          <div className={cx("absolute inset-0 bg-ink/25 backdrop-blur-[2px]", closing ? "fade-out" : "fade-in")} onClick={closeMobile} />
-          <aside className={cx("absolute inset-y-0 left-0 flex w-[min(84vw,300px)] flex-col bg-white shadow-[0_24px_64px_-16px_rgba(15,23,42,0.45)] transition-transform duration-[240ms] ease-spring", closing ? "-translate-x-full" : "nav-in")}>
+          <div className={cx("absolute inset-0 bg-scrim backdrop-blur-[2px]", closing ? "fade-out" : "fade-in")} onClick={closeMobile} />
+          <aside className={cx("absolute inset-y-0 left-0 flex w-[min(84vw,300px)] flex-col bg-surface shadow-[0_24px_64px_-16px_rgba(15,23,42,0.45)] transition-transform duration-[240ms] ease-spring", closing ? "-translate-x-full" : "nav-in")}>
             <div className="flex h-14 items-center justify-between border-b border-line px-4">
               <div className="flex items-center gap-2.5">
                 <LogoMark />
@@ -103,27 +110,48 @@ export function Sidebar({ user, activeSources, newEmailDeals }: { user: string; 
         </div>
       )}
 
-      {/* ── Desktop rail ── */}
-      <aside className={cx("sticky top-0 hidden h-screen shrink-0 flex-col overflow-hidden border-r border-line bg-white/95 backdrop-blur transition-[width] duration-300 ease-spring md:flex", collapsed ? "w-[64px]" : "w-[256px]")}>
-        <div className={cx("flex h-16 shrink-0 items-center border-b border-line transition-[padding] duration-300 ease-spring", collapsed ? "px-[19px]" : "gap-2.5 px-5")}>
-          <LogoMark />
-          <div className={cx("whitespace-nowrap transition-opacity duration-200", collapsed ? "pointer-events-none opacity-0" : "opacity-100")}>
-            <Wordmark />
-          </div>
+      {/* ── Desktop sidebar / icon rail ── */}
+      <aside
+        className={cx(
+          "sticky top-0 hidden h-screen shrink-0 flex-col border-r border-line bg-surface/95 backdrop-blur transition-[width] duration-300 ease-spring md:flex",
+          collapsed ? "w-[68px] overflow-visible" : "w-[264px] overflow-hidden",
+        )}
+      >
+        <div className={cx("flex shrink-0 border-b border-line", collapsed ? "flex-col items-center gap-2 py-3" : "h-16 items-center gap-1.5 pl-4 pr-3")}>
+          <Link href="/" className={cx("flex min-w-0 items-center gap-2.5", !collapsed && "mr-auto")} aria-label="Deal Pipeline — home">
+            <LogoMark />
+            {!collapsed && (
+              <span className="fade-in whitespace-nowrap">
+                <Wordmark />
+              </span>
+            )}
+          </Link>
+          {!collapsed && <ThemeToggle className="fade-in" />}
+          <RailTip label={collapsed ? "Expand sidebar" : null}>
+            <button
+              type="button"
+              onClick={toggle}
+              aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+              aria-expanded={!collapsed}
+              title={collapsed ? undefined : "Collapse sidebar"}
+              className="press inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-line bg-surface text-muted transition-colors hover:border-line-strong hover:text-ink"
+            >
+              {collapsed ? <PanelLeftOpen size={15} strokeWidth={1.75} /> : <PanelLeftClose size={15} strokeWidth={1.75} />}
+            </button>
+          </RailTip>
         </div>
 
         <NavLinks path={path} collapsed={collapsed} activeSources={activeSources} newEmailDeals={newEmailDeals} />
 
         {!collapsed && <Mandate />}
+        {collapsed && (
+          <div className="flex justify-center pb-2">
+            <RailTip label="Toggle light / dark mode">
+              <ThemeToggle />
+            </RailTip>
+          </div>
+        )}
         <SignOut user={user} collapsed={collapsed} />
-        <button
-          onClick={toggle}
-          className="flex h-10 shrink-0 items-center justify-center gap-2 border-t border-line text-[12px] text-muted transition-colors hover:bg-alabaster hover:text-ink"
-          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-          title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-        >
-          {collapsed ? <ChevronsRight size={15} /> : <><ChevronsLeft size={15} /> Collapse</>}
-        </button>
       </aside>
     </>
   );
@@ -131,7 +159,7 @@ export function Sidebar({ user, activeSources, newEmailDeals }: { user: string; 
 
 function NavLinks({ path, collapsed, large, activeSources, newEmailDeals }: { path: string; collapsed: boolean; large?: boolean; activeSources: number | null; newEmailDeals: number | null }) {
   return (
-    <nav className="flex-1 space-y-0.5 p-2.5">
+    <nav className={cx("flex-1 space-y-0.5", collapsed ? "px-2.5 py-3" : "p-2.5")}>
       {NAV.map(({ href, label, icon: Icon, ...rest }) => {
         const kind = "badge" in rest ? rest.badge : null;
         const badge = kind === "sources" ? activeSources : kind === "email" && newEmailDeals ? newEmailDeals : null;
@@ -140,26 +168,35 @@ function NavLinks({ path, collapsed, large, activeSources, newEmailDeals }: { pa
           <Link
             key={href}
             href={href}
-            title={collapsed ? `${label}${badge != null ? ` · ${badge} ${kind === "email" ? "new" : "active"}` : ""}` : undefined}
+            aria-label={collapsed ? label : undefined}
+            aria-current={active ? "page" : undefined}
             className={cx(
-              "group relative flex items-center gap-2.5 overflow-hidden whitespace-nowrap rounded-md transition-colors duration-200",
-              large ? "px-3 py-3 text-[14px]" : "px-[13px] py-2 text-[13px]",
-              active ? "bg-gold-soft font-medium text-ink" : "text-ink-2 hover:bg-line-2 hover:text-ink",
+              "group relative flex items-center gap-2.5 whitespace-nowrap rounded-md transition-colors duration-200",
+              collapsed ? "justify-center px-0 py-2.5" : "overflow-hidden",
+              !collapsed && (large ? "px-3 py-3 text-[14px]" : "px-[13px] py-2 text-[13px]"),
+              active ? "bg-accent-soft font-medium text-ink" : "text-ink-2 hover:bg-line-2 hover:text-ink",
             )}
           >
-            <span className={cx("absolute inset-y-1.5 left-0 w-[2px] rounded-full bg-gold transition-transform duration-300 ease-spring", active ? "scale-y-100" : "scale-y-0")} />
+            <span className={cx("absolute inset-y-1.5 left-0 w-[2px] rounded-full bg-accent transition-transform duration-300 ease-spring", active ? "scale-y-100" : "scale-y-0")} />
             <span className="relative shrink-0">
-              <Icon size={16} strokeWidth={1.75} className={active ? "text-gold-deep" : "text-muted group-hover:text-ink-2"} />
-              {badge != null && collapsed && <span className="absolute -right-1.5 -top-1.5 h-2 w-2 rounded-full border border-white bg-gold" />}
+              <Icon size={16} strokeWidth={1.75} className={active ? "text-accent-deep" : "text-muted group-hover:text-ink-2"} />
+              {badge != null && collapsed && <span className="absolute -right-1.5 -top-1.5 h-2 w-2 rounded-full border border-surface bg-accent" />}
             </span>
-            <span className={cx("flex-1 truncate transition-opacity duration-200", collapsed ? "opacity-0" : "opacity-100")}>{label}</span>
+            {collapsed ? (
+              <Tip>
+                {label}
+                {badge != null && <span className="num ml-1.5 text-faint">· {badge} {kind === "email" ? "new" : "active"}</span>}
+              </Tip>
+            ) : (
+              <span className="fade-in flex-1 truncate">{label}</span>
+            )}
             {badge != null && !collapsed && (
               kind === "email" ? (
-                <span className="num shrink-0 rounded-full bg-gold px-1.5 py-px text-[10.5px] font-semibold leading-4 text-white" title="New Strong / Partial Fit deal emails">
+                <span className="num shrink-0 rounded-full bg-accent px-1.5 py-px text-[10.5px] font-semibold leading-4 text-on-accent" title="New Strong / Partial Fit deal emails">
                   {badge > 99 ? "99+" : badge} new
                 </span>
               ) : (
-                <span className="num shrink-0 rounded-full border border-gold-line bg-gold-soft px-1.5 py-px text-[10.5px] font-medium leading-4 text-gold-deep" title="Websites included in Refresh Deal Feed">
+                <span className="num shrink-0 rounded-full border border-accent-line bg-accent-soft px-1.5 py-px text-[10.5px] font-medium leading-4 text-accent-deep" title="Websites included in Refresh Deal Feed">
                   {badge} Active
                 </span>
               )
@@ -174,7 +211,7 @@ function NavLinks({ path, collapsed, large, activeSources, newEmailDeals }: { pa
 function Mandate() {
   return (
     <div className="fade-in mx-3 mb-3 rounded-md border border-line bg-alabaster p-3 text-[11px] leading-[1.45] text-muted">
-      <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-gold-deep">2026 Mandate</div>
+      <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-accent-deep">2026 Mandate</div>
       <div className="num">$1M–$15M EBITDA · 10%+ margin</div>
       <div>NY · NJ · CT · PA · MA</div>
       <div className="num">≤120 min or 60 mi of Great Neck</div>
@@ -192,10 +229,34 @@ function SignOut({ user, collapsed }: { user: string; collapsed: boolean }) {
           <div className="truncate text-[12.5px] font-medium text-ink" title={user}>{user}</div>
         </div>
       )}
-      <button type="submit" title="Sign out" className="rounded p-1.5 text-muted hover:bg-line-2 hover:text-ink" aria-label="Sign out">
-        <LogOut size={15} />
-      </button>
+      <RailTip label={collapsed ? `Sign out · ${user}` : null}>
+        <button type="submit" title={collapsed ? undefined : "Sign out"} className="rounded p-1.5 text-muted hover:bg-line-2 hover:text-ink" aria-label="Sign out">
+          <LogOut size={15} />
+        </button>
+      </RailTip>
     </form>
+  );
+}
+
+/** Tooltip bubble to the right of a rail item; shown on hover / keyboard focus of the enclosing `.group`. */
+function Tip({ children }: { children: React.ReactNode }) {
+  return (
+    <span
+      role="tooltip"
+      className="pointer-events-none absolute left-full top-1/2 z-50 ml-3 -translate-x-1 -translate-y-1/2 whitespace-nowrap rounded-md border border-line bg-ink px-2.5 py-1 text-[12px] font-medium text-on-accent opacity-0 shadow-[0_8px_24px_-12px_rgb(0_0_0/0.45)] transition-[opacity,transform] duration-150 group-hover:translate-x-0 group-hover:opacity-100 group-focus-within:translate-x-0 group-focus-within:opacity-100"
+    >
+      {children}
+    </span>
+  );
+}
+
+function RailTip({ label, children }: { label: string | null; children: React.ReactNode }) {
+  if (!label) return <>{children}</>;
+  return (
+    <span className="group relative inline-flex">
+      {children}
+      <Tip>{label}</Tip>
+    </span>
   );
 }
 
@@ -203,17 +264,17 @@ function Wordmark() {
   return (
     <div className="leading-tight">
       <div className="font-serif text-[17px] font-medium tracking-tight text-ink">Legacy</div>
-      <div className="text-[10px] font-medium uppercase tracking-[0.16em] text-muted">Capital Partners</div>
+      <div className="text-[9.5px] font-medium uppercase tracking-[0.14em] text-muted">Capital Partners</div>
     </div>
   );
 }
 
 function LogoMark() {
   return (
-    <svg width="26" height="28" viewBox="0 0 26 28" aria-hidden className="shrink-0">
-      <rect x="1" y="0" width="7" height="22" fill="#0F172A" />
-      <rect x="1" y="22" width="7" height="6" fill="#94A3B8" />
-      <path d="M10 28 V22 H18 a7 6 0 0 1 7 6 Z" fill="#0F172A" />
+    <svg width="26" height="28" viewBox="0 0 26 28" aria-hidden className="shrink-0 text-logo">
+      <rect x="1" y="0" width="7" height="22" fill="currentColor" />
+      <rect x="1" y="22" width="7" height="6" className="fill-faint" />
+      <path d="M10 28 V22 H18 a7 6 0 0 1 7 6 Z" fill="currentColor" />
     </svg>
   );
 }

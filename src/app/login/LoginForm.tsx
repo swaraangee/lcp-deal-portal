@@ -36,7 +36,7 @@ export function LoginForm({ next }: { next: string }) {
     window.location.assign(next);
   };
 
-  const input = "h-10 w-full rounded-md border border-line bg-white px-3 text-[13px] outline-none transition-colors placeholder:text-faint focus:border-gold";
+  const input = "h-10 w-full rounded-md border border-line bg-surface px-3 text-[13px] outline-none transition-colors placeholder:text-faint focus:border-accent";
   return (
     <form onSubmit={submit} className="mt-5 space-y-3.5">
       <label className="block">
@@ -48,7 +48,7 @@ export function LoginForm({ next }: { next: string }) {
         <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required className={input} />
       </label>
       {err && (
-        <div role="alert" className="fade-in flex items-start gap-2 rounded-md border border-[#fecdca] bg-neg-soft px-3 py-2 text-[12px] text-neg">
+        <div role="alert" className="fade-in flex items-start gap-2 rounded-md border border-neg-line bg-neg-soft px-3 py-2 text-[12px] text-neg">
           {err.restricted && <ShieldAlert size={14} className="mt-px shrink-0" />}
           {err.text}
         </div>
@@ -56,7 +56,7 @@ export function LoginForm({ next }: { next: string }) {
       <button
         type="submit"
         disabled={busy || !email.trim() || !password}
-        className="press flex h-10 w-full items-center justify-center gap-2 rounded-md border border-gold bg-gold text-[13px] font-medium text-white transition-colors hover:bg-gold-deep disabled:opacity-60"
+        className="press flex h-10 w-full items-center justify-center gap-2 rounded-md border border-accent bg-accent text-[13px] font-medium text-on-accent transition-colors hover:bg-accent-deep disabled:opacity-60"
       >
         {busy ? <Loader2 size={14} className="animate-spin" /> : <Lock size={14} />} Sign in
       </button>

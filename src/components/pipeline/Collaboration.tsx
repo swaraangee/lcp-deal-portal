@@ -66,7 +66,7 @@ export function ActivityLog({ dealId, version }: { dealId: string; version: stri
         <span>Activity log</span>
         <span className="text-faint">times shown in your time zone</span>
       </div>
-      <div className="rounded-md border border-line bg-white">
+      <div className="rounded-md border border-line bg-surface">
         <textarea
           value={text}
           onChange={(e) => setText(e.target.value)}
@@ -82,13 +82,13 @@ export function ActivityLog({ dealId, version }: { dealId: string; version: stri
             {(["note", "call", "email", "meeting"] as const).map((k) => {
               const Icon = KIND_META[k].icon;
               return (
-                <button key={k} type="button" onClick={() => setKind(k)} className={cx("inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px]", kind === k ? "bg-gold-soft font-medium text-gold-deep" : "text-muted hover:bg-line-2")}>
+                <button key={k} type="button" onClick={() => setKind(k)} className={cx("inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px]", kind === k ? "bg-accent-soft font-medium text-accent-deep" : "text-muted hover:bg-line-2")}>
                   <Icon size={11} /> {KIND_META[k].label}
                 </button>
               );
             })}
           </div>
-          <button type="button" onClick={post} disabled={busy || !text.trim()} className="press inline-flex h-6 items-center gap-1 rounded border border-gold bg-gold px-2 text-[11.5px] font-medium text-white hover:bg-gold-deep disabled:opacity-50">
+          <button type="button" onClick={post} disabled={busy || !text.trim()} className="press inline-flex h-6 items-center gap-1 rounded border border-accent bg-accent px-2 text-[11.5px] font-medium text-on-accent hover:bg-accent-deep disabled:opacity-50">
             {busy && <Loader2 size={11} className="animate-spin" />} Post <span className="opacity-70">⌘↵</span>
           </button>
         </div>
@@ -103,7 +103,7 @@ export function ActivityLog({ dealId, version }: { dealId: string; version: stri
           const t = when(e.createdAt);
           return (
             <li key={e.id} className="fade-in flex gap-2.5">
-              <span className={cx("mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border", meta.system ? "border-line bg-alabaster text-faint" : "border-gold-line bg-gold-soft text-gold-deep")}>
+              <span className={cx("mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border", meta.system ? "border-line bg-alabaster text-faint" : "border-accent-line bg-accent-soft text-accent-deep")}>
                 <Icon size={11} />
               </span>
               <div className="min-w-0 flex-1">

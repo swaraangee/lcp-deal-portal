@@ -61,13 +61,13 @@ export function SourceVault({ sources }: { sources: SourceDTO[] }) {
         }
       />
 
-      <div className="sticky top-14 z-20 md:top-0 border-b border-line bg-white/95 px-4 py-2.5 md:px-8 backdrop-blur">
+      <div className="sticky top-14 z-20 md:top-0 border-b border-line bg-surface/95 px-4 py-2.5 md:px-8 backdrop-blur">
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative">
             <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search sources, regions, notes…" className="h-8 w-full sm:w-[260px] rounded-md border border-line bg-white pl-8 pr-2 text-[12px] outline-none placeholder:text-faint focus:border-gold" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search sources, regions, notes…" className="h-8 w-full sm:w-[260px] rounded-md border border-line bg-surface pl-8 pr-2 text-[12px] outline-none placeholder:text-faint focus:border-accent" />
           </div>
-          <select value={feed ?? ""} onChange={(e) => setFeed(e.target.value || null)} className={cx("h-8 rounded-md border px-2 text-[12px] outline-none", feed ? "border-gold-line bg-gold-soft" : "border-line bg-white")}>
+          <select value={feed ?? ""} onChange={(e) => setFeed(e.target.value || null)} className={cx("h-8 rounded-md border px-2 text-[12px] outline-none", feed ? "border-accent-line bg-accent-soft" : "border-line bg-surface")}>
             <option value="">Feed tier: All</option>
             {FEEDS.map((f) => (
               <option key={f} value={f}>{f} ({sources.filter((s) => s.feedTier === f).length})</option>
@@ -92,7 +92,7 @@ export function SourceVault({ sources }: { sources: SourceDTO[] }) {
               <span className="font-serif text-[18px] font-medium text-ink">{g.tier}</span>
               <span className="num text-[12px] text-faint">{g.items.length}</span>
             </h2>
-            <div className="rise scroll-thin overflow-x-auto rounded-xl border border-line bg-white">
+            <div className="rise scroll-thin overflow-x-auto rounded-xl border border-line bg-surface">
               <table className="w-full min-w-[760px] border-collapse text-left">
                 <thead>
                   <tr className="border-b border-line bg-alabaster text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted">
@@ -120,7 +120,7 @@ export function SourceVault({ sources }: { sources: SourceDTO[] }) {
 
 function TierPill({ active, onClick, label, count }: { active: boolean; onClick: () => void; label: string; count: number }) {
   return (
-    <button onClick={onClick} className={cx("num rounded-full border px-2.5 py-0.5 text-[11.5px]", active ? "border-gold bg-gold-soft font-medium text-ink" : "border-line bg-white text-muted hover:text-ink")}>
+    <button onClick={onClick} className={cx("num rounded-full border px-2.5 py-0.5 text-[11.5px]", active ? "border-accent bg-accent-soft font-medium text-ink" : "border-line bg-surface text-muted hover:text-ink")}>
       {label} <span className="text-faint">{count}</span>
     </button>
   );
@@ -150,7 +150,7 @@ function SourceRow({ s }: { s: SourceDTO }) {
     <tr className="border-b border-line-2 align-top last:border-b-0 hover:bg-alabaster/60">
       <td className="px-3 py-3">
         <div className="flex items-center gap-1.5">
-          {s.isGated && <Lock size={12} className="shrink-0 text-gold-deep" aria-label="Gated network" />}
+          {s.isGated && <Lock size={12} className="shrink-0 text-accent-deep" aria-label="Gated network" />}
           <span className="text-[13px] font-medium text-ink">{s.name}</span>
         </div>
         <div className="mt-0.5 text-[11.5px] text-muted">{s.category}</div>
@@ -166,7 +166,7 @@ function SourceRow({ s }: { s: SourceDTO }) {
           {s.existingContact && <Chip tone="gold" title="Existing LCP broker relationship">{s.existingContact}</Chip>}
           {s.dealCount > 0 && (
             <Link href={`/?q=${encodeURIComponent(s.name.replace(/\s*\(.*\)$/, ""))}`} className="inline-flex">
-              <Chip className="hover:border-gold">{s.dealCount} deals</Chip>
+              <Chip className="hover:border-accent">{s.dealCount} deals</Chip>
             </Link>
           )}
         </div>
@@ -178,10 +178,10 @@ function SourceRow({ s }: { s: SourceDTO }) {
         {s.notes && <div className="mt-1 text-[11px] text-faint">{s.notes}</div>}
       </td>
       <td className="px-3 py-3 text-[12px]">
-        <div className={cx("font-medium", s.feedTier === "Daily Core Feed" ? "text-gold-deep" : s.feedTier === "Out of Mandate" ? "text-faint" : "text-ink-2")}>{s.feedTier}</div>
+        <div className={cx("font-medium", s.feedTier === "Daily Core Feed" ? "text-accent-deep" : s.feedTier === "Out of Mandate" ? "text-faint" : "text-ink-2")}>{s.feedTier}</div>
         {s.scraperKey && (
           <div className="mt-1 text-[11px] leading-tight text-faint" title={s.lastScrapeNote ?? undefined}>
-            <span className={cx("mr-1 inline-block h-1.5 w-1.5 rounded-full", s.lastScrapeOk == null ? "bg-[#cbd5e1]" : s.lastScrapeOk ? "bg-pos" : "bg-neg")} />
+            <span className={cx("mr-1 inline-block h-1.5 w-1.5 rounded-full", s.lastScrapeOk == null ? "bg-line-strong" : s.lastScrapeOk ? "bg-pos" : "bg-neg")} />
             {s.lastScrapedAt ? <span className="num">Scraped {fmtDateTime(s.lastScrapedAt)}</span> : "Auto-scraped on refresh"}
             {s.lastScrapeNote && <div className="mt-0.5 line-clamp-2">{s.lastScrapeNote}</div>}
           </div>
@@ -207,7 +207,7 @@ function SourceRow({ s }: { s: SourceDTO }) {
                 <CopyButton value={s.password} label="password" />
               </div>
             )}
-            {s.credentialNote && <div className="text-[11px] leading-tight text-gold-deep">⚠ {s.credentialNote}</div>}
+            {s.credentialNote && <div className="text-[11px] leading-tight text-accent-deep">⚠ {s.credentialNote}</div>}
           </div>
         ) : (
           <span className="text-faint">—</span>
@@ -216,8 +216,8 @@ function SourceRow({ s }: { s: SourceDTO }) {
       <td className="px-3 py-3 text-right">
         <div className="flex flex-col items-end gap-1">
           {s.url ? (
-            <button onClick={launch} className="inline-flex h-7 items-center gap-1 rounded-md border border-line bg-white px-2 text-[11.5px] font-medium text-ink hover:border-gold" title={s.password ? "Open site and copy password to clipboard" : "Open site"}>
-              {s.password ? <Rocket size={12} className="text-gold-deep" /> : <ExternalLink size={12} />}
+            <button onClick={launch} className="inline-flex h-7 items-center gap-1 rounded-md border border-line bg-surface px-2 text-[11.5px] font-medium text-ink hover:border-accent" title={s.password ? "Open site and copy password to clipboard" : "Open site"}>
+              {s.password ? <Rocket size={12} className="text-accent-deep" /> : <ExternalLink size={12} />}
               {launched ? "Password copied" : s.password ? "Launch + copy pw" : "Open"}
             </button>
           ) : (

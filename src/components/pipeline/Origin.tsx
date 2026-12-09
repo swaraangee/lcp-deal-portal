@@ -103,15 +103,15 @@ export function OriginControl({ o }: { o: ReturnType<typeof useOrigin> }) {
       <button
         onClick={() => setOpen((v) => !v)}
         title={`Drive times from: ${o.fullLabel}`}
-        className={cx("flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[12px]", o.isCustom ? "border-gold-line bg-gold-soft" : "border-line bg-white text-ink-2 hover:border-[#cbd5e1]")}
+        className={cx("flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[12px]", o.isCustom ? "border-accent-line bg-accent-soft" : "border-line bg-surface text-ink-2 hover:border-line-strong")}
       >
-        {o.busy ? <Loader2 size={13} className="animate-spin text-gold-deep" /> : <MapPin size={13} className={o.isCustom ? "text-gold-deep" : "text-faint"} />}
+        {o.busy ? <Loader2 size={13} className="animate-spin text-accent-deep" /> : <MapPin size={13} className={o.isCustom ? "text-accent-deep" : "text-faint"} />}
         <span className="text-muted">Origin:</span>
         <span className="max-w-[160px] truncate font-medium">{o.label}</span>
       </button>
       {open && (
-        <div className="fade-in absolute left-0 top-9 z-40 w-[340px] rounded-lg border border-line bg-white p-3 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.18)]">
-          <div className="text-[11px] font-semibold uppercase tracking-[0.1em] text-gold-deep">Drive-time origin</div>
+        <div className="fade-in absolute left-0 top-9 z-40 w-[340px] rounded-lg border border-line bg-surface p-3 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.18)]">
+          <div className="text-[11px] font-semibold uppercase tracking-[0.1em] text-accent-deep">Drive-time origin</div>
           <p className="mt-1 text-[11.5px] leading-snug text-muted">
             See drive times from your own city or airport. Saved in this browser only. LCP&apos;s fit scoring and the 120-min / 60-mi radius flag always use Great Neck HQ.
           </p>
@@ -127,9 +127,9 @@ export function OriginControl({ o }: { o: ReturnType<typeof useOrigin> }) {
               value={value}
               onChange={(e) => setValue(e.target.value)}
               placeholder="e.g. Hoboken, NJ · JFK Airport · 10 Main St, Stamford CT"
-              className="h-8 flex-1 rounded-md border border-line px-2.5 text-[12px] outline-none placeholder:text-faint focus:border-gold"
+              className="h-8 flex-1 rounded-md border border-line px-2.5 text-[12px] outline-none placeholder:text-faint focus:border-accent"
             />
-            <button type="submit" disabled={o.busy || value.trim().length < 3} className="h-8 rounded-md border border-gold bg-gold px-3 text-[12px] font-medium text-white hover:bg-gold-deep disabled:opacity-60">
+            <button type="submit" disabled={o.busy || value.trim().length < 3} className="h-8 rounded-md border border-accent bg-accent px-3 text-[12px] font-medium text-on-accent hover:bg-accent-deep disabled:opacity-60">
               {o.busy ? <Loader2 size={13} className="animate-spin" /> : "Apply"}
             </button>
           </form>
@@ -142,7 +142,7 @@ export function OriginControl({ o }: { o: ReturnType<typeof useOrigin> }) {
                   o.reset();
                   setOpen(false);
                 }}
-                className="ml-2 inline-flex shrink-0 items-center gap-1 text-gold-deep hover:underline"
+                className="ml-2 inline-flex shrink-0 items-center gap-1 text-accent-deep hover:underline"
               >
                 <RotateCcw size={11} /> Use HQ
               </button>

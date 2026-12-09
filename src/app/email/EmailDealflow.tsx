@@ -124,7 +124,7 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
         subtitle={
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className={cx("inline-flex items-center gap-1.5", connected ? "text-ink-2" : "text-neg")}>
-              <span className={cx("h-1.5 w-1.5 rounded-full", connected ? (status?.ok === false ? "bg-[#f59e0b]" : "bg-pos") : "bg-neg")} />
+              <span className={cx("h-1.5 w-1.5 rounded-full", connected ? (status?.ok === false ? "bg-warn" : "bg-pos") : "bg-neg")} />
               {connected ? mailbox : "Mailbox not connected"}
             </span>
             <span className="text-faint">·</span>
@@ -133,7 +133,7 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
               <>
                 <span className="text-faint">·</span>
                 {status.remaining > 0 ? (
-                  <span className="num text-gold-deep">{status.remaining.toLocaleString("en-US")} of {status.totalInMailbox.toLocaleString("en-US")} emails left to scan</span>
+                  <span className="num text-accent-deep">{status.remaining.toLocaleString("en-US")} of {status.totalInMailbox.toLocaleString("en-US")} emails left to scan</span>
                 ) : (
                   <span className="num">All {status.totalInMailbox.toLocaleString("en-US")} emails scanned</span>
                 )}
@@ -150,14 +150,14 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
             </Button>
             {status?.ok && status.totalInMailbox > 0 && backlog > 0 && (
               <div className="h-1 w-full overflow-hidden rounded-full bg-line md:w-[220px]" title={`${progress}% of the mailbox scanned`}>
-                <div className="ease-spring h-full rounded-full bg-gold transition-[width] duration-700" style={{ width: `${progress}%` }} />
+                <div className="ease-spring h-full rounded-full bg-accent transition-[width] duration-700" style={{ width: `${progress}%` }} />
               </div>
             )}
           </div>
         }
       />
 
-      <div className="flex flex-wrap items-center gap-2 border-b border-line bg-white px-4 py-3 md:px-8">
+      <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface px-4 py-3 md:px-8">
         <Segmented<View>
           value={view}
           onChange={setView}
@@ -171,7 +171,7 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
         />
         <label className="relative ml-auto w-full sm:w-[260px]">
           <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search subject, broker, location…" className="h-8 w-full rounded-md border border-line bg-white pl-8 pr-2.5 text-[12.5px] outline-none placeholder:text-faint focus:border-gold" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search subject, broker, location…" className="h-8 w-full rounded-md border border-line bg-surface pl-8 pr-2.5 text-[12.5px] outline-none placeholder:text-faint focus:border-accent" />
         </label>
       </div>
 
@@ -212,7 +212,7 @@ function Money({ label, v }: { label: string; v: number | null }) {
 }
 
 function StatusTag({ e }: { e: EmailDealDTO }) {
-  if (e.status === "Promoted") return <span className="inline-flex items-center gap-1 rounded-full border border-[#bbf7d0] bg-pos-soft px-2 py-px text-[11px] font-medium text-pos"><Check size={11} /> In pipeline</span>;
+  if (e.status === "Promoted") return <span className="inline-flex items-center gap-1 rounded-full border border-pos-line bg-pos-soft px-2 py-px text-[11px] font-medium text-pos"><Check size={11} /> In pipeline</span>;
   if (e.status === "Dismissed") return <span className="rounded-full border border-line bg-line-2 px-2 py-px text-[11px] text-muted">Dismissed</span>;
   if (!e.isDeal) return <span className="rounded-full border border-line bg-line-2 px-2 py-px text-[11px] text-muted" title={e.flagReason ?? undefined}>Not a deal</span>;
   return null;
@@ -222,7 +222,7 @@ function Actions({ e, busy, onPromote, onDismiss, onRestore, large }: { e: Email
   const stop = (fn: () => void) => (ev: React.MouseEvent) => { ev.stopPropagation(); fn(); };
   if (e.status === "Promoted")
     return e.promotedDealId ? (
-      <Link href={`/?deal=${e.promotedDealId}`} onClick={(ev) => ev.stopPropagation()} className="press inline-flex h-8 items-center gap-1.5 rounded-md border border-line bg-white px-3 text-[12px] font-medium text-ink hover:bg-alabaster">
+      <Link href={`/?deal=${e.promotedDealId}`} onClick={(ev) => ev.stopPropagation()} className="press inline-flex h-8 items-center gap-1.5 rounded-md border border-line bg-surface px-3 text-[12px] font-medium text-ink hover:bg-alabaster">
         Open in pipeline <ArrowUpRight size={13} />
       </Link>
     ) : null;
@@ -243,7 +243,7 @@ function EmailCard({ e, i, busy, leaving, onOpen, onPromote, onDismiss, onRestor
   return (
     <article
       onClick={onOpen}
-      className={cx("deal-card rise cursor-pointer rounded-xl border border-line bg-white p-4 md:px-5", leaving && "leaving", muted && "bg-alabaster")}
+      className={cx("deal-card rise cursor-pointer rounded-xl border border-line bg-surface p-4 md:px-5", leaving && "leaving", muted && "bg-alabaster")}
       style={{ "--i": Math.min(i, 10) + 2 } as React.CSSProperties}
     >
       <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between md:gap-6">
@@ -293,8 +293,8 @@ function Empty({ view, connected, scanned }: { view: View; connected: boolean; s
             ? "Nothing dismissed."
             : "No emails match this search.";
   return (
-    <div className="rise flex flex-col items-center rounded-xl border border-dashed border-line bg-white px-6 py-14 text-center">
-      <span className="mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-gold-soft text-gold-deep">{connected ? <Inbox size={18} /> : <Mail size={18} />}</span>
+    <div className="rise flex flex-col items-center rounded-xl border border-dashed border-line bg-surface px-6 py-14 text-center">
+      <span className="mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-accent-soft text-accent-deep">{connected ? <Inbox size={18} /> : <Mail size={18} />}</span>
       <p className="max-w-[420px] text-[13px] text-muted">{text}</p>
     </div>
   );
@@ -322,8 +322,8 @@ function Preview({ e, busy, onClose, onPromote, onDismiss, onRestore }: { e: Ema
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-end md:items-stretch">
-      <div className={cx("absolute inset-0 bg-ink/25 backdrop-blur-[2px]", closing ? "fade-out" : "fade-in")} onClick={close} />
-      <aside role="dialog" aria-modal="true" aria-label={e.subject} className={cx("relative flex h-[94dvh] w-full flex-col overflow-hidden rounded-t-2xl bg-white shadow-[0_-24px_64px_-24px_rgba(15,23,42,0.45)] md:h-full md:w-[680px] md:max-w-[94vw] md:rounded-none md:border-l md:border-line", closing ? "drawer-out" : "drawer-in")}>
+      <div className={cx("absolute inset-0 bg-scrim backdrop-blur-[2px]", closing ? "fade-out" : "fade-in")} onClick={close} />
+      <aside role="dialog" aria-modal="true" aria-label={e.subject} className={cx("relative flex h-[94dvh] w-full flex-col overflow-hidden rounded-t-2xl bg-surface shadow-[0_-24px_64px_-24px_rgba(15,23,42,0.45)] md:h-full md:w-[680px] md:max-w-[94vw] md:rounded-none md:border-l md:border-line", closing ? "drawer-out" : "drawer-in")}>
         <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-line md:hidden" aria-hidden />
         <div className="border-b border-line px-5 pb-4 pt-3 md:px-7 md:pt-6">
           <div className="flex items-start justify-between gap-3">
@@ -343,7 +343,7 @@ function Preview({ e, busy, onClose, onPromote, onDismiss, onRestore }: { e: Ema
           {e.isDeal && (
             <section className="mb-5 grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-3">
               {facts.map(([k, v]) => (
-                <div key={k} className="bg-white px-3.5 py-2.5">
+                <div key={k} className="bg-surface px-3.5 py-2.5">
                   <div className="text-[10.5px] font-medium uppercase tracking-[0.1em] text-faint">{k}</div>
                   <div className={cx("num mt-0.5 text-[13.5px]", v ? "font-medium text-ink" : "text-faint")}>{v ?? "—"}</div>
                 </div>
@@ -353,9 +353,9 @@ function Preview({ e, busy, onClose, onPromote, onDismiss, onRestore }: { e: Ema
 
           {e.isDeal && e.fitRationale.length > 0 && (
             <section className="mb-5">
-              <h3 className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-gold-deep">Why {e.fitScore}</h3>
+              <h3 className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-accent-deep">Why {e.fitScore}</h3>
               <ul className="space-y-1 text-[12.5px] text-ink-2">
-                {e.fitRationale.map((r) => <li key={r} className="flex gap-2"><span className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-gold" />{r}</li>)}
+                {e.fitRationale.map((r) => <li key={r} className="flex gap-2"><span className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-accent" />{r}</li>)}
               </ul>
             </section>
           )}
@@ -365,12 +365,12 @@ function Preview({ e, busy, onClose, onPromote, onDismiss, onRestore }: { e: Ema
               <div className="font-medium text-ink">{e.subject}</div>
               <div className="text-muted">
                 From <span className="text-ink-2">{e.senderName ?? e.senderEmail}</span>
-                {e.senderName && e.senderEmail && <> &lt;<a href={`mailto:${e.senderEmail}`} className="text-gold-deep hover:underline">{e.senderEmail}</a>&gt;</>}
+                {e.senderName && e.senderEmail && <> &lt;<a href={`mailto:${e.senderEmail}`} className="text-accent-deep hover:underline">{e.senderEmail}</a>&gt;</>}
               </div>
               <div className="num text-muted">{fmtDateTime(e.receivedAt)}</div>
               {e.attachments.length > 0 && (
                 <div className="flex flex-wrap gap-1.5 pt-1">
-                  {e.attachments.map((a) => <span key={a} className="inline-flex items-center gap-1 rounded border border-line bg-white px-1.5 py-px text-[11px] text-ink-2"><Paperclip size={10} />{a}</span>)}
+                  {e.attachments.map((a) => <span key={a} className="inline-flex items-center gap-1 rounded border border-line bg-surface px-1.5 py-px text-[11px] text-ink-2"><Paperclip size={10} />{a}</span>)}
                 </div>
               )}
             </div>

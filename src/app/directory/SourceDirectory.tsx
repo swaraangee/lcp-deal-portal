@@ -83,10 +83,10 @@ export function SourceDirectory({ initial, lastRefreshed }: { initial: Directory
         }
       />
 
-      <div className="rise z-20 flex flex-wrap items-center gap-2 border-b border-line bg-white/90 px-4 py-3 backdrop-blur md:sticky md:top-0 md:px-8">
+      <div className="rise z-20 flex flex-wrap items-center gap-2 border-b border-line bg-surface/90 px-4 py-3 backdrop-blur md:sticky md:top-0 md:px-8">
         <div className="relative w-full sm:w-auto">
           <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search firms, websites, notes…" className="h-8 w-full rounded-md border border-line bg-white pl-8 pr-7 text-[12px] outline-none transition-colors placeholder:text-faint focus:border-gold sm:w-[260px]" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search firms, websites, notes…" className="h-8 w-full rounded-md border border-line bg-surface pl-8 pr-7 text-[12px] outline-none transition-colors placeholder:text-faint focus:border-accent sm:w-[260px]" />
           {q && (
             <button className="absolute right-2 top-1/2 -translate-y-1/2 text-faint hover:text-ink" onClick={() => setQ("")} aria-label="Clear search">
               <X size={13} />
@@ -110,12 +110,12 @@ export function SourceDirectory({ initial, lastRefreshed }: { initial: Directory
         {/* Phones: cards with the switch in reach */}
         <div className="space-y-2.5 md:hidden">
           {shown.map((r, i) => (
-            <article key={r.id} className={cx("deal-card rise rounded-xl border border-line bg-white p-3.5", !r.active && "bg-alabaster")} style={{ "--i": Math.min(i, 10) + 3 } as React.CSSProperties}>
+            <article key={r.id} className={cx("deal-card rise rounded-xl border border-line bg-surface p-3.5", !r.active && "bg-alabaster")} style={{ "--i": Math.min(i, 10) + 3 } as React.CSSProperties}>
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className={cx("text-[14px] font-medium", r.active ? "text-ink" : "text-ink-2")}>{r.name}</div>
                   {r.url && (
-                    <a href={r.url} target="_blank" rel="noreferrer" className="mt-0.5 flex items-center gap-1 text-[12px] text-gold-deep">
+                    <a href={r.url} target="_blank" rel="noreferrer" className="mt-0.5 flex items-center gap-1 text-[12px] text-accent-deep">
                       <span className="truncate">{r.url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}</span>
                       <ExternalLink size={11} className="shrink-0" />
                     </a>
@@ -135,14 +135,14 @@ export function SourceDirectory({ initial, lastRefreshed }: { initial: Directory
               </div>
             </article>
           ))}
-          {shown.length === 0 && <div className="rounded-xl border border-line bg-white px-6 py-10 text-center text-[13px] text-muted">No sources match these filters.</div>}
+          {shown.length === 0 && <div className="rounded-xl border border-line bg-surface px-6 py-10 text-center text-[13px] text-muted">No sources match these filters.</div>}
         </div>
 
-        <div className="rise scroll-thin hidden overflow-x-auto md:block rounded-xl border border-line bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]" style={{ "--i": 2 } as React.CSSProperties}>
+        <div className="rise scroll-thin hidden overflow-x-auto md:block rounded-xl border border-line bg-surface shadow-[0_1px_2px_rgba(15,23,42,0.04)]" style={{ "--i": 2 } as React.CSSProperties}>
           <table className="w-full min-w-[940px] border-collapse text-left">
             <thead>
               <tr className="border-b border-line bg-alabaster text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted">
-                <th className="sticky left-0 z-10 min-w-[230px] bg-alabaster px-4 py-3 shadow-[1px_0_0_#E2E8F0]">Firm / Platform</th>
+                <th className="sticky left-0 z-10 min-w-[230px] bg-alabaster px-4 py-3 shadow-[1px_0_0_var(--color-line)]">Firm / Platform</th>
                 <th className="px-4 py-3">Website</th>
                 <th className="px-4 py-3">Type</th>
                 <th className="px-4 py-3">Fit tier</th>
@@ -153,17 +153,17 @@ export function SourceDirectory({ initial, lastRefreshed }: { initial: Directory
             <tbody>
               {shown.map((r, i) => (
                 <tr key={r.id} className={cx("deal-row rise group border-b border-line-2 align-top last:border-b-0 hover:bg-alabaster", !r.active && "text-muted")} style={{ "--i": Math.min(i, 12) + 3 } as React.CSSProperties}>
-                  <td className="sticky left-0 z-[1] bg-white px-4 py-3.5 shadow-[1px_0_0_#F1F5F9] transition-colors group-hover:bg-alabaster">
+                  <td className="sticky left-0 z-[1] bg-surface px-4 py-3.5 shadow-[1px_0_0_var(--color-line-2)] transition-colors group-hover:bg-alabaster">
                     <div className={cx("text-[13px] font-medium", r.active ? "text-ink" : "text-ink-2")}>{r.name}</div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-faint">
-                      {r.userAdded ? <span className="text-gold-deep">Added by team</span> : r.tuned ? <span>Tuned scraper</span> : <span>Generic scraper</span>}
+                      {r.userAdded ? <span className="text-accent-deep">Added by team</span> : r.tuned ? <span>Tuned scraper</span> : <span>Generic scraper</span>}
                       {r.isGated && <span>· Login required</span>}
                       {r.dealCount > 0 && <span className="num">· {r.dealCount} deals</span>}
                     </div>
                   </td>
                   <td className="max-w-[230px] px-4 py-3.5 text-[12.5px]">
                     {r.url ? (
-                      <a href={r.url} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1 text-gold-deep hover:underline">
+                      <a href={r.url} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1 text-accent-deep hover:underline">
                         <span className="truncate">{r.url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}</span>
                         <ExternalLink size={11} className="shrink-0" />
                       </a>
@@ -178,7 +178,7 @@ export function SourceDirectory({ initial, lastRefreshed }: { initial: Directory
                   <td className="px-4 py-3.5 text-[12px]">
                     {r.lastCheckedAt ? (
                       <div className="flex items-start gap-1.5" title={r.lastScrapeNote ?? undefined}>
-                        {r.lastScrapeOk ? <CheckCircle2 size={13} className="mt-px shrink-0 text-pos" /> : <AlertTriangle size={13} className="mt-px shrink-0 text-[#b45309]" />}
+                        {r.lastScrapeOk ? <CheckCircle2 size={13} className="mt-px shrink-0 text-pos" /> : <AlertTriangle size={13} className="mt-px shrink-0 text-warn" />}
                         <div>
                           <div className="num whitespace-nowrap text-ink-2">{fmtDateTime(r.lastCheckedAt)}</div>
                           {r.lastScrapeNote && <div className="mt-0.5 line-clamp-1 max-w-[190px] text-[11px] text-faint">{r.lastScrapeNote}</div>}
@@ -226,7 +226,7 @@ export function SourceDirectory({ initial, lastRefreshed }: { initial: Directory
 }
 
 function TierBadge({ tier }: { tier: string }) {
-  const tone = tier === "High Fit" ? "border-gold bg-gold-soft text-gold-deep" : tier === "Medium Fit" ? "border-[#cbd5e1] bg-line-2 text-ink-2" : "border-line bg-white text-muted";
+  const tone = tier === "High Fit" ? "border-accent bg-accent-soft text-accent-deep" : tier === "Medium Fit" ? "border-line-strong bg-line-2 text-ink-2" : "border-line bg-surface text-muted";
   return <span className={cx("inline-flex whitespace-nowrap rounded-full border px-2 py-px text-[11px] font-medium", tone)}>{tier}</span>;
 }
 
@@ -242,9 +242,9 @@ export function Switch({ on, onChange, busy, label }: { on: boolean; onChange: (
       disabled={busy}
       className="group/sw flex items-center gap-2 disabled:opacity-70"
     >
-      <span className={cx("w-[46px] text-right text-[11.5px] font-medium transition-colors", on ? "text-gold-deep" : "text-faint")}>{on ? "Active" : "Paused"}</span>
-      <span className={cx("relative inline-flex h-[20px] w-[36px] shrink-0 items-center rounded-full transition-colors duration-300", on ? "bg-gold" : "bg-[#cbd5e1]")}>
-        <span className={cx("ease-spring absolute left-[2px] flex h-4 w-4 items-center justify-center rounded-full bg-white shadow-[0_1px_2px_rgba(15,23,42,0.25)] transition-transform duration-300", on ? "translate-x-4" : "translate-x-0")}>
+      <span className={cx("w-[46px] text-right text-[11.5px] font-medium transition-colors", on ? "text-accent-deep" : "text-faint")}>{on ? "Active" : "Paused"}</span>
+      <span className={cx("relative inline-flex h-[20px] w-[36px] shrink-0 items-center rounded-full transition-colors duration-300", on ? "bg-accent" : "bg-line-strong")}>
+        <span className={cx("ease-spring absolute left-[2px] flex h-4 w-4 items-center justify-center rounded-full bg-surface shadow-[0_1px_2px_rgba(15,23,42,0.25)] transition-transform duration-300", on ? "translate-x-4" : "translate-x-0")}>
           {busy && <Loader2 size={10} className="animate-spin text-muted" />}
         </span>
       </span>
@@ -272,11 +272,11 @@ function AddSourceModal({ onClose, onCreated }: { onClose: () => void; onCreated
     onCreated(body as DirectoryRow);
   };
 
-  const field = "h-9 w-full rounded-md border border-line bg-white px-3 text-[13px] outline-none transition-colors placeholder:text-faint focus:border-gold";
+  const field = "h-9 w-full rounded-md border border-line bg-surface px-3 text-[13px] outline-none transition-colors placeholder:text-faint focus:border-accent";
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center md:items-center" role="dialog" aria-modal="true" aria-label="Add website or broker firm">
-      <div className="fade-in absolute inset-0 bg-ink/25 backdrop-blur-[2px]" onClick={onClose} />
-      <form onSubmit={submit} className="drawer-in relative w-full max-w-[520px] rounded-t-2xl bg-white p-5 shadow-[0_24px_64px_-24px_rgba(15,23,42,0.45)] md:rounded-2xl md:p-6">
+      <div className="fade-in absolute inset-0 bg-scrim backdrop-blur-[2px]" onClick={onClose} />
+      <form onSubmit={submit} className="drawer-in relative w-full max-w-[520px] rounded-t-2xl bg-surface p-5 shadow-[0_24px_64px_-24px_rgba(15,23,42,0.45)] md:rounded-2xl md:p-6">
         <div className="flex items-start justify-between">
           <div>
             <h2 className="font-serif text-[21px] font-medium text-ink">Add website / broker firm</h2>
@@ -310,10 +310,10 @@ function AddSourceModal({ onClose, onCreated }: { onClose: () => void; onCreated
           </div>
           <label className="block">
             <span className="mb-1 block text-[11px] text-muted">Notes (optional)</span>
-            <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} placeholder="Relationship, focus, login details live in the Credentials Vault…" className="w-full rounded-md border border-line bg-white px-3 py-2 text-[13px] outline-none transition-colors placeholder:text-faint focus:border-gold" />
+            <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} placeholder="Relationship, focus, login details live in the Credentials Vault…" className="w-full rounded-md border border-line bg-surface px-3 py-2 text-[13px] outline-none transition-colors placeholder:text-faint focus:border-accent" />
           </label>
         </div>
-        {err && <div role="alert" className="fade-in mt-3 rounded-md border border-[#fecdca] bg-neg-soft px-3 py-2 text-[12px] text-neg">{err}</div>}
+        {err && <div role="alert" className="fade-in mt-3 rounded-md border border-neg-line bg-neg-soft px-3 py-2 text-[12px] text-neg">{err}</div>}
         <div className="mt-5 flex justify-end gap-2">
           <Button type="button" onClick={onClose}>Cancel</Button>
           <Button type="submit" variant="primary" disabled={saving || name.trim().length < 2 || !url.trim()}>

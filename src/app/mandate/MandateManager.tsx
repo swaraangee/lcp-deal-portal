@@ -113,7 +113,7 @@ export function MandateManager({ initial, badges }: { initial: RuleDTO[]; badges
         subtitle={
           <span className="num">
             What counts as an LCP sector · {activeCount(sectors)} sectors · {activeCount(segments)} segments · {activeCount(keywords)} keywords active ·
-            pipeline today: <span className="font-medium text-gold-deep">{badges["Strong Fit"] ?? 0} Strong</span> · {badges["Partial Fit"] ?? 0} Partial · {badges["Out of Box"] ?? 0} Out of Box
+            pipeline today: <span className="font-medium text-accent-deep">{badges["Strong Fit"] ?? 0} Strong</span> · {badges["Partial Fit"] ?? 0} Partial · {badges["Out of Box"] ?? 0} Out of Box
           </span>
         }
         right={
@@ -125,7 +125,7 @@ export function MandateManager({ initial, badges }: { initial: RuleDTO[]; badges
 
       <div className="flex-1 space-y-4 px-4 py-5 md:px-8 md:py-6">
         {dirty && !rescoring && (
-          <div className="toast-in flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gold-line bg-gold-soft px-4 py-3 text-[12.5px] text-ink-2">
+          <div className="toast-in flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent-line bg-accent-soft px-4 py-3 text-[12.5px] text-ink-2">
             <span>Saved. New listings use these rules on the next Refresh — re-score to update the fit badges of deals already in the pipeline.</span>
             <Button variant="primary" onClick={rescore}>
               <RefreshCcw size={13} /> Re-score now
@@ -133,7 +133,7 @@ export function MandateManager({ initial, badges }: { initial: RuleDTO[]; badges
           </div>
         )}
         {result && !dirty && (
-          <div className="toast-in flex flex-wrap items-center gap-x-5 gap-y-1 rounded-xl border border-line bg-white px-4 py-3 text-[12.5px] text-ink-2">
+          <div className="toast-in flex flex-wrap items-center gap-x-5 gap-y-1 rounded-xl border border-line bg-surface px-4 py-3 text-[12.5px] text-ink-2">
             <span className="font-medium text-ink">Re-scored {result.total} deals</span>
             <span className="num">{result.changed} updated · {result.reclassified} re-classified</span>
             {(["Strong Fit", "Partial Fit", "Out of Box"] as const).map((b) => (
@@ -181,7 +181,7 @@ export function MandateManager({ initial, badges }: { initial: RuleDTO[]; badges
           right={
             <div className="relative">
               <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
-              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find keyword or segment…" className="h-8 w-full rounded-md border border-line bg-white pl-8 pr-2 text-[12px] outline-none transition-colors placeholder:text-faint focus:border-gold sm:w-[220px]" />
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find keyword or segment…" className="h-8 w-full rounded-md border border-line bg-surface pl-8 pr-2 text-[12px] outline-none transition-colors placeholder:text-faint focus:border-accent sm:w-[220px]" />
             </div>
           }
         >
@@ -213,7 +213,7 @@ export function MandateManager({ initial, badges }: { initial: RuleDTO[]; badges
 
 function Card({ title, hint, i, right, children }: { title: string; hint: string; i: number; right?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <section className="rise rounded-xl border border-line bg-white p-4 md:p-5" style={{ "--i": i } as React.CSSProperties}>
+    <section className="rise rounded-xl border border-line bg-surface p-4 md:p-5" style={{ "--i": i } as React.CSSProperties}>
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <h2 className="font-serif text-[19px] font-medium text-ink">{title}</h2>
@@ -229,7 +229,7 @@ function Card({ title, hint, i, right, children }: { title: string; hint: string
 function GroupLabel({ label, note }: { label: string; note: string }) {
   return (
     <div className="mb-2 flex items-baseline justify-between gap-2 border-b border-line-2 pb-1.5">
-      <span className="text-[10.5px] font-semibold uppercase tracking-[0.12em] text-gold-deep">{label}</span>
+      <span className="text-[10.5px] font-semibold uppercase tracking-[0.12em] text-accent-deep">{label}</span>
       <span className="truncate text-[11px] text-faint">{note}</span>
     </div>
   );
@@ -237,7 +237,7 @@ function GroupLabel({ label, note }: { label: string; note: string }) {
 
 function Dot({ weight, onClick }: { weight: string; onClick?: () => void }) {
   const strong = weight === "Strong Fit";
-  const cls = cx("inline-block h-2 w-2 shrink-0 rounded-full border transition-colors duration-200", strong ? "border-gold bg-gold" : "border-[#94A3B8] bg-white");
+  const cls = cx("inline-block h-2 w-2 shrink-0 rounded-full border transition-colors duration-200", strong ? "border-pos bg-pos" : "border-faint bg-surface");
   if (!onClick) return <span className={cls} />;
   return (
     <button
@@ -261,7 +261,7 @@ function Pill({ r, onToggle, onWeight, onRemove, large, mono }: { r: RuleDTO; on
       className={cx(
         "group/pill inline-flex max-w-full items-center gap-1.5 rounded-full border pl-2 pr-1 transition-[background-color,border-color,opacity] duration-200",
         large ? "py-1 text-[13px]" : "py-0.5 text-[12px]",
-        r.active ? "border-line bg-white text-ink hover:border-gold-line" : "border-dashed border-line bg-alabaster text-faint",
+        r.active ? "border-line bg-surface text-ink hover:border-accent-line" : "border-dashed border-line bg-alabaster text-faint",
       )}
     >
       <Dot weight={r.fitWeight} onClick={() => onWeight(r.fitWeight === "Strong Fit" ? "Partial Fit" : "Strong Fit")} />
@@ -282,7 +282,7 @@ function AddPill({ label, placeholder, onAdd }: { label: string; placeholder: st
   const [busy, setBusy] = useState(false);
   if (!open)
     return (
-      <button type="button" onClick={() => setOpen(true)} className="inline-flex items-center gap-1 rounded-full border border-dashed border-[#cbd5e1] px-2 py-0.5 text-[12px] text-muted transition-colors hover:border-gold hover:text-gold-deep">
+      <button type="button" onClick={() => setOpen(true)} className="inline-flex items-center gap-1 rounded-full border border-dashed border-line-strong px-2 py-0.5 text-[12px] text-muted transition-colors hover:border-accent hover:text-accent-deep">
         <Plus size={11} /> {label}
       </button>
     );
@@ -294,12 +294,12 @@ function AddPill({ label, placeholder, onAdd }: { label: string; placeholder: st
     if (ok) setV("");
   };
   return (
-    <span className="fade-in inline-flex items-center gap-1 rounded-full border border-gold bg-white py-0.5 pl-1.5 pr-1 shadow-[0_0_0_3px_rgba(180,151,90,0.12)]">
+    <span className="fade-in inline-flex items-center gap-1 rounded-full border border-accent bg-surface py-0.5 pl-1.5 pr-1 shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_14%,transparent)]">
       <button
         type="button"
         onClick={() => setW(w === "Strong Fit" ? "Partial Fit" : "Strong Fit")}
         title={`Adding as ${w} — click to switch`}
-        className={cx("rounded-full px-1.5 py-px text-[10.5px] font-medium transition-colors", w === "Strong Fit" ? "bg-gold text-white" : "border border-[#94A3B8] text-ink-2")}
+        className={cx("rounded-full px-1.5 py-px text-[10.5px] font-medium transition-colors", w === "Strong Fit" ? "border border-pos-line bg-pos-soft text-pos" : "border border-accent-line bg-accent-soft text-accent-deep")}
       >
         {w === "Strong Fit" ? "Strong" : "Partial"}
       </button>
@@ -318,7 +318,7 @@ function AddPill({ label, placeholder, onAdd }: { label: string; placeholder: st
         placeholder={placeholder}
         className="w-[150px] bg-transparent px-1 text-[12px] outline-none placeholder:text-faint"
       />
-      <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={submit} disabled={busy || v.trim().length < 2} className="rounded-full bg-ink px-2 py-px text-[11px] font-medium text-white disabled:opacity-40">
+      <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={submit} disabled={busy || v.trim().length < 2} className="rounded-full bg-ink px-2 py-px text-[11px] font-medium text-on-accent disabled:opacity-40">
         {busy ? <Loader2 size={11} className="animate-spin" /> : "Add"}
       </button>
     </span>

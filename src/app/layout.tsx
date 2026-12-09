@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Inter, Newsreader } from "next/font/google";
 import { Sidebar } from "@/components/Sidebar";
 import { Toaster } from "@/components/ui";
+import { themeScript } from "@/components/Theme";
 import { currentUser } from "@/lib/session";
 import { activeSourceCount } from "@/lib/mandate";
 import { newRelevantCount } from "@/lib/email-deals";
@@ -18,8 +19,12 @@ export const metadata: Metadata = {
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const [user, activeSources, newEmailDeals] = await Promise.all([currentUser(), activeSourceCount(), newRelevantCount()]);
   return (
-    <html lang="en" className={`${inter.variable} ${newsreader.variable}`}>
-      <body className="font-sans text-[13px] leading-5">
+    <html lang="en" className={`${inter.variable} ${newsreader.variable}`} suppressHydrationWarning>
+      <head>
+        {/* sets the light / dark class before first paint — no theme flicker */}
+        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+      </head>
+      <body className="bg-alabaster font-sans text-[13px] leading-5 text-ink">
         <div className="flex min-h-screen flex-col md:flex-row">
           <Sidebar user={user} activeSources={activeSources} newEmailDeals={newEmailDeals} />
           <main className="min-w-0 flex-1">{children}</main>

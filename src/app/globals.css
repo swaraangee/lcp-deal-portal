@@ -1,23 +1,77 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Design tokens. Utilities (bg-surface, text-ink, border-line, bg-accent…) read these variables, so the whole
+ * portal re-themes by swapping the values under .dark — components never hard-code a colour.
+ */
 @theme {
-  --color-alabaster: #fafafa;
-  --color-ink: #0f172a;
-  --color-ink-2: #334155;
-  --color-muted: #64748b;
-  --color-faint: #94a3b8;
-  --color-line: #e2e8f0;
-  --color-line-2: #f1f5f9;
-  --color-gold: #b4975a;
-  --color-gold-deep: #8f7440;
-  --color-gold-soft: #f7f2e7;
-  --color-gold-line: #e6d9bd;
-  --color-pos: #15803d;
-  --color-pos-soft: #ecfdf3;
+  --color-alabaster: #f6f7f9; /* page background */
+  --color-surface: #ffffff; /* cards, tables, panels */
+  --color-ink: #0b1526;
+  --color-ink-2: #2b3a52;
+  --color-muted: #5b6b82;
+  --color-faint: #8a98ab;
+  --color-line: #e3e8ef;
+  --color-line-2: #f0f3f7;
+  --color-line-strong: #cbd4df;
+  --color-logo: #0b1f3a;
+  /* deep navy accent (primary actions, active nav, selection) */
+  --color-accent: #1d3a63;
+  --color-accent-deep: #142a4a;
+  --color-accent-soft: #eef3fa;
+  --color-accent-line: #c9d7ea;
+  --color-on-accent: #ffffff;
+  /* emerald: positive / Strong Fit */
+  --color-pos: #047857;
+  --color-pos-soft: #ecfaf4;
+  --color-pos-line: #a7e3c9;
   --color-neg: #b42318;
   --color-neg-soft: #fef3f2;
+  --color-neg-line: #fecdca;
+  --color-warn: #b45309;
+  --color-scrim: rgb(11 21 38 / 0.32);
+  --color-toast-accent: #6ee7b7;
+  --color-toast-neg: #fca5a5;
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-serif: var(--font-newsreader), "Iowan Old Style", Georgia, serif;
+}
+
+:root {
+  color-scheme: light;
+  --shadow-tint: 11 21 38;
+}
+
+/* Obsidian / slate dark palette — tuned for AA contrast on tabular figures */
+.dark {
+  color-scheme: dark;
+  --shadow-tint: 0 0 0;
+  --color-alabaster: #0a0d12;
+  --color-surface: #11161e;
+  --color-ink: #e8edf4;
+  --color-ink-2: #c3ccd8;
+  --color-muted: #94a2b5;
+  --color-faint: #6b788b;
+  --color-line: #232b37;
+  --color-line-2: #19202a;
+  --color-line-strong: #364152;
+  --color-logo: #e8edf4;
+  --color-accent: #8cb4ec;
+  --color-accent-deep: #b3cdf3;
+  --color-accent-soft: #15233a;
+  --color-accent-line: #2a4266;
+  --color-on-accent: #0a1322;
+  --color-pos: #34d399;
+  --color-pos-soft: #0d2a20;
+  --color-pos-line: #1d5a43;
+  --color-neg: #f87171;
+  --color-neg-soft: #2c1414;
+  --color-neg-line: #5c2323;
+  --color-warn: #fbbf24;
+  --color-scrim: rgb(0 0 0 / 0.6);
+  --color-toast-accent: #047857;
+  --color-toast-neg: #b42318;
 }
 
 html,
@@ -29,6 +83,16 @@ body {
 body {
   font-feature-settings: "cv11", "ss01";
   -webkit-font-smoothing: antialiased;
+  /* deal counts, financials, UIDs and dates all line up — digits are tabular everywhere */
+  font-variant-numeric: tabular-nums;
+}
+
+/* Theme switch: cross-fade colours, but not on first paint (the .theme-ready class is added after load) */
+.theme-ready body,
+.theme-ready main,
+.theme-ready aside,
+.theme-ready header {
+  transition: background-color 220ms ease, border-color 220ms ease, color 220ms ease;
 }
 
 /* Every financial / date / phone / drive figure aligns on the decimal */
@@ -43,7 +107,7 @@ td,
   height: 8px;
 }
 .scroll-thin::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: var(--color-line-strong);
   border-radius: 8px;
 }
 .scroll-thin::-webkit-scrollbar-track {
@@ -166,7 +230,7 @@ td,
   transition: background-color 160ms ease, box-shadow 200ms var(--ease-spring), opacity 380ms var(--ease-spring), transform 380ms var(--ease-spring);
 }
 .deal-row:hover {
-  box-shadow: 0 6px 18px -14px rgba(15, 23, 42, 0.35);
+  box-shadow: 0 6px 18px -14px rgb(var(--shadow-tint) / 0.35);
 }
 /* Row leaving the view after being ticked "Moved to CIM Tracker" */
 .deal-row.leaving,
@@ -180,14 +244,14 @@ td,
 }
 .deal-card:hover {
   transform: translateY(-1px);
-  box-shadow: 0 10px 24px -18px rgba(15, 23, 42, 0.45);
+  box-shadow: 0 10px 24px -18px rgb(var(--shadow-tint) / 0.45);
 }
 .lift {
   transition: box-shadow 200ms var(--ease-spring), transform 200ms var(--ease-spring);
 }
 .lift:hover {
   transform: translateY(-1px);
-  box-shadow: 0 10px 24px -20px rgba(15, 23, 42, 0.4);
+  box-shadow: 0 10px 24px -20px rgb(var(--shadow-tint) / 0.4);
 }
 
 /* Satisfying tick */

@@ -92,8 +92,8 @@ export function QuickImport({ sources, taxonomy = DEFAULT_TAXONOMY, initialSourc
   const found = form ? FIELDS.filter((f) => form[f.key]).length : 0;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-ink/25 px-4 py-10">
-      <div className="fade-in w-full max-w-[760px] rounded-xl border border-line bg-white shadow-[0_24px_64px_-24px_rgba(15,23,42,0.35)]">
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-scrim px-4 py-10">
+      <div className="fade-in w-full max-w-[760px] rounded-xl border border-line bg-surface shadow-[0_24px_64px_-24px_rgba(15,23,42,0.35)]">
         <div className="flex items-start justify-between border-b border-line px-6 py-4">
           <div>
             <h2 className="font-serif text-[21px] font-medium text-ink">Quick Import · Parse Listing</h2>
@@ -108,7 +108,7 @@ export function QuickImport({ sources, taxonomy = DEFAULT_TAXONOMY, initialSourc
           <div className="space-y-3 px-6 py-5">
             <label className="block">
               <span className="mb-1 block text-[11px] text-muted">Source platform</span>
-              <select value={sourceId} onChange={(e) => setSourceId(e.target.value)} className="h-8 w-full rounded-md border border-line bg-white px-2 text-[12.5px] outline-none focus:border-gold">
+              <select value={sourceId} onChange={(e) => setSourceId(e.target.value)} className="h-8 w-full rounded-md border border-line bg-surface px-2 text-[12.5px] outline-none focus:border-accent">
                 <option value="">— Other / direct broker email —</option>
                 <optgroup label="Gated networks">
                   {gated.map((s) => (
@@ -125,7 +125,7 @@ export function QuickImport({ sources, taxonomy = DEFAULT_TAXONOMY, initialSourc
             <label className="block">
               <span className="mb-1 flex items-center justify-between text-[11px] text-muted">
                 Listing text or teaser email
-                <button type="button" className="text-gold-deep hover:underline" onClick={() => setText(SAMPLE)}>Insert example</button>
+                <button type="button" className="text-accent-deep hover:underline" onClick={() => setText(SAMPLE)}>Insert example</button>
               </span>
               <textarea
                 autoFocus
@@ -133,7 +133,7 @@ export function QuickImport({ sources, taxonomy = DEFAULT_TAXONOMY, initialSourc
                 onChange={(e) => setText(e.target.value)}
                 rows={14}
                 placeholder="Paste the full listing page text or the broker's teaser email here…"
-                className="num w-full rounded-md border border-line bg-white px-3 py-2.5 font-mono text-[12px] leading-[1.55] outline-none placeholder:font-sans placeholder:text-faint focus:border-gold"
+                className="num w-full rounded-md border border-line bg-surface px-3 py-2.5 font-mono text-[12px] leading-[1.55] outline-none placeholder:font-sans placeholder:text-faint focus:border-accent"
               />
             </label>
             {err && <div className="text-[12px] text-neg">{err}</div>}
@@ -155,10 +155,10 @@ export function QuickImport({ sources, taxonomy = DEFAULT_TAXONOMY, initialSourc
                 {score && <FitBadge fit={score.fitBadge} size="md" />}
               </div>
               {dup && (
-                <div className="mb-4 flex items-center justify-between gap-3 rounded-md border border-gold-line bg-gold-soft px-3 py-2 text-[12px] text-ink">
-                  <span className="flex items-center gap-1.5"><AlertTriangle size={14} className="text-gold-deep" /> Possible duplicate of <b className="font-medium">{dup.title}</b></span>
+                <div className="mb-4 flex items-center justify-between gap-3 rounded-md border border-accent-line bg-accent-soft px-3 py-2 text-[12px] text-ink">
+                  <span className="flex items-center gap-1.5"><AlertTriangle size={14} className="text-accent-deep" /> Possible duplicate of <b className="font-medium">{dup.title}</b></span>
                   <span className="flex gap-2">
-                    <button className="text-gold-deep underline underline-offset-2" onClick={() => onOpenExisting(dup.id)}>Open existing</button>
+                    <button className="text-accent-deep underline underline-offset-2" onClick={() => onOpenExisting(dup.id)}>Open existing</button>
                     <button className="text-muted underline underline-offset-2" onClick={() => create(true)}>Add anyway</button>
                   </span>
                 </div>
@@ -174,13 +174,13 @@ export function QuickImport({ sources, taxonomy = DEFAULT_TAXONOMY, initialSourc
                       value={form[f.key]}
                       onChange={(e) => setForm({ ...form, [f.key]: e.target.value })}
                       placeholder="—"
-                      className={cx("num h-8 w-full rounded-md border bg-white px-2.5 text-[12.5px] outline-none focus:border-gold", form[f.key] ? "border-line" : "border-dashed border-[#cbd5e1]", f.money && "text-right")}
+                      className={cx("num h-8 w-full rounded-md border bg-surface px-2.5 text-[12.5px] outline-none focus:border-accent", form[f.key] ? "border-line" : "border-dashed border-line-strong", f.money && "text-right")}
                     />
                   </label>
                 ))}
                 <label className="col-span-3 block" style={{ gridColumn: "span 3 / span 3" }}>
                   <span className="mb-1 block text-[11px] text-muted">Sector</span>
-                  <select value={sector.sector} onChange={(e) => setSector({ sector: e.target.value, subVertical: SECTORS.find((s) => s.name === e.target.value)?.segments[0]?.name ?? "" })} className="h-8 w-full rounded-md border border-line bg-white px-2 text-[12.5px] outline-none focus:border-gold">
+                  <select value={sector.sector} onChange={(e) => setSector({ sector: e.target.value, subVertical: SECTORS.find((s) => s.name === e.target.value)?.segments[0]?.name ?? "" })} className="h-8 w-full rounded-md border border-line bg-surface px-2 text-[12.5px] outline-none focus:border-accent">
                     <option value="">Unclassified</option>
                     {SECTORS.map((s) => <option key={s.name}>{s.name}</option>)}
                     <option value="Other">Other (out of mandate)</option>
@@ -188,7 +188,7 @@ export function QuickImport({ sources, taxonomy = DEFAULT_TAXONOMY, initialSourc
                 </label>
                 <label className="col-span-3 block" style={{ gridColumn: "span 3 / span 3" }}>
                   <span className="mb-1 block text-[11px] text-muted">Sub-vertical</span>
-                  <select value={sector.subVertical} onChange={(e) => setSector({ ...sector, subVertical: e.target.value })} className="h-8 w-full rounded-md border border-line bg-white px-2 text-[12.5px] outline-none focus:border-gold">
+                  <select value={sector.subVertical} onChange={(e) => setSector({ ...sector, subVertical: e.target.value })} className="h-8 w-full rounded-md border border-line bg-surface px-2 text-[12.5px] outline-none focus:border-accent">
                     <option value="">—</option>
                     {(SECTORS.find((s) => s.name === sector.sector)?.segments ?? []).map((s) => <option key={s.name}>{s.name}</option>)}
                     {sector.sector === "Other" && sector.subVertical && <option>{sector.subVertical}</option>}
@@ -196,7 +196,7 @@ export function QuickImport({ sources, taxonomy = DEFAULT_TAXONOMY, initialSourc
                 </label>
                 <label className="block" style={{ gridColumn: "span 6 / span 6" }}>
                   <span className="mb-1 block text-[11px] text-muted">Executive summary</span>
-                  <textarea value={summary} onChange={(e) => setSummary(e.target.value)} rows={4} className="w-full rounded-md border border-line bg-white px-2.5 py-2 text-[12.5px] leading-[1.5] outline-none focus:border-gold" />
+                  <textarea value={summary} onChange={(e) => setSummary(e.target.value)} rows={4} className="w-full rounded-md border border-line bg-surface px-2.5 py-2 text-[12.5px] leading-[1.5] outline-none focus:border-accent" />
                 </label>
               </div>
               {err && <div className="mt-3 text-[12px] text-neg">{err}</div>}

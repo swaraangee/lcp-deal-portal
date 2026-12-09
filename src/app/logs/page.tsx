@@ -21,7 +21,7 @@ export default async function LogsPage() {
       />
       <div className="space-y-3 px-4 py-5 md:px-8">
         {logs.length === 0 && (
-          <div className="rounded-lg border border-line bg-white px-6 py-14 text-center">
+          <div className="rounded-lg border border-line bg-surface px-6 py-14 text-center">
             <div className="font-serif text-[18px] text-ink">No refresh runs yet</div>
             <div className="mt-1 text-[12px] text-muted">Click “Refresh Deal Feed” on the Deal Pipeline to scrape the public listing pages.</div>
           </div>
@@ -29,7 +29,7 @@ export default async function LogsPage() {
         {logs.map((l) => {
           const details: SourceRunResult[] = l.details ? JSON.parse(l.details) : [];
           return (
-            <details key={l.id} className="group rounded-lg border border-line bg-white" open={l === logs[0]}>
+            <details key={l.id} className="group rounded-lg border border-line bg-surface" open={l === logs[0]}>
               <summary className="flex cursor-pointer list-none items-center gap-4 px-4 py-3">
                 <Chip tone={l.status === "success" ? "pos" : l.status === "running" ? "gold" : l.status === "partial" ? "default" : "neg"}>{l.status}</Chip>
                 <span className="num text-[13px] font-medium text-ink">{fmtDateTime(l.startedAt)}</span>
@@ -55,11 +55,11 @@ export default async function LogsPage() {
                       <tr key={d.source} className="border-t border-line-2 align-top">
                         <td className="px-4 py-2 text-[12px]">
                           <div className="font-medium text-ink-2">{d.source}</div>
-                          {d.url && <a href={d.url} target="_blank" rel="noreferrer" className="block max-w-[340px] truncate text-[11px] text-faint hover:text-gold-deep">{d.url}</a>}
+                          {d.url && <a href={d.url} target="_blank" rel="noreferrer" className="block max-w-[340px] truncate text-[11px] text-faint hover:text-accent-deep">{d.url}</a>}
                         </td>
                         <td className="px-3 py-2 text-[12px] text-muted">{d.method}</td>
                         <td className="num px-3 py-2 text-right text-[12px]">{d.listingsFound}</td>
-                        <td className={cx("num px-3 py-2 text-right text-[12px]", d.newDeals ? "font-medium text-gold-deep" : "text-muted")}>{d.newDeals}</td>
+                        <td className={cx("num px-3 py-2 text-right text-[12px]", d.newDeals ? "font-medium text-accent-deep" : "text-muted")}>{d.newDeals}</td>
                         <td className="num px-3 py-2 text-right text-[12px] text-muted">{d.duplicates}</td>
                         <td className="px-3 py-2 text-[12px]">
                           {d.ok && !d.error ? <span className="text-pos">OK</span> : <span className={d.ok ? "text-muted" : "text-neg"}>{d.error ?? "Failed"}</span>}

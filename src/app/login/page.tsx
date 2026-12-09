@@ -9,21 +9,21 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
     <div className="flex min-h-screen items-center justify-center bg-alabaster px-4">
       <div className="rise w-full max-w-[380px]">
         <div className="mb-6 flex items-center gap-3">
-          <svg width="30" height="32" viewBox="0 0 26 28" aria-hidden>
-            <rect x="1" y="0" width="7" height="22" fill="#0F172A" />
-            <rect x="1" y="22" width="7" height="6" fill="#94A3B8" />
-            <path d="M10 28 V22 H18 a7 6 0 0 1 7 6 Z" fill="#0F172A" />
+          <svg width="30" height="32" viewBox="0 0 26 28" aria-hidden className="text-logo">
+            <rect x="1" y="0" width="7" height="22" fill="currentColor" />
+            <rect x="1" y="22" width="7" height="6" className="fill-faint" />
+            <path d="M10 28 V22 H18 a7 6 0 0 1 7 6 Z" fill="currentColor" />
           </svg>
           <div className="leading-tight">
             <div className="font-serif text-[20px] font-medium tracking-tight text-ink">Legacy</div>
             <div className="text-[10px] font-medium uppercase tracking-[0.16em] text-muted">Capital Partners</div>
           </div>
         </div>
-        <div className="rounded-xl border border-line bg-white p-6">
+        <div className="rounded-xl border border-line bg-surface p-6">
           <h1 className="font-serif text-[22px] font-medium text-ink">Deal Portal</h1>
           <p className="mt-1 text-[12.5px] text-muted">Internal pipeline &amp; credentials vault — sign in with your Legacy Capital Partners email.</p>
           {sp.error === "config" ? (
-            <div className="mt-4 rounded-md border border-[#fecdca] bg-neg-soft px-3 py-2 text-[12px] text-neg">
+            <div className="mt-4 rounded-md border border-neg-line bg-neg-soft px-3 py-2 text-[12px] text-neg">
               Sign-in is disabled: <code>TEAM_ACCESS_PASSWORD</code> is not set on the server. Add it in Vercel → Settings → Environment Variables and redeploy.
             </div>
           ) : (

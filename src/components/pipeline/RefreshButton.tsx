@@ -81,7 +81,7 @@ export function RefreshButton({ onDone }: { onDone: (finishedAt: string) => void
         )}
       </Button>
       {toast && p && p.status !== "running" && (
-        <div className="toast-in absolute right-0 top-10 z-40 w-[min(310px,88vw)] rounded-lg border border-line bg-white p-3 text-[12px] shadow-[0_8px_24px_-12px_rgba(15,23,42,0.25)]">
+        <div className="toast-in absolute right-0 top-10 z-40 w-[min(310px,88vw)] rounded-lg border border-line bg-surface p-3 text-[12px] shadow-[0_8px_24px_-12px_rgba(15,23,42,0.25)]">
           <div className="flex items-start justify-between">
             <div className="font-medium text-ink">{err ? "Refresh interrupted" : `Refresh ${p.status === "success" ? "complete" : p.status === "partial" ? "complete (some sources skipped/failed)" : "failed"}`}</div>
             <button onClick={() => setToast(false)} className="text-faint hover:text-ink" aria-label="Dismiss">
@@ -95,7 +95,7 @@ export function RefreshButton({ onDone }: { onDone: (finishedAt: string) => void
               {p.sourcesSucceeded}/{p.sourcesAttempted} sources · {p.listingsFound} listings · <span className="font-medium text-ink">{p.newDeals} new</span> · {p.duplicates} duplicates
             </div>
           )}
-          <Link href="/logs" className="mt-1.5 inline-block text-gold-deep hover:underline">
+          <Link href="/logs" className="mt-1.5 inline-block text-accent-deep hover:underline">
             View refresh log →
           </Link>
         </div>

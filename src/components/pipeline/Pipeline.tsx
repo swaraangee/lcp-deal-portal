@@ -316,7 +316,7 @@ export function Pipeline(props: {
       </div>
 
       {/* ── Filter bar ── */}
-      <div className="rise z-30 border-b border-line bg-white/90 px-4 py-3 backdrop-blur md:sticky md:top-0 md:px-8" style={{ "--i": 3 } as React.CSSProperties}>
+      <div className="rise z-30 border-b border-line bg-surface/90 px-4 py-3 backdrop-blur md:sticky md:top-0 md:px-8" style={{ "--i": 3 } as React.CSSProperties}>
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative w-full sm:w-auto">
             <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
@@ -324,7 +324,7 @@ export function Pipeline(props: {
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder="Search deals, brokers, locations…"
-              className="h-8 w-full rounded-md border border-line bg-white pl-8 pr-7 text-[12px] outline-none transition-colors placeholder:text-faint focus:border-gold sm:w-[260px]"
+              className="h-8 w-full rounded-md border border-line bg-surface pl-8 pr-7 text-[12px] outline-none transition-colors placeholder:text-faint focus:border-accent sm:w-[260px]"
             />
             {q && (
               <button className="absolute right-2 top-1/2 -translate-y-1/2 text-faint hover:text-ink" onClick={() => setQ("")} aria-label="Clear search">
@@ -344,7 +344,7 @@ export function Pipeline(props: {
           <Toggle on={cimView === "active"} onChange={(v) => setCimView(v ? "active" : "all")}>Hide Moved to CIM</Toggle>
           <button
             onClick={() => setFiltersOpen((o) => !o)}
-            className={cx("flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[12px] md:hidden", secondaryCount ? "border-gold-line bg-gold-soft text-ink" : "border-line text-ink-2")}
+            className={cx("flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[12px] md:hidden", secondaryCount ? "border-accent-line bg-accent-soft text-ink" : "border-line text-ink-2")}
             aria-expanded={filtersOpen}
           >
             <SlidersHorizontal size={13} /> Filters{secondaryCount ? ` · ${secondaryCount}` : ""}
@@ -401,12 +401,12 @@ export function Pipeline(props: {
         </div>
 
         {/* Tablet / desktop: table with sticky first columns */}
-        <div className="rise scroll-thin hidden overflow-x-auto rounded-xl border border-line bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)] md:block" style={{ "--i": 4 } as React.CSSProperties}>
+        <div className="rise scroll-thin hidden overflow-x-auto rounded-xl border border-line bg-surface shadow-[0_1px_2px_rgba(15,23,42,0.04)] md:block" style={{ "--i": 4 } as React.CSSProperties}>
           <table className="w-full min-w-[1160px] border-collapse text-left">
             <thead>
               <tr className="border-b border-line bg-alabaster text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted">
                 <th className="sticky left-0 z-10 w-[56px] min-w-[56px] bg-alabaster px-4 py-3 text-center" title="Moved to CIM Tracker">CIM</th>
-                <Th className="sticky left-[56px] z-10 w-[320px] min-w-[280px] bg-alabaster shadow-[1px_0_0_#E2E8F0]">Deal</Th>
+                <Th className="sticky left-[56px] z-10 w-[320px] min-w-[280px] bg-alabaster shadow-[1px_0_0_var(--color-line)]">Deal</Th>
                 <Th {...sortProps("fit", 1)} className="w-[120px]">LCP Fit</Th>
                 <Th {...sortProps("date")} className="w-[96px]">Added</Th>
                 <Th {...sortProps("revenue")} right>Revenue</Th>
@@ -426,7 +426,7 @@ export function Pipeline(props: {
           {sorted.length === 0 && <Empty cimView={cimView} hidden={stats.hidden} fitView={fitView} onReset={clearAll} />}
         </div>
         {sorted.length === 0 && (
-          <div className="rounded-xl border border-line bg-white md:hidden">
+          <div className="rounded-xl border border-line bg-surface md:hidden">
             <Empty cimView={cimView} hidden={stats.hidden} fitView={fitView} onReset={clearAll} />
           </div>
         )}
@@ -454,7 +454,7 @@ export function Pipeline(props: {
             )}
           </span>
           <span className="hidden md:inline">
-            Drive times from {origin.isCustom ? `${origin.fullLabel} (your origin)` : "Great Neck HQ"} · ≤60 min gold · ≤90 min slate · ⚑ radius always from HQ
+            Drive times from {origin.isCustom ? `${origin.fullLabel} (your origin)` : "Great Neck HQ"} · ≤60 min navy · ≤90 min slate · ⚑ radius always from HQ
           </span>
         </div>
       </div>
@@ -505,11 +505,11 @@ function Stat({ label, value, accent, i, onClick, active }: { label: string; val
   return (
     <Tag
       onClick={onClick}
-      className={cx("rise lift rounded-xl border bg-white px-4 py-3 text-left last:col-span-2 sm:last:col-span-1", active ? "border-gold-line ring-1 ring-gold-line" : "border-line", onClick && "cursor-pointer")}
+      className={cx("rise lift rounded-xl border bg-surface px-4 py-3 text-left last:col-span-2 sm:last:col-span-1", active ? "border-accent-line ring-1 ring-accent-line" : "border-line", onClick && "cursor-pointer")}
       style={{ "--i": i } as React.CSSProperties}
     >
       <div className="text-[10px] font-semibold uppercase leading-tight tracking-[0.1em] text-muted">{label}</div>
-      <div className={cx("num mt-1 font-serif text-[26px] leading-none", accent ? "text-gold-deep" : "text-ink")}>{value}</div>
+      <div className={cx("num mt-1 font-serif text-[26px] leading-none", accent ? "text-accent-deep" : "text-ink")}>{value}</div>
     </Tag>
   );
 }
@@ -520,7 +520,7 @@ function Empty({ cimView, hidden, fitView, onReset }: { cimView: CimView; hidden
       <div className="font-serif text-[18px] text-ink">{cimView === "moved" ? "No deals moved to the CIM Tracker yet" : "No deals match these filters"}</div>
       <div className="mt-1 text-[12px] text-muted">
         {hidden > 0 && fitView === "priority" ? `${hidden} Out of Box deals are hidden by the default view. ` : ""}
-        <button className="text-gold-deep underline underline-offset-2" onClick={onReset}>Reset filters</button>
+        <button className="text-accent-deep underline underline-offset-2" onClick={onReset}>Reset filters</button>
       </div>
     </div>
   );
@@ -551,7 +551,7 @@ function Added({ iso }: { iso: string }) {
   return (
     <>
       <div className="num text-[12.5px] text-ink-2">{fmtDate(iso).replace(/, \d{4}$/, "")}</div>
-      <div className={cx("mt-0.5 whitespace-nowrap text-[11px]", rel === "New Today" ? "font-medium text-gold-deep" : "text-faint")}>{rel === "New Today" ? "● New today" : rel}</div>
+      <div className={cx("mt-0.5 whitespace-nowrap text-[11px]", rel === "New Today" ? "font-medium text-accent-deep" : "text-faint")}>{rel === "New Today" ? "● New today" : rel}</div>
     </>
   );
 }
@@ -562,18 +562,18 @@ function DealRow({ d, i, drive, customOrigin, selected, leaving, onOpen, onStatu
   const outside = withinRadius(d.driveMinutes, d.driveMiles) === false;
   const stop = (e: React.SyntheticEvent) => e.stopPropagation();
   // sticky cells need an opaque background that follows the row's hover / selected state
-  const stickyBg = selected ? "bg-gold-soft" : "bg-white group-hover:bg-alabaster";
+  const stickyBg = selected ? "bg-accent-soft" : "bg-surface group-hover:bg-alabaster";
   return (
     <tr
       onClick={onOpen}
       data-selected={selected}
-      className={cx("deal-row rise group cursor-pointer border-b border-line-2 align-top last:border-b-0", selected ? "bg-gold-soft" : "hover:bg-alabaster", leaving && "leaving", d.fitBadge === "Out of Box" && "text-muted")}
+      className={cx("deal-row rise group cursor-pointer border-b border-line-2 align-top last:border-b-0", selected ? "bg-accent-soft" : "hover:bg-alabaster", leaving && "leaving", d.fitBadge === "Out of Box" && "text-muted")}
       style={{ "--i": Math.min(i, 12) + 5 } as React.CSSProperties}
     >
       <td className={cx("sticky left-0 z-[1] px-4 py-4 text-center transition-colors", stickyBg)} onClick={stop}>
         <CimCheck checked={d.movedToCimTracker} onChange={onMoved} />
       </td>
-      <td className={cx("sticky left-[56px] z-[1] w-[320px] max-w-[360px] px-4 py-4 shadow-[1px_0_0_#F1F5F9] transition-colors", stickyBg)}>
+      <td className={cx("sticky left-[56px] z-[1] w-[320px] max-w-[360px] px-4 py-4 shadow-[1px_0_0_var(--color-line-2)] transition-colors", stickyBg)}>
         <div className={cx("font-serif text-[15px] font-medium leading-snug", d.fitBadge === "Out of Box" ? "text-ink-2" : "text-ink")}>{d.title}</div>
         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-muted">
           <span className="max-w-[300px] truncate">{metaLine(d)}</span>
@@ -608,7 +608,7 @@ function DealRow({ d, i, drive, customOrigin, selected, leaving, onOpen, onStatu
         <div className="max-w-[220px] truncate font-medium text-ink-2" title={d.brokerFirm ?? undefined}>{d.brokerFirm ?? "—"}</div>
         <div className="mt-0.5 text-[11.5px] text-muted">
           {d.contactName ?? "—"}
-          {d.contactExisting && <span className="ml-1 font-medium text-gold-deep" title="Existing LCP broker relationship">· LCP</span>}
+          {d.contactExisting && <span className="ml-1 font-medium text-accent-deep" title="Existing LCP broker relationship">· LCP</span>}
         </div>
       </td>
       <td className="px-4 py-4" onClick={stop}>
@@ -624,7 +624,7 @@ function DealCard({ d, i, drive, customOrigin, leaving, onOpen, onStatus, onMove
   const mult = multiple(d.askingPrice, d.ebitda);
   const stop = (e: React.SyntheticEvent) => e.stopPropagation();
   return (
-    <article onClick={onOpen} className={cx("deal-card rise cursor-pointer rounded-xl border border-line bg-white p-4", leaving && "leaving")} style={{ "--i": Math.min(i, 10) + 5 } as React.CSSProperties}>
+    <article onClick={onOpen} className={cx("deal-card rise cursor-pointer rounded-xl border border-line bg-surface p-4", leaving && "leaving")} style={{ "--i": Math.min(i, 10) + 5 } as React.CSSProperties}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="font-serif text-[16px] font-medium leading-snug text-ink">{d.title}</div>
@@ -673,17 +673,17 @@ function CriteriaMenu({ count, items }: { count: number; items: [string, boolean
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className={cx("flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[12px] transition-colors", count ? "border-gold-line bg-gold-soft text-ink" : "border-line bg-white text-ink-2 hover:border-[#cbd5e1]")}
+        className={cx("flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[12px] transition-colors", count ? "border-accent-line bg-accent-soft text-ink" : "border-line bg-surface text-ink-2 hover:border-line-strong")}
       >
         <span className="text-muted">Mandate:</span>
         <span className="font-medium">{count ? `${count} active` : "Any"}</span>
         <ChevronDown size={13} className={cx("text-faint transition-transform duration-300 ease-spring", open && "rotate-180")} />
       </button>
       {open && (
-        <div className="toast-in absolute left-0 top-9 z-40 w-[270px] rounded-lg border border-line bg-white py-1 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.18)]">
+        <div className="toast-in absolute left-0 top-9 z-40 w-[270px] rounded-lg border border-line bg-surface py-1 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.18)]">
           {items.map(([label, on, set]) => (
             <button key={label} type="button" onClick={() => set(!on)} className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12px] hover:bg-line-2">
-              <span className={cx("flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[3px] border transition-colors", on ? "border-gold bg-gold" : "border-[#cbd5e1] bg-white")}>{on && <Check size={10} className="text-white" strokeWidth={3} />}</span>
+              <span className={cx("flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[3px] border transition-colors", on ? "border-accent bg-accent" : "border-line-strong bg-surface")}>{on && <Check size={10} className="text-on-accent" strokeWidth={3} />}</span>
               {label}
             </button>
           ))}
@@ -694,7 +694,7 @@ function CriteriaMenu({ count, items }: { count: number; items: [string, boolean
 }
 
 export function ListingBadge({ status }: { status: string }) {
-  const tone = status === "Sold" ? "border-line bg-line-2 text-muted" : status === "Under Contract" ? "border-[#fecdca] bg-neg-soft text-neg" : "border-gold-line bg-gold-soft text-gold-deep";
+  const tone = status === "Sold" ? "border-line bg-line-2 text-muted" : status === "Under Contract" ? "border-neg-line bg-neg-soft text-neg" : "border-accent-line bg-accent-soft text-accent-deep";
   return (
     <span title="Broker's listing status — the seller has committed to another buyer" className={cx("inline-flex items-center whitespace-nowrap rounded border px-1.5 py-px text-[10.5px] font-medium leading-4", tone)}>
       {status === "Accepted Offer" ? "Accepted offer" : status === "Under Contract" ? "Under contract" : status}
@@ -705,7 +705,7 @@ export function ListingBadge({ status }: { status: string }) {
 export function DriveBadge({ minutes, miles, method, large, inline, radiusAware = true }: { minutes: number | null; miles: number | null; method: string | null; large?: boolean; inline?: boolean; radiusAware?: boolean }) {
   if (minutes == null) return <span className="text-[12px] text-faint">—</span>;
   const outside = radiusAware && withinRadius(minutes, miles) === false;
-  const tone = minutes <= 60 ? "border-gold bg-gold-soft text-gold-deep" : minutes <= 90 ? "border-[#cbd5e1] bg-line-2 text-ink-2" : outside ? "border-[#fecdca] bg-neg-soft text-neg" : "border-line text-ink-2";
+  const tone = minutes <= 60 ? "border-accent bg-accent-soft text-accent-deep" : minutes <= 90 ? "border-line-strong bg-line-2 text-ink-2" : outside ? "border-neg-line bg-neg-soft text-neg" : "border-line text-ink-2";
   const title = `${outside ? "Outside LCP radius (120 min / 60 mi). " : ""}${method === "estimate" ? "Straight-line estimate (routing unavailable)" : method === "google" ? "Google Maps (traffic-aware)" : "OSRM free-flow routing"}`;
   return (
     <div className={cx("inline-flex", inline ? "items-center gap-1.5" : "flex-col items-end")}>
@@ -721,9 +721,9 @@ export function DriveBadge({ minutes, miles, method, large, inline, radiusAware 
 export function StatusSelect({ value, onChange, className }: { value: string; onChange: (s: string) => void; className?: string }) {
   const tone: Record<string, string> = {
     New: "border-line text-ink-2",
-    Reviewing: "border-[#cbd5e1] bg-line-2 text-ink",
-    "NDA Sent": "border-gold-line bg-gold-soft text-gold-deep",
-    "CIM Received": "border-gold bg-gold text-white",
+    Reviewing: "border-line-strong bg-line-2 text-ink",
+    "NDA Sent": "border-accent-line bg-accent-soft text-accent-deep",
+    "CIM Received": "border-accent bg-accent text-on-accent",
     Passed: "border-line bg-alabaster text-faint",
   };
   return (
@@ -731,7 +731,7 @@ export function StatusSelect({ value, onChange, className }: { value: string; on
       value={value}
       onChange={(e) => onChange(e.target.value)}
       aria-label="Status"
-      className={cx("h-8 w-full cursor-pointer rounded-md border bg-white px-2 text-[12px] font-medium outline-none transition-colors duration-200 focus:border-gold", tone[value], className)}
+      className={cx("h-8 w-full cursor-pointer rounded-md border bg-surface px-2 text-[12px] font-medium outline-none transition-colors duration-200 focus:border-accent", tone[value], className)}
     >
       {STATUSES.map((s) => (
         <option key={s} value={s}>{s}</option>
@@ -746,12 +746,12 @@ function DateFilter({ value, onChange, from, to, setFrom, setTo }: { value: Date
   const label = value === "custom" && (from || to) ? `${from || "…"} → ${to || "…"}` : DATE_LABEL[value];
   return (
     <div ref={ref} className="relative">
-      <button onClick={() => setOpen((o) => !o)} className={cx("flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[12px] transition-colors", value !== "all" ? "border-gold-line bg-gold-soft" : "border-line bg-white text-ink-2 hover:border-[#cbd5e1]")}>
+      <button onClick={() => setOpen((o) => !o)} className={cx("flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[12px] transition-colors", value !== "all" ? "border-accent-line bg-accent-soft" : "border-line bg-surface text-ink-2 hover:border-line-strong")}>
         <span className="text-muted">Added:</span>
         <span className="num font-medium">{label}</span>
       </button>
       {open && (
-        <div className="toast-in absolute left-0 top-9 z-40 w-[250px] rounded-lg border border-line bg-white py-1 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.18)]">
+        <div className="toast-in absolute left-0 top-9 z-40 w-[250px] rounded-lg border border-line bg-surface py-1 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.18)]">
           {(Object.keys(DATE_LABEL) as DateRange[]).map((k) => (
             <button
               key={k}
@@ -759,10 +759,10 @@ function DateFilter({ value, onChange, from, to, setFrom, setTo }: { value: Date
                 onChange(k);
                 if (k !== "custom") setOpen(false);
               }}
-              className={cx("flex w-full items-center justify-between px-3 py-1.5 text-left text-[12px] hover:bg-line-2", value === k && "font-medium text-gold-deep")}
+              className={cx("flex w-full items-center justify-between px-3 py-1.5 text-left text-[12px] hover:bg-line-2", value === k && "font-medium text-accent-deep")}
             >
               {DATE_LABEL[k]}
-              {value === k && <span className="text-gold">◆</span>}
+              {value === k && <span className="text-accent">◆</span>}
             </button>
           ))}
           {value === "custom" && (

@@ -63,13 +63,13 @@ export function DealDrawer({
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-end md:items-stretch">
-      <div className={cx("absolute inset-0 bg-ink/25 backdrop-blur-[2px]", closing ? "fade-out" : "fade-in")} onClick={close} />
+      <div className={cx("absolute inset-0 bg-scrim backdrop-blur-[2px]", closing ? "fade-out" : "fade-in")} onClick={close} />
       <aside
         role="dialog"
         aria-modal="true"
         aria-label={d.title}
         className={cx(
-          "relative flex h-[94dvh] w-full flex-col overflow-hidden rounded-t-2xl bg-white shadow-[0_-24px_64px_-24px_rgba(15,23,42,0.45)] md:h-full md:w-[660px] md:max-w-[94vw] md:rounded-none md:border-l md:border-line",
+          "relative flex h-[94dvh] w-full flex-col overflow-hidden rounded-t-2xl bg-surface shadow-[0_-24px_64px_-24px_rgba(15,23,42,0.45)] md:h-full md:w-[660px] md:max-w-[94vw] md:rounded-none md:border-l md:border-line",
           closing ? "drawer-out" : "drawer-in",
         )}
       >
@@ -99,7 +99,7 @@ export function DealDrawer({
             </span>
           </div>
           {error && (
-            <div className="fade-in mt-3 flex items-center gap-1.5 rounded-md border border-[#fecdca] bg-neg-soft px-2.5 py-1.5 text-[12px] text-neg">
+            <div className="fade-in mt-3 flex items-center gap-1.5 rounded-md border border-neg-line bg-neg-soft px-2.5 py-1.5 text-[12px] text-neg">
               <AlertCircle size={13} /> {error}
             </div>
           )}
@@ -108,13 +108,13 @@ export function DealDrawer({
         <div className="scroll-thin flex-1 space-y-4 overflow-y-auto bg-alabaster px-4 py-5 md:px-7">
           {/* Actions — the only editable part of a deal */}
           <Card title="Pipeline" i={0} tone="gold">
-            <div className={cx("flex items-center gap-3 rounded-lg border px-3.5 py-3 transition-colors duration-300", d.movedToCimTracker ? "border-gold-line bg-gold-soft" : "border-line bg-white")}>
+            <div className={cx("flex items-center gap-3 rounded-lg border px-3.5 py-3 transition-colors duration-300", d.movedToCimTracker ? "border-accent-line bg-accent-soft" : "border-line bg-surface")}>
               <CimCheck checked={d.movedToCimTracker} onChange={onMoved} size={22} />
               <div className="min-w-0 flex-1">
                 <div className="text-[13px] font-medium text-ink">Moved to CIM Tracker</div>
                 <div className="text-[11.5px] text-muted">{d.movedToCimTracker ? "Hidden from the active pipeline — untick to bring it back." : "Tick once this deal has been added to the team sheet."}</div>
               </div>
-              <a href={CIM_TRACKER_URL} target="_blank" rel="noreferrer" className="inline-flex shrink-0 items-center gap-1 text-[12px] font-medium text-gold-deep hover:underline">
+              <a href={CIM_TRACKER_URL} target="_blank" rel="noreferrer" className="inline-flex shrink-0 items-center gap-1 text-[12px] font-medium text-accent-deep hover:underline">
                 Open sheet <ExternalLink size={11} />
               </a>
             </div>
@@ -123,7 +123,7 @@ export function DealDrawer({
                 <StatusSelect value={d.status} onChange={async (s) => { if (typeof (await save({ status: s })) !== "string") toast(`Status → ${s}`, { tone: "success", ms: 2200 }); }} className="h-9" />
               </Labeled>
               <Labeled label="Broker listing status">
-                <select value={d.listingStatus} onChange={(e) => save({ listingStatus: e.target.value })} className="h-9 w-full rounded-md border border-line bg-white px-2 text-[12px] outline-none transition-colors focus:border-gold">
+                <select value={d.listingStatus} onChange={(e) => save({ listingStatus: e.target.value })} className="h-9 w-full rounded-md border border-line bg-surface px-2 text-[12px] outline-none transition-colors focus:border-accent">
                   {LISTING_STATUSES.map((s) => (
                     <option key={s}>{s}</option>
                   ))}
@@ -132,7 +132,7 @@ export function DealDrawer({
               {d.status === "Passed" && (
                 <div className="fade-in sm:col-span-2">
                   <Labeled label="Pass reason">
-                    <select value={d.passReason ?? ""} onChange={(e) => save({ passReason: e.target.value || null })} className="h-9 w-full rounded-md border border-line bg-white px-2 text-[12px] outline-none focus:border-gold">
+                    <select value={d.passReason ?? ""} onChange={(e) => save({ passReason: e.target.value || null })} className="h-9 w-full rounded-md border border-line bg-surface px-2 text-[12px] outline-none focus:border-accent">
                       <option value="">— Select reason —</option>
                       {PASS_REASONS.map((r) => (
                         <option key={r}>{r}</option>
@@ -176,7 +176,7 @@ export function DealDrawer({
               <ul className="mt-3 space-y-1.5 text-[12.5px] leading-[1.5] text-ink-2">
                 {d.fitReasons.map((r) => (
                   <li key={r} className="flex gap-2">
-                    <span className="mt-[8px] h-1 w-1 shrink-0 rounded-full bg-gold" />
+                    <span className="mt-[8px] h-1 w-1 shrink-0 rounded-full bg-accent" />
                     {r}
                   </li>
                 ))}
@@ -207,7 +207,7 @@ export function DealDrawer({
               <Row label="Source">{d.sourcePlatform ?? "—"}</Row>
               <Row label="Listing URL">
                 {d.listingUrl ? (
-                  <a href={d.listingUrl} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1 text-gold-deep hover:underline">
+                  <a href={d.listingUrl} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1 text-accent-deep hover:underline">
                     <span className="truncate">{d.listingUrl.replace(/^https?:\/\/(www\.)?/, "")}</span>
                     <ExternalLink size={11} className="shrink-0" />
                   </a>
@@ -225,14 +225,14 @@ export function DealDrawer({
                 <div className="text-[13.5px] font-medium text-ink">{d.contactName ?? "Contact not listed"}</div>
                 <div className="text-[12px] text-muted">
                   {d.brokerFirm ?? "—"}
-                  {d.contactExisting && <span className="ml-1.5 font-medium text-gold-deep">· Existing LCP relationship</span>}
+                  {d.contactExisting && <span className="ml-1.5 font-medium text-accent-deep">· Existing LCP relationship</span>}
                 </div>
               </div>
             </div>
             {(d.workPhone || d.directPhone || d.email) && (
               <div className="mt-3 flex flex-wrap gap-2">
                 {d.workPhone && <Action href={telHref(d.workPhone)!} icon={<Phone size={13} />}>{fmtPhone(d.workPhone)} <span className="text-faint">work</span></Action>}
-                {d.directPhone && <Action href={telHref(d.directPhone)!} icon={<Phone size={13} className="text-gold-deep" />}>{fmtPhone(d.directPhone)} <span className="text-faint">direct</span></Action>}
+                {d.directPhone && <Action href={telHref(d.directPhone)!} icon={<Phone size={13} className="text-accent-deep" />}>{fmtPhone(d.directPhone)} <span className="text-faint">direct</span></Action>}
                 {d.email && (
                   <span className="inline-flex items-center">
                     <Action href={`mailto:${d.email}?subject=${encodeURIComponent(`Legacy Capital Partners — ${d.title}`)}`} icon={<Mail size={13} />}>{d.email}</Action>
@@ -277,8 +277,8 @@ function SaveIndicator({ state }: { state: SaveState }) {
 
 function Card({ title, children, i, tone }: { title: string; children: React.ReactNode; i: number; tone?: "gold" }) {
   return (
-    <section className={cx("rise rounded-xl border bg-white p-4 md:p-5", tone === "gold" ? "border-gold-line" : "border-line")} style={{ "--i": i + 2 } as React.CSSProperties}>
-      <h3 className="mb-3 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-gold-deep">{title}</h3>
+    <section className={cx("rise rounded-xl border bg-surface p-4 md:p-5", tone === "gold" ? "border-accent-line" : "border-line")} style={{ "--i": i + 2 } as React.CSSProperties}>
+      <h3 className="mb-3 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-accent-deep">{title}</h3>
       {children}
     </section>
   );
@@ -286,7 +286,7 @@ function Card({ title, children, i, tone }: { title: string; children: React.Rea
 
 function Metric({ label, value, sub }: { label: string; value: string; sub?: React.ReactNode }) {
   return (
-    <div className="bg-white px-3.5 py-3">
+    <div className="bg-surface px-3.5 py-3">
       <div className="text-[10px] font-medium uppercase tracking-[0.1em] text-faint">{label}</div>
       <div className="num mt-1 font-serif text-[20px] leading-none text-ink">{value}</div>
       {sub && <div className="num mt-1.5 text-[11px] text-muted">{sub}</div>}
@@ -305,7 +305,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 
 function Action({ href, icon, children }: { href: string; icon: React.ReactNode; children: React.ReactNode }) {
   return (
-    <a href={href} className="lift num inline-flex items-center gap-1.5 rounded-md border border-line bg-white px-2.5 py-1.5 text-[12px] text-ink-2 hover:border-gold">
+    <a href={href} className="lift num inline-flex items-center gap-1.5 rounded-md border border-line bg-surface px-2.5 py-1.5 text-[12px] text-ink-2 hover:border-accent">
       {icon}
       {children}
     </a>
@@ -322,9 +322,9 @@ function Labeled({ label, children }: { label: string; children: React.ReactNode
 }
 
 function Pillar({ label, v }: { label: string; v: string | null }) {
-  const icon = v === "pass" ? <Check size={13} className="text-gold-deep" /> : v === "fail" ? <CircleX size={13} className="text-faint" /> : <CircleDashed size={13} className="text-muted" />;
+  const icon = v === "pass" ? <Check size={13} className="text-accent-deep" /> : v === "fail" ? <CircleX size={13} className="text-faint" /> : <CircleDashed size={13} className="text-muted" />;
   return (
-    <div className={cx("rounded-lg border px-3 py-2", v === "pass" ? "border-gold-line bg-gold-soft" : "border-line bg-white")}>
+    <div className={cx("rounded-lg border px-3 py-2", v === "pass" ? "border-accent-line bg-accent-soft" : "border-line bg-surface")}>
       <div className="flex items-center gap-1.5 text-[12px] font-medium text-ink">
         {icon}
         {v === "pass" ? "Meets" : v === "fail" ? "Misses" : "Verify"}
@@ -347,7 +347,7 @@ function Expandable({ text }: { text: string }) {
     <div>
       <p ref={ref} className={cx("whitespace-pre-line text-[13px] leading-[1.6] text-ink-2", !open && "line-clamp-4")}>{text}</p>
       {(overflows || open) && (
-        <button onClick={() => setOpen((o) => !o)} className="mt-1.5 text-[12px] font-medium text-gold-deep hover:underline">
+        <button onClick={() => setOpen((o) => !o)} className="mt-1.5 text-[12px] font-medium text-accent-deep hover:underline">
           {open ? "Show less" : "Show more"}
         </button>
       )}
@@ -375,7 +375,7 @@ function NotesField({ value, onSave }: { value: string | null; onSave: (v: strin
           const next = v.trim() || null;
           if (next !== (value?.trim() || null)) void onSave(next);
         }}
-        className="w-full rounded-md border border-line bg-white px-3 py-2 text-[13px] leading-[1.55] text-ink outline-none transition-colors placeholder:text-faint hover:border-[#cbd5e1] focus:border-gold"
+        className="w-full rounded-md border border-line bg-surface px-3 py-2 text-[13px] leading-[1.55] text-ink outline-none transition-colors placeholder:text-faint hover:border-line-strong focus:border-accent"
       />
     </label>
   );
