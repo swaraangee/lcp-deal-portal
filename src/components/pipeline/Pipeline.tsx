@@ -53,7 +53,9 @@ export function Pipeline(props: {
   const [lastRefreshed, setLastRefreshed] = useState(props.lastRefreshed);
   const [openId, setOpenId] = useState<string | null>(props.initialOpenId);
   const [importOpen, setImportOpen] = useState(Boolean(props.initialImportSource));
-  const [filtersOpen, setFiltersOpen] = useState(false); // mobile only
+  // Filter panel: collapsed by default, the user's open / closed choice persisted (see FILTERS_KEY)
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [filtersSettled, setFiltersSettled] = useState(false); // reveal finished → let dropdowns overflow the panel
   /** Rows playing their exit animation after a CIM tick — still rendered until it finishes. */
   const [leaving, setLeaving] = useState<Set<string>>(new Set());
 
@@ -224,6 +226,28 @@ export function Pipeline(props: {
     setTEbitda(false); setTMargin(false); setT60(false); setTRadius(false); setTOutside(false); setTStates(false); setHideSpoken(true); setListingSel([]); setFitView("priority");
   };
 
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(FILTERS_KEY) === "1") {
+        setFiltersOpen(true);
+        setFiltersSettled(true);
+      }
+    } catch {
+      /* storage unavailable */
+    }
+  }, []);
+  const toggleFilters = () => {
+    setFiltersSettled(false);
+    setFiltersOpen((o) => {
+      try {
+        localStorage.setItem(FILTERS_KEY, o ? "0" : "1");
+      } catch {
+        /* ignore */
+      }
+      return !o;
+    });
+  };
+
   const patchDeal = useCallback(
     async (id: string, patch: Record<string, unknown>): Promise<DealDTO | string> => {
       const res = await fetch(`/api/deals/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
@@ -315,16 +339,16 @@ export function Pipeline(props: {
         <Stat i={4} label="Moved to CIM Tracker" value={stats.moved} onClick={() => setCimView(cimView === "moved" ? "active" : "moved")} active={cimView === "moved"} />
       </div>
 
-      {/* ── Filter bar ── */}
+      {/* ── Toolbar: search + view + Filters toggle; the full filter panel collapses beneath it ── */}
       <div className="rise z-30 border-b border-line bg-surface/90 px-4 py-3 backdrop-blur md:sticky md:top-0 md:px-8" style={{ "--i": 3 } as React.CSSProperties}>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 md:flex-nowrap">
           <div className="relative w-full sm:w-auto">
             <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder="Search deals, brokers, locations…"
-              className="h-8 w-full rounded-md border border-line bg-surface pl-8 pr-7 text-[12px] outline-none transition-colors placeholder:text-faint focus:border-accent sm:w-[260px]"
+              className="h-8 w-full rounded-md border border-line bg-surface pl-8 pr-7 text-[12px] outline-none transition-colors placeholder:text-faint focus:border-accent sm:w-[260px] lg:w-[300px]"
             />
             {q && (
               <button className="absolute right-2 top-1/2 -translate-y-1/2 text-faint hover:text-ink" onClick={() => setQ("")} aria-label="Clear search">
@@ -341,53 +365,81 @@ export function Pipeline(props: {
               ["all", "All"],
             ]}
           />
-          <Toggle on={cimView === "active"} onChange={(v) => setCimView(v ? "active" : "all")}>Hide Moved to CIM</Toggle>
-          <button
-            onClick={() => setFiltersOpen((o) => !o)}
-            className={cx("flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[12px] md:hidden", secondaryCount ? "border-accent-line bg-accent-soft text-ink" : "border-line text-ink-2")}
-            aria-expanded={filtersOpen}
-          >
-            <SlidersHorizontal size={13} /> Filters{secondaryCount ? ` · ${secondaryCount}` : ""}
-            <ChevronDown size={13} className={cx("transition-transform duration-300 ease-spring", filtersOpen && "rotate-180")} />
-          </button>
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            {anyFilter ? (
+              <button onClick={clearAll} className="fade-in px-1 text-[12px] font-medium text-muted underline-offset-2 transition-colors hover:text-ink hover:underline">
+                Reset
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={toggleFilters}
+              aria-expanded={filtersOpen}
+              aria-controls="pipeline-filters"
+              className={cx(
+                "press flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[12px] font-medium transition-colors",
+                filtersOpen || secondaryCount ? "border-accent-line bg-accent-soft text-ink" : "border-line bg-surface text-ink-2 hover:border-line-strong hover:text-ink",
+              )}
+            >
+              <SlidersHorizontal size={13} className={secondaryCount ? "text-accent-deep" : "text-muted"} />
+              Filters
+              {secondaryCount > 0 && (
+                <span className="num inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-accent px-1 text-[10.5px] font-semibold leading-none text-on-accent" aria-label={`${secondaryCount} active`}>
+                  {secondaryCount}
+                </span>
+              )}
+              <ChevronDown size={13} className={cx("text-muted transition-transform duration-300 ease-spring", filtersOpen && "rotate-180")} />
+            </button>
+          </div>
         </div>
 
-        <div className={cx("mt-2 flex-wrap items-center gap-2", filtersOpen ? "fade-in flex" : "hidden md:flex")}>
-          <DateFilter value={date} onChange={setDate} from={from} to={to} setFrom={setFrom} setTo={setTo} />
-          <MultiSelect label="Broker Firm" options={firmOptions} value={firms} onChange={setFirms} width={300} />
-          <MultiSelect label="Sector" options={sectorOptions} value={sectors} onChange={setSectors} width={300} />
-          <MultiSelect label="Source" options={sourceOptions} value={srcSel} onChange={setSrcSel} width={300} />
-          <MultiSelect label="Status" options={statusOptions} value={statuses} onChange={setStatuses} searchable={false} width={220} />
-          <MultiSelect label="Listing" options={listingOptions} value={listingSel} onChange={setListingSel} searchable={false} width={230} />
-          <OriginControl o={origin} />
-          <span className="mx-1 hidden h-5 w-px bg-line lg:block" />
-          <Segmented<FitView>
-            value={fitView}
-            onChange={setFitView}
-            options={[
-              ["priority", "Strong + Partial"],
-              ["strong", "Strong Fit"],
-              ["all", "All fits"],
-              ["out", "Out of Box"],
-            ]}
-          />
-          <CriteriaMenu
-            count={criteriaCount}
-            items={[
-              ["Target EBITDA ($1M–$15M)", tEbitda, setTEbitda],
-              ["10%+ margin", tMargin, setTMargin],
-              [`Within 60 min of ${origin.isCustom ? origin.label : "Great Neck"}`, t60, setT60],
-              ["Within 120 min / 60 mi", tRadius, setTRadius],
-              ["⚑ Outside radius only", tOutside, setTOutside],
-              ["NY / NJ / CT / PA / MA only", tStates, setTStates],
-            ]}
-          />
-          <Toggle on={hideSpoken && !listingSel.length} onChange={(v) => { setHideSpoken(v); setListingSel([]); }}>Hide Under Contract</Toggle>
-          {anyFilter ? (
-            <button onClick={clearAll} className="ml-1 text-[12px] text-muted underline-offset-2 hover:text-ink hover:underline">
-              Reset
-            </button>
-          ) : null}
+        {/* grid-rows 0fr → 1fr animates to the panel's natural height */}
+        <div
+          id="pipeline-filters"
+          className={cx("grid transition-[grid-template-rows,opacity] duration-300 ease-spring", filtersOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0")}
+          onTransitionEnd={(e) => e.target === e.currentTarget && e.propertyName === "grid-template-rows" && setFiltersSettled(filtersOpen)}
+        >
+          <div className={cx("min-h-0", !(filtersOpen && filtersSettled) && "overflow-hidden")} inert={!filtersOpen}>
+            <div className="mt-3 grid gap-x-3 gap-y-2.5 rounded-lg border border-line bg-alabaster/60 p-3 md:grid-cols-[92px_minmax(0,1fr)] md:items-center">
+              <FilterLabel>Refine</FilterLabel>
+              <div className="flex flex-wrap items-center gap-2">
+                <DateFilter value={date} onChange={setDate} from={from} to={to} setFrom={setFrom} setTo={setTo} />
+                <MultiSelect label="Broker Firm" options={firmOptions} value={firms} onChange={setFirms} width={300} />
+                <MultiSelect label="Sector" options={sectorOptions} value={sectors} onChange={setSectors} width={300} />
+                <MultiSelect label="Source" options={sourceOptions} value={srcSel} onChange={setSrcSel} width={300} />
+                <MultiSelect label="Status" options={statusOptions} value={statuses} onChange={setStatuses} searchable={false} width={220} />
+                <MultiSelect label="Listing" options={listingOptions} value={listingSel} onChange={setListingSel} searchable={false} width={230} />
+                <OriginControl o={origin} />
+              </div>
+              <span className="h-px bg-line md:col-span-2" aria-hidden />
+              <FilterLabel>Mandate fit</FilterLabel>
+              <div className="flex flex-wrap items-center gap-2">
+                <Segmented<FitView>
+                  value={fitView}
+                  onChange={setFitView}
+                  options={[
+                    ["priority", "Strong + Partial"],
+                    ["strong", "Strong Fit"],
+                    ["all", "All fits"],
+                    ["out", "Out of Box"],
+                  ]}
+                />
+                <CriteriaMenu
+                  count={criteriaCount}
+                  items={[
+                    ["Target EBITDA ($1M–$15M)", tEbitda, setTEbitda],
+                    ["10%+ margin", tMargin, setTMargin],
+                    [`Within 60 min of ${origin.isCustom ? origin.label : "Great Neck"}`, t60, setT60],
+                    ["Within 120 min / 60 mi", tRadius, setTRadius],
+                    ["⚑ Outside radius only", tOutside, setTOutside],
+                    ["NY / NJ / CT / PA / MA only", tStates, setTStates],
+                  ]}
+                />
+                <Toggle on={hideSpoken && !listingSel.length} onChange={(v) => { setHideSpoken(v); setListingSel([]); }}>Hide Under Contract</Toggle>
+                <Toggle on={cimView === "active"} onChange={(v) => setCimView(v ? "active" : "all")}>Hide Moved to CIM</Toggle>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -738,6 +790,12 @@ export function StatusSelect({ value, onChange, className }: { value: string; on
       ))}
     </select>
   );
+}
+
+const FILTERS_KEY = "lcp.pipeline.filtersOpen";
+
+function FilterLabel({ children }: { children: React.ReactNode }) {
+  return <div className="text-[10.5px] font-semibold uppercase tracking-[0.12em] text-faint">{children}</div>;
 }
 
 function DateFilter({ value, onChange, from, to, setFrom, setTo }: { value: DateRange; onChange: (v: DateRange) => void; from: string; to: string; setFrom: (s: string) => void; setTo: (s: string) => void }) {
