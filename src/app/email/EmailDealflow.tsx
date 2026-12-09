@@ -3,10 +3,10 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowUpRight, Check, ChevronDown, Inbox, Lock, Mail, MailX, MapPin, Paperclip, RefreshCw, RotateCcw, Search, SlidersHorizontal, Undo2, X } from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, Eye, Inbox, Lock, Mail, MailX, MapPin, Paperclip, RefreshCw, RotateCcw, Search, SlidersHorizontal, Undo2, X } from "lucide-react";
 import type { EmailDealDTO, EmailDealflowData } from "@/lib/email-deals";
 import type { ScanStatus } from "@/lib/email-scan";
-import { cx, fmtDateTime, fmtMoney } from "@/lib/format";
+import { cx, fmtDate, fmtDateTime, fmtMoney } from "@/lib/format";
 import { Button, FitBadge, MultiSelect, PageHeader, Segmented, Toggle, toast, type Option } from "@/components/ui";
 import { EMAIL_BADGE_EVENT } from "@/components/Sidebar";
 
@@ -14,6 +14,8 @@ type View = "relevant" | "all" | "Promoted" | "Dismissed";
 type FitView = "all" | "priority" | "strong" | "low";
 type Received = "all" | "7" | "30" | "90";
 const isRelevant = (e: EmailDealDTO) => e.isDeal && e.fitScore !== "Low Fit";
+/** Same vocabulary as the Deal Pipeline: a deal email outside the mandate reads "Out of Box". */
+const fitLabel = (e: EmailDealDTO) => (e.fitScore === "Low Fit" ? "Out of Box" : e.fitScore);
 const FILTERS_KEY = "lcp.email.filtersOpen";
 const DAY = 86_400_000;
 /** Cards rendered per batch — long lists grow with "Show more" instead of mounting hundreds of cards at once. */
@@ -384,11 +386,40 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
         </div>
       </div>
 
-      {/* keyed by view + filters so switching tabs or filters re-plays the quick card stagger */}
-      <div key={listKey} className="flex-1 space-y-2.5 px-4 py-5 md:px-8 md:py-6">
-        {visible.map((e, i) => (
-          <EmailCard key={e.id} e={e} i={i} busy={busy.has(e.id)} leaving={leaving.has(e.id)} onOpen={() => setOpenId(e.id)} onPromote={() => promote(e)} onDismiss={() => setEmailStatus(e, "Dismissed")} onRestore={() => setEmailStatus(e, "New")} />
-        ))}
+      {/* keyed by view + filters so switching tabs or filters re-plays the quick row stagger */}
+      <div key={listKey} className="flex-1 space-y-3 px-4 py-5 md:px-8 md:py-6">
+        {/* Mobile: stacked cards */}
+        {visible.length > 0 && (
+          <div className="space-y-2.5 md:hidden">
+            {visible.map((e, i) => (
+              <EmailCard key={e.id} e={e} i={i} busy={busy.has(e.id)} leaving={leaving.has(e.id)} onOpen={() => setOpenId(e.id)} onPromote={() => promote(e)} onDismiss={() => setEmailStatus(e, "Dismissed")} onRestore={() => setEmailStatus(e, "New")} />
+            ))}
+          </div>
+        )}
+        {/* Tablet / desktop: the Deal Pipeline's table rhythm — one fact per column, financials right-aligned */}
+        {visible.length > 0 && (
+          <div className="rise scroll-thin hidden overflow-x-auto rounded-xl border border-line bg-surface shadow-[0_1px_2px_rgba(15,23,42,0.04)] md:block" style={{ "--i": 1 } as React.CSSProperties}>
+            <table className="w-full min-w-[1040px] table-fixed border-collapse text-left">
+              <thead>
+                <tr className="border-b border-line bg-alabaster text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted">
+                  <th className="w-[92px] whitespace-nowrap px-3 py-3 font-semibold">Received</th>
+                  <th className="w-[112px] whitespace-nowrap px-3 py-3 font-semibold">Fit</th>
+                  <th className="px-3 py-3 font-semibold">Subject / Deal &amp; Sector</th>
+                  <th className="w-[160px] whitespace-nowrap px-3 py-3 font-semibold">Broker / Sender</th>
+                  <th className="w-[88px] whitespace-nowrap px-3 py-3 text-right font-semibold">Revenue</th>
+                  <th className="w-[88px] whitespace-nowrap px-3 py-3 text-right font-semibold">EBITDA</th>
+                  <th className="w-[88px] whitespace-nowrap px-3 py-3 text-right font-semibold">Asking</th>
+                  <th className="w-[200px] whitespace-nowrap px-3 py-3 text-right font-semibold">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visible.map((e, i) => (
+                  <EmailRow key={e.id} e={e} i={i} selected={e.id === openId} busy={busy.has(e.id)} leaving={leaving.has(e.id)} onOpen={() => setOpenId(e.id)} onPromote={() => promote(e)} onDismiss={() => setEmailStatus(e, "Dismissed")} onRestore={() => setEmailStatus(e, "New")} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
         {shown.length === 0 && <Empty view={view} connected={connected} scanned={meta.totalScanned > 0} filtered={anyFilter} />}
         {shown.length > visible.length && (
           <div className="flex justify-center pt-1">
@@ -472,7 +503,7 @@ function EmailCard({ e, i, busy, leaving, onOpen, onPromote, onDismiss, onRestor
       <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between md:gap-6">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            {e.isDeal && <FitBadge fit={e.fitScore} />}
+            {e.isDeal && <FitBadge fit={fitLabel(e)} />}
             <StatusTag e={e} />
             {e.sector && e.sector !== "Other" && <span className="text-[11.5px] text-muted">{e.subVertical ?? e.sector}</span>}
           </div>
@@ -500,6 +531,91 @@ function EmailCard({ e, i, busy, leaving, onOpen, onPromote, onDismiss, onRestor
         </div>
       </div>
     </article>
+  );
+}
+
+/** Right-aligned financial cell — "—" when the scanner extracted nothing. */
+function MoneyCell({ v, sub }: { v: number | null; sub?: string }) {
+  return (
+    <td className="num px-3 py-3 text-right align-middle">
+      <div className={cx("text-[13px] font-medium", v == null ? "text-faint" : "text-ink")}>{v == null ? "—" : fmtMoney(v)}</div>
+      {sub && <div className="mt-0.5 text-[10.5px] text-faint">{sub}</div>}
+    </td>
+  );
+}
+
+function EmailRow({ e, i, selected, busy, leaving, onOpen, onPromote, onDismiss, onRestore }: { e: EmailDealDTO; i: number; selected: boolean; busy: boolean; leaving: boolean; onOpen: () => void; onPromote: () => void; onDismiss: () => void; onRestore: () => void }) {
+  const muted = !e.isDeal || e.status === "Dismissed";
+  const title = e.extractedTitle ?? e.subject;
+  const sector = e.sector && e.sector !== "Other" ? [e.sector, e.subVertical].filter(Boolean).join(" · ") : e.subVertical;
+  const domain = e.senderEmail?.split("@")[1]?.toLowerCase();
+  const who = e.brokerFirm ?? e.senderName ?? domain ?? e.senderEmail ?? "Unknown sender";
+  const whoSub = e.brokerFirm ? e.senderName ?? e.senderEmail : e.senderName ? domain ?? e.senderEmail : null;
+  const ebitdaFromCashFlow = e.ebitda == null && e.cashFlow != null;
+  const stop = (fn: () => void) => (ev: React.MouseEvent) => { ev.stopPropagation(); fn(); };
+  return (
+    <tr
+      onClick={onOpen}
+      data-selected={selected}
+      className={cx("deal-row group cursor-pointer border-b border-line-2 last:border-b-0", i < STAGGER_MAX && "rise", selected ? "bg-accent-soft" : "hover:bg-alabaster", leaving && "leaving", muted && "text-muted")}
+      style={i < STAGGER_MAX ? ({ "--i": Math.min(i, 12) + 2 } as React.CSSProperties) : undefined}
+    >
+      <td className="px-3 py-3 align-middle">
+        <div className="num whitespace-nowrap text-[12.5px] text-ink-2">{fmtDate(e.receivedAt).replace(/, \d{4}$/, "")}</div>
+        <div className="num mt-0.5 whitespace-nowrap text-[11px] text-faint">{new Date(e.receivedAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</div>
+      </td>
+      <td className="px-3 py-3 align-middle">
+        {e.isDeal ? <FitBadge fit={fitLabel(e)} /> : <span className="inline-flex whitespace-nowrap rounded-full border border-dashed border-line px-2 py-px text-[11px] text-faint" title={e.flagReason ?? undefined}>Non-deal</span>}
+      </td>
+      <td className="max-w-0 px-3 py-3 align-middle">
+        <div className={cx("line-clamp-2 text-[13.5px] font-medium leading-snug", muted ? "text-ink-2" : "text-ink")} title={e.subject}>{title}</div>
+        <div className="mt-1 flex min-w-0 items-center gap-1.5">
+          {sector ? (
+            <span className="inline-flex max-w-full items-center truncate rounded border border-line bg-alabaster px-1.5 py-px text-[10.5px] font-medium leading-4 text-ink-2" title={sector}>{sector}</span>
+          ) : (
+            !e.isDeal && e.snippet && <span className="truncate text-[11.5px] text-faint">{e.snippet}</span>
+          )}
+          {e.attachments.length > 0 && (
+            <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-muted" title={e.attachments.join(", ")}><Paperclip size={11} />{e.attachments.length}</span>
+          )}
+          {e.isDeal && e.geography && <span className="inline-flex min-w-0 items-center gap-0.5 truncate text-[11px] text-faint"><MapPin size={10} className="shrink-0" />{e.geography}</span>}
+        </div>
+      </td>
+      <td className="max-w-0 px-3 py-3 align-middle">
+        <div className="truncate text-[12.5px] font-medium text-ink-2" title={who}>{who}</div>
+        {whoSub && <div className="mt-0.5 truncate text-[11px] text-faint" title={e.senderEmail ?? undefined}>{whoSub}</div>}
+      </td>
+      <MoneyCell v={e.revenue} />
+      <MoneyCell v={ebitdaFromCashFlow ? e.cashFlow : e.ebitda} sub={ebitdaFromCashFlow ? "cash flow" : undefined} />
+      <MoneyCell v={e.askingPrice} />
+      <td className="px-3 py-3 align-middle" onClick={(ev) => ev.stopPropagation()}>
+        <div className="flex items-center justify-end gap-1.5">
+          {e.status === "Promoted" ? (
+            <>
+              <StatusTag e={e} />
+              {e.promotedDealId && (
+                <Link href={`/?deal=${e.promotedDealId}`} className="press inline-flex h-7 items-center gap-1 rounded-md border border-line bg-surface px-2 text-[11.5px] font-medium text-ink hover:bg-alabaster">
+                  Open <ArrowUpRight size={12} />
+                </Link>
+              )}
+            </>
+          ) : e.status === "Dismissed" ? (
+            <>
+              <StatusTag e={e} />
+              <Button onClick={stop(onRestore)} disabled={busy} className="h-7 px-2 text-[11.5px]"><Undo2 size={12} /> Restore</Button>
+            </>
+          ) : (
+            <>
+              <button type="button" onClick={stop(onOpen)} title="View email" aria-label="View email" className="press inline-flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-line-2 hover:text-ink"><Eye size={14} /></button>
+              <button type="button" onClick={stop(onDismiss)} disabled={busy} title="Dismiss" aria-label="Dismiss" className="press inline-flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-line-2 hover:text-ink disabled:opacity-60"><MailX size={14} /></button>
+              <Button variant={isRelevant(e) ? "primary" : "secondary"} onClick={stop(onPromote)} disabled={busy} className="h-7 px-2.5 text-[11.5px]">
+                {busy ? <RefreshCw size={12} className="animate-spin" /> : <ArrowUpRight size={12} />} Promote
+              </Button>
+            </>
+          )}
+        </div>
+      </td>
+    </tr>
   );
 }
 
@@ -570,7 +686,7 @@ function Preview({ e, busy, onClose, onPromote, onDismiss, onRestore }: { e: Ema
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                {e.isDeal && <FitBadge fit={e.fitScore} size="md" />}
+                {e.isDeal && <FitBadge fit={fitLabel(e)} size="md" />}
                 <StatusTag e={e} />
               </div>
               <h2 className="mt-2 font-serif text-[21px] font-medium leading-tight text-ink">{e.extractedTitle ?? e.subject}</h2>

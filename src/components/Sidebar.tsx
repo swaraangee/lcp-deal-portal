@@ -118,7 +118,6 @@ export function Sidebar({ user, activeSources, newEmailDeals: serverEmailDeals }
               </button>
             </div>
             <NavLinks path={path} collapsed={false} large activeSources={activeSources} newEmailDeals={newEmailDeals} />
-            <Mandate />
             <SignOut user={user} collapsed={false} />
           </aside>
         </div>
@@ -128,7 +127,7 @@ export function Sidebar({ user, activeSources, newEmailDeals: serverEmailDeals }
       <aside
         className={cx(
           "reveal-side sticky top-0 hidden h-screen shrink-0 flex-col border-r border-line bg-surface transition-[width] duration-300 ease-spring md:flex",
-          collapsed ? "w-[68px] overflow-visible" : "w-[264px] overflow-hidden",
+          collapsed ? "w-[68px] overflow-visible" : "w-[224px] overflow-hidden",
         )}
       >
         <div className={cx("flex shrink-0 border-b border-line", collapsed ? "flex-col items-center gap-2 py-3" : "h-16 items-center gap-1.5 pl-4 pr-3")}>
@@ -140,7 +139,7 @@ export function Sidebar({ user, activeSources, newEmailDeals: serverEmailDeals }
               </span>
             )}
           </Link>
-          {!collapsed && <ThemeToggle className="fade-in" />}
+          {/* no theme toggle here when expanded: every page header already carries one, and the narrower rail needs the room */}
           <RailTip label={collapsed ? "Expand sidebar" : null}>
             <button
               type="button"
@@ -157,7 +156,6 @@ export function Sidebar({ user, activeSources, newEmailDeals: serverEmailDeals }
 
         <NavLinks path={path} collapsed={collapsed} activeSources={activeSources} newEmailDeals={newEmailDeals} />
 
-        {!collapsed && <Mandate />}
         {collapsed && (
           <div className="flex justify-center pb-2">
             <RailTip label="Toggle light / dark mode">
@@ -210,8 +208,8 @@ function NavLinks({ path, collapsed, large, activeSources, newEmailDeals }: { pa
                   {badge > 99 ? "99+" : badge} new
                 </span>
               ) : (
-                <span className="num shrink-0 rounded-full border border-accent-line bg-accent-soft px-1.5 py-px text-[10.5px] font-medium leading-4 text-accent-deep" title="Websites included in Refresh Deal Feed">
-                  {badge} Active
+                <span className="num shrink-0 rounded-full border border-accent-line bg-accent-soft px-1.5 py-px text-[10.5px] font-medium leading-4 text-accent-deep" title={`${badge} active websites included in Refresh Deal Feed`}>
+                  {badge}
                 </span>
               )
             )}
@@ -219,18 +217,6 @@ function NavLinks({ path, collapsed, large, activeSources, newEmailDeals }: { pa
         );
       })}
     </nav>
-  );
-}
-
-function Mandate() {
-  return (
-    <div className="fade-in mx-3 mb-3 rounded-md border border-line bg-alabaster p-3 text-[11px] leading-[1.45] text-muted">
-      <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-accent-deep">2026 Mandate</div>
-      <div className="num">$1M–$15M EBITDA · 10%+ margin</div>
-      <div>NY · NJ · CT · PA · MA</div>
-      <div className="num">≤120 min or 60 mi of Great Neck</div>
-      <div>Healthcare · Prof. Services · Home Services · T&amp;L</div>
-    </div>
   );
 }
 

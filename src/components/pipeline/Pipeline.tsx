@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Check, ChevronDown, ClipboardPaste, MapPin, SlidersHorizontal, Search, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ChevronDown, ClipboardPaste, ExternalLink, MapPin, SlidersHorizontal, Search, X } from "lucide-react";
 import type { DealDTO } from "@/lib/types";
 import { CIM_STATUS, CORE_STATES, EBITDA_MAX, EBITDA_MIN, ebitdaMargin, FEED_TIERS, LISTING_STATUSES, MARGIN_TARGET, SPOKEN_FOR, type Taxonomy, STATUSES, withinRadius } from "@/lib/criteria";
 import { cx, fmtDate, fmtDateTime, fmtDrive, fmtMoney, fmtMultiple, fmtPct, multiple, relativeDay } from "@/lib/format";
@@ -31,7 +31,7 @@ export const CIM_TRACKER_URL = "https://docs.google.com/spreadsheets/d/1mGSIG9G-
 
 type DateRange = "today" | "7d" | "30d" | "quarter" | "all" | "custom";
 type FitView = "priority" | "strong" | "all" | "out";
-type SortKey = "fit" | "date" | "revenue" | "ebitda" | "asking" | "drive" | "status";
+type SortKey = "fit" | "date" | "deal" | "broker" | "revenue" | "ebitda" | "asking" | "drive" | "status";
 
 const FIT_RANK: Record<string, number> = { "Strong Fit": 0, "Partial Fit": 1, "Out of Box": 2 };
 const DATE_LABEL: Record<DateRange, string> = { today: "Today", "7d": "Last 7 Days", "30d": "Last 30 Days", quarter: "This Quarter", all: "All Time", custom: "Custom Range" };
@@ -182,9 +182,11 @@ export function Pipeline(props: {
   }, [dateFiltered, dq, fitView, firms, sectors, srcSel, statuses, tEbitda, tMargin, t60, tRadius, tOutside, tStates, hideSpoken, listingSel, drive]);
 
   const sorted = useMemo(() => {
-    const val = (d: DealDTO): number | null => {
+    const val = (d: DealDTO): number | string | null => {
       switch (sort.key) {
         case "date": return new Date(d.dateAdded).getTime();
+        case "deal": return d.title.trim().toLowerCase() || null;
+        case "broker": return (d.brokerFirm ?? d.sourcePlatform)?.trim().toLowerCase() || null;
         case "revenue": return d.revenue;
         case "ebitda": return d.ebitda;
         case "asking": return d.askingPrice;
@@ -199,7 +201,7 @@ export function Pipeline(props: {
       if (va == null && vb == null) return +new Date(b.dateAdded) - +new Date(a.dateAdded);
       if (va == null) return 1; // nulls last regardless of direction
       if (vb == null) return -1;
-      if (va !== vb) return (va - vb) * sort.dir;
+      if (va !== vb) return (typeof va === "string" || typeof vb === "string" ? String(va).localeCompare(String(vb)) : va - vb) * sort.dir;
       return +new Date(b.dateAdded) - +new Date(a.dateAdded);
     });
   }, [filtered, sort, drive]);
@@ -450,28 +452,20 @@ export function Pipeline(props: {
           ))}
         </div>
 
-        {/* Tablet / desktop: Date Added · Fit Criteria · Deal Info · Status */}
+        {/* Tablet / desktop: one fact per column — financials right-aligned under their own headers, never repeated per row */}
         <div className="rise scroll-thin hidden overflow-x-auto rounded-xl border border-line bg-surface shadow-[0_1px_2px_rgba(15,23,42,0.04)] md:block" style={{ "--i": 4 } as React.CSSProperties}>
-          <table className="w-full min-w-[820px] border-collapse text-left">
+          <table className="w-full min-w-[1040px] table-fixed border-collapse text-left">
             <thead>
               <tr className="border-b border-line bg-alabaster text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted">
-                <Th {...sortProps("date")} className="w-[112px]">Date Added</Th>
-                <Th {...sortProps("fit", 1)} className="w-[128px]">Fit Criteria</Th>
-                <th className="px-4 py-3 font-semibold">
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <span>Deal Info</span>
-                    <span className="flex items-center gap-2 font-medium normal-case tracking-normal text-faint">
-                      Sort
-                      {([["revenue", "Revenue", -1], ["ebitda", "EBITDA", -1], ["asking", "Asking", -1], ["drive", "Drive", 1]] as const).map(([k, label, dir]) => (
-                        <button key={k} onClick={headerSort(k, dir)} className={cx("inline-flex items-center gap-0.5 transition-colors hover:text-ink", sort.key === k ? "text-ink" : "text-muted")}>
-                          {label}
-                          {sort.key === k && (sort.dir === 1 ? <ArrowUp size={10} /> : <ArrowDown size={10} />)}
-                        </button>
-                      ))}
-                    </span>
-                  </div>
-                </th>
-                <Th {...sortProps("status", 1)} className="w-[200px]">Status</Th>
+                <Th {...sortProps("date")} className="w-[92px]">Date Added</Th>
+                <Th {...sortProps("fit", 1)} className="w-[112px]">Fit</Th>
+                <Th {...sortProps("deal", 1)}>Deal &amp; Sector</Th>
+                <Th {...sortProps("drive", 1)} className="w-[150px]">Location &amp; Drive</Th>
+                <Th {...sortProps("broker", 1)} className="w-[150px]">Broker / Source</Th>
+                <Th {...sortProps("revenue")} right className="w-[88px]">Revenue</Th>
+                <Th {...sortProps("ebitda")} right className="w-[88px]">EBITDA</Th>
+                <Th {...sortProps("asking")} right className="w-[88px]">Asking</Th>
+                <Th {...sortProps("status", 1)} className="w-[132px]">Status</Th>
               </tr>
             </thead>
             <tbody key={`t|${fitView}`}>
@@ -587,11 +581,11 @@ function Empty({ hidden, fitView, onReset }: { hidden: number; fitView: FitView;
 
 function Th({ children, onClick, active, dir, right, className }: { children?: React.ReactNode; onClick?: () => void; active?: boolean; dir?: 1 | -1; right?: boolean; className?: string }) {
   return (
-    <th className={cx("whitespace-nowrap px-4 py-3 font-semibold", right && "text-right", className)}>
+    <th className={cx("whitespace-nowrap px-3 py-3 font-semibold", right && "text-right", className)}>
       {onClick ? (
-        <button onClick={onClick} className={cx("inline-flex items-center gap-1 uppercase tracking-[0.08em] transition-colors hover:text-ink", active && "text-ink")}>
+        <button onClick={onClick} className={cx("inline-flex items-center gap-1 uppercase tracking-[0.08em] transition-colors hover:text-ink", right && "flex-row-reverse", active && "text-ink")}>
           {children}
-          {active && (dir === 1 ? <ArrowUp size={11} /> : <ArrowDown size={11} />)}
+          {active ? dir === 1 ? <ArrowUp size={11} /> : <ArrowDown size={11} /> : <span className="w-[11px]" aria-hidden />}
         </button>
       ) : (
         children
@@ -650,39 +644,94 @@ function Financials({ d, className }: { d: DealDTO; className?: string }) {
   );
 }
 
+/** Sector · sub-sector as one quiet tag (no financials or broker detail in the deal column). */
+function SectorTag({ d }: { d: DealDTO }) {
+  const sector = d.sector && d.sector !== "Other" ? d.sector : null;
+  const label = [sector, d.subVertical].filter(Boolean).join(" · ");
+  return label ? (
+    <span className="inline-flex max-w-full items-center truncate rounded border border-line bg-alabaster px-1.5 py-px text-[10.5px] font-medium leading-4 text-ink-2" title={label}>{label}</span>
+  ) : (
+    <span className="text-[11px] text-faint">Unclassified</span>
+  );
+}
+
+/** The broker's listing page, opened in a new tab without opening the drawer. */
+function ListingLink({ url }: { url: string | null }) {
+  if (!url) return null;
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noreferrer"
+      onClick={(e) => e.stopPropagation()}
+      title={url}
+      className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded px-1 text-[11px] font-medium text-accent-deep hover:bg-accent-soft hover:underline"
+    >
+      Listing <ExternalLink size={10} />
+    </a>
+  );
+}
+
+/** Right-aligned figure with an optional quiet second line (margin / multiple). */
+function Num({ value, sub, good }: { value: number | null; sub?: string; good?: boolean }) {
+  return (
+    <td className="num px-3 py-3 text-right align-middle">
+      <div className={cx("text-[13px] font-medium", value == null ? "text-faint" : "text-ink")}>{value == null ? "—" : fmtMoney(value)}</div>
+      {sub && <div className={cx("mt-0.5 text-[10.5px]", good === undefined ? "text-faint" : good ? "text-pos" : "text-neg")}>{sub}</div>}
+    </td>
+  );
+}
+
 function DealRow({ d, i, drive, customOrigin, selected, leaving, onOpen, onStatus }: { d: DealDTO; i: number; drive: DriveView; customOrigin: boolean; selected: boolean; leaving: boolean; onOpen: () => void; onStatus: (s: string) => void }) {
   const stop = (e: React.SyntheticEvent) => e.stopPropagation();
   const out = d.fitBadge === "Out of Box";
+  const margin = ebitdaMargin(d.revenue, d.ebitda);
+  const mult = multiple(d.askingPrice, d.ebitda);
+  const outside = withinRadius(d.driveMinutes, d.driveMiles) === false;
+  const place = [d.city, d.state].filter(Boolean).join(", ") || d.locationText;
   return (
     <tr
       onClick={onOpen}
       data-selected={selected}
-      className={cx("deal-row group cursor-pointer border-b border-line-2 align-top last:border-b-0", i < STAGGER_MAX && "rise", selected ? "bg-accent-soft" : "hover:bg-alabaster", leaving && "leaving", out && "text-muted")}
+      className={cx("deal-row group cursor-pointer border-b border-line-2 last:border-b-0", i < STAGGER_MAX && "rise", selected ? "bg-accent-soft" : "hover:bg-alabaster", leaving && "leaving", out && "text-muted")}
       style={i < STAGGER_MAX ? ({ "--i": Math.min(i, 12) + 5 } as React.CSSProperties) : undefined}
     >
-      <td className="px-4 py-4">
+      <td className="px-3 py-3 align-middle">
         <Added iso={d.dateAdded} />
       </td>
-      <td className="px-4 py-4">
+      <td className="px-3 py-3 align-middle">
         <FitBadge fit={d.fitBadge} />
       </td>
-      <td className="px-4 py-4">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between lg:gap-6">
-          <div className="min-w-0 flex-1">
-            <div className={cx("font-serif text-[15px] font-medium leading-snug", out ? "text-ink-2" : "text-ink")}>{d.title}</div>
-            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-muted">
-              <span className="max-w-[360px] truncate">{metaLine(d)}</span>
-              {d.listingStatus !== "Available" && <ListingBadge status={d.listingStatus} />}
-            </div>
-            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
-              <Location d={d} drive={drive} customOrigin={customOrigin} />
-              <Broker d={d} />
-            </div>
-          </div>
-          <Financials d={d} className="shrink-0 lg:w-[300px] lg:text-right" />
+      <td className="max-w-0 px-3 py-3 align-middle">
+        <div className={cx("line-clamp-2 font-serif text-[14.5px] font-medium leading-snug", out ? "text-ink-2" : "text-ink")} title={d.title}>{d.title}</div>
+        <div className="mt-1 flex min-w-0 items-center gap-1.5">
+          <SectorTag d={d} />
+          {d.listingStatus !== "Available" && <ListingBadge status={d.listingStatus} />}
+          <ListingLink url={d.listingUrl} />
         </div>
       </td>
-      <td className="px-4 py-4" onClick={stop}>
+      <td className="max-w-0 px-3 py-3 align-middle">
+        <div className="truncate text-[12.5px] text-ink-2" title={place ?? undefined}>
+          {place || <span className="text-faint">Undisclosed</span>}
+          {outside && <span className="ml-1 text-neg" title="Beyond 120 min / 60 mi of Great Neck — kept because financials meet the size mandate">⚑</span>}
+        </div>
+        <div className="mt-1">
+          <DriveBadge minutes={drive.minutes} miles={drive.miles} method={drive.method} radiusAware={!customOrigin} inline />
+        </div>
+      </td>
+      <td className="max-w-0 px-3 py-3 align-middle">
+        <div className="truncate text-[12.5px] font-medium text-ink-2" title={[d.brokerFirm, d.contactName].filter(Boolean).join(" · ") || undefined}>
+          {d.brokerFirm ?? <span className="font-normal text-faint">Broker n/a</span>}
+          {d.contactExisting && <span className="ml-1 text-[11px] font-semibold text-accent-deep" title="Existing LCP broker relationship">LCP</span>}
+        </div>
+        {d.sourcePlatform && d.sourcePlatform !== d.brokerFirm && (
+          <div className="mt-0.5 truncate text-[11px] text-faint" title={d.sourcePlatform}>{d.sourcePlatform}</div>
+        )}
+      </td>
+      <Num value={d.revenue} />
+      <Num value={d.ebitda} sub={margin != null ? fmtPct(margin) : undefined} good={margin != null ? margin >= MARGIN_TARGET : undefined} />
+      <Num value={d.askingPrice} sub={mult != null ? fmtMultiple(mult) : undefined} />
+      <td className="px-3 py-3 align-middle" onClick={stop}>
         <StatusSelect value={d.status} onChange={onStatus} />
       </td>
     </tr>
@@ -703,6 +752,7 @@ function DealCard({ d, i, drive, customOrigin, leaving, onOpen, onStatus }: { d:
       <div className="mt-1 flex flex-wrap items-center gap-2 text-[11.5px] text-muted">
         <span className="truncate">{metaLine(d)}</span>
         {d.listingStatus !== "Available" && <ListingBadge status={d.listingStatus} />}
+        <ListingLink url={d.listingUrl} />
       </div>
       <div className="mt-2 flex flex-col gap-1 text-[12px]">
         <Location d={d} drive={drive} customOrigin={customOrigin} />
