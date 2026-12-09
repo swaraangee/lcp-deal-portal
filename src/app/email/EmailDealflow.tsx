@@ -3,14 +3,31 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowUpRight, Check, Inbox, Mail, MailX, MapPin, Paperclip, RefreshCw, RotateCcw, Search, Undo2, X } from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, Inbox, Mail, MailX, MapPin, Paperclip, RefreshCw, RotateCcw, Search, SlidersHorizontal, Undo2, X } from "lucide-react";
 import type { EmailDealDTO, EmailDealflowData } from "@/lib/email-deals";
 import type { ScanStatus } from "@/lib/email-scan";
 import { cx, fmtDateTime, fmtMoney } from "@/lib/format";
-import { Button, FitBadge, PageHeader, Segmented, toast } from "@/components/ui";
+import { Button, FitBadge, MultiSelect, PageHeader, Segmented, Toggle, toast, type Option } from "@/components/ui";
 
 type View = "relevant" | "all" | "Promoted" | "Dismissed";
+type FitView = "all" | "priority" | "strong" | "low";
+type Received = "all" | "7" | "30" | "90";
 const isRelevant = (e: EmailDealDTO) => e.isDeal && e.fitScore !== "Low Fit";
+const FILTERS_KEY = "lcp.email.filtersOpen";
+const DAY = 86_400_000;
+
+/** Broker firm when the scanner extracted one, otherwise the sender's email domain. */
+const brokerOf = (e: EmailDealDTO): string | null => e.brokerFirm?.trim() || e.senderEmail?.split("@")[1]?.toLowerCase() || null;
+const sectorOf = (e: EmailDealDTO): string | null => e.sector?.trim() || null;
+
+function optionsFrom(items: EmailDealDTO[], key: (e: EmailDealDTO) => string | null): Option[] {
+  const n = new Map<string, number>();
+  for (const e of items) {
+    const k = key(e);
+    if (k) n.set(k, (n.get(k) ?? 0) + 1);
+  }
+  return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([value, count]) => ({ value, label: value, count }));
+}
 
 export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
   const router = useRouter();
@@ -24,6 +41,45 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const [leaving, setLeaving] = useState<Set<string>>(new Set());
   const [openId, setOpenId] = useState<string | null>(null);
+  // Filters — the panel is collapsed by default and its open / closed choice persisted (FILTERS_KEY)
+  const [fit, setFit] = useState<FitView>("all");
+  const [received, setReceived] = useState<Received>("all");
+  const [brokers, setBrokers] = useState<string[]>([]);
+  const [sectors, setSectors] = useState<string[]>([]);
+  const [hasAttachment, setHasAttachment] = useState(false);
+  const [notPromoted, setNotPromoted] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [filtersSettled, setFiltersSettled] = useState(false); // reveal finished → let dropdowns overflow the panel
+
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(FILTERS_KEY) === "1") {
+        setFiltersOpen(true);
+        setFiltersSettled(true);
+      }
+    } catch {
+      /* storage unavailable */
+    }
+  }, []);
+  const toggleFilters = () => {
+    setFiltersSettled(false);
+    setFiltersOpen((o) => {
+      try {
+        localStorage.setItem(FILTERS_KEY, o ? "0" : "1");
+      } catch {
+        /* ignore */
+      }
+      return !o;
+    });
+  };
+
+  const filterCount = [fit !== "all", received !== "all", brokers.length > 0, sectors.length > 0, hasAttachment, notPromoted].filter(Boolean).length;
+  const anyFilter = filterCount > 0 || q.trim() !== "";
+  const resetFilters = () => {
+    setFit("all"); setReceived("all"); setBrokers([]); setSectors([]); setHasAttachment(false); setNotPromoted(false); setQ("");
+  };
+  const brokerOptions = useMemo(() => optionsFrom(items, brokerOf), [items]);
+  const sectorOptions = useMemo(() => optionsFrom(items, sectorOf), [items]);
 
   const counts = useMemo(
     () => ({
@@ -35,23 +91,37 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
     [items],
   );
 
-  const shown = useMemo(() => {
+  /** Whether an email belongs in the current view + filters + search. */
+  const matches = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    return items.filter((e) => {
+    const since = received === "all" ? null : Date.now() - Number(received) * DAY;
+    const brokerSet = new Set(brokers);
+    const sectorSet = new Set(sectors);
+    return (e: EmailDealDTO) => {
       if (view === "relevant" && !(e.status === "New" && isRelevant(e))) return false;
       if ((view === "Promoted" || view === "Dismissed") && e.status !== view) return false;
+      if (fit === "priority" && !isRelevant(e)) return false;
+      if (fit === "strong" && !(e.isDeal && e.fitScore === "Strong Fit")) return false;
+      if (fit === "low" && !(e.isDeal && e.fitScore === "Low Fit")) return false;
+      if (since != null && new Date(e.receivedAt).getTime() < since) return false;
+      if (brokerSet.size && !brokerSet.has(brokerOf(e) ?? "")) return false;
+      if (sectorSet.size && !sectorSet.has(sectorOf(e) ?? "")) return false;
+      if (hasAttachment && e.attachments.length === 0) return false;
+      if (notPromoted && e.status === "Promoted") return false;
       if (!needle) return true;
       return [e.subject, e.extractedTitle, e.senderName, e.senderEmail, e.brokerFirm, e.geography, e.sector, e.subVertical].some((v) => v?.toLowerCase().includes(needle));
-    });
-  }, [items, view, q]);
+    };
+  }, [view, q, fit, received, brokers, sectors, hasAttachment, notPromoted]);
+  const shown = useMemo(() => items.filter(matches), [items, matches]);
+  // Re-key the list on view / filter changes (not search keystrokes) so the quick card stagger replays
+  const listKey = [view, fit, received, brokers.join("|"), sectors.join("|"), hasAttachment, notPromoted].join("~");
 
   const upsert = (row: EmailDealDTO) => setItems((xs) => xs.map((x) => (x.id === row.id ? row : x)));
   const mark = (set: typeof setBusy, id: string, on: boolean) => set((s) => { const n = new Set(s); if (on) n.add(id); else n.delete(id); return n; });
 
-  /** Fade the card out when the change takes it out of the current view, then commit. */
+  /** Fade the card out when the change takes it out of the current view / filters, then commit. */
   const commit = (row: EmailDealDTO) => {
-    const stays = view === "all" || (view === row.status) ;
-    if (stays) return upsert(row);
+    if (matches(row)) return upsert(row);
     mark(setLeaving, row.id, true);
     setTimeout(() => { upsert(row); mark(setLeaving, row.id, false); }, 380);
   };
@@ -157,31 +227,114 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
         }
       />
 
-      <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface px-4 py-3 md:px-8">
-        <Segmented<View>
-          value={view}
-          onChange={setView}
-          options={[
-            ["relevant", <>Relevant<span className="hidden sm:inline"> Fits</span> <span className="num ml-1 text-faint">{counts.relevant}</span></>],
-            ["all", <>All<span className="hidden sm:inline"> Scanned</span> <span className="num ml-1 text-faint">{counts.all}</span></>],
-            ["Promoted", <>Promoted <span className="num ml-1 text-faint">{counts.Promoted}</span></>],
-            ["Dismissed", <>Dismissed <span className="num ml-1 text-faint">{counts.Dismissed}</span></>],
-          ]}
-          className="max-w-full overflow-x-auto [&_button]:px-2 sm:[&_button]:px-2.5"
-        />
-        <label className="relative ml-auto w-full sm:w-[260px]">
-          <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search subject, broker, location…" className="h-8 w-full rounded-md border border-line bg-surface pl-8 pr-2.5 text-[12.5px] outline-none placeholder:text-faint focus:border-accent" />
-        </label>
+      {/* ── Toolbar: search + view tabs + Filters toggle; the filter panel collapses beneath it ── */}
+      <div className="z-30 border-b border-line bg-surface/90 px-4 py-3 backdrop-blur md:sticky md:top-0 md:px-8">
+        <div className="flex flex-wrap items-center gap-2 md:flex-nowrap">
+          <label className="relative w-full sm:w-auto">
+            <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search subject, broker, location…" className="h-8 w-full rounded-md border border-line bg-surface pl-8 pr-7 text-[12.5px] outline-none transition-colors placeholder:text-faint focus:border-accent sm:w-[240px] lg:w-[280px]" />
+            {q && (
+              <button type="button" className="absolute right-2 top-1/2 -translate-y-1/2 text-faint hover:text-ink" onClick={() => setQ("")} aria-label="Clear search">
+                <X size={13} />
+              </button>
+            )}
+          </label>
+          <Segmented<View>
+            value={view}
+            onChange={setView}
+            options={[
+              ["relevant", <>Relevant<span className="hidden sm:inline"> Fits</span> <span className="num ml-1 text-faint">{counts.relevant}</span></>],
+              ["all", <>All<span className="hidden sm:inline"> Scanned</span> <span className="num ml-1 text-faint">{counts.all}</span></>],
+              ["Promoted", <>Promoted <span className="num ml-1 text-faint">{counts.Promoted}</span></>],
+              ["Dismissed", <>Dismissed <span className="num ml-1 text-faint">{counts.Dismissed}</span></>],
+            ]}
+            className="max-w-full overflow-x-auto [&_button]:px-2 sm:[&_button]:px-2.5"
+          />
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            {anyFilter ? (
+              <button type="button" onClick={resetFilters} className="fade-in px-1 text-[12px] font-medium text-muted underline-offset-2 transition-colors hover:text-ink hover:underline">
+                Reset
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={toggleFilters}
+              aria-expanded={filtersOpen}
+              aria-controls="email-filters"
+              className={cx(
+                "press flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[12px] font-medium transition-colors",
+                filtersOpen || filterCount ? "border-accent-line bg-accent-soft text-ink" : "border-line bg-surface text-ink-2 hover:border-line-strong hover:text-ink",
+              )}
+            >
+              <SlidersHorizontal size={13} className={filterCount ? "text-accent-deep" : "text-muted"} />
+              Filters
+              {filterCount > 0 && (
+                <span className="num inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-accent px-1 text-[10.5px] font-semibold leading-none text-on-accent" aria-label={`${filterCount} active`}>
+                  {filterCount}
+                </span>
+              )}
+              <ChevronDown size={13} className={cx("text-muted transition-transform duration-300 ease-spring", filtersOpen && "rotate-180")} />
+            </button>
+          </div>
+        </div>
+
+        {/* grid-rows 0fr → 1fr animates to the panel's natural height */}
+        <div
+          id="email-filters"
+          className={cx("grid transition-[grid-template-rows,opacity] duration-300 ease-spring", filtersOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0")}
+          onTransitionEnd={(e) => e.target === e.currentTarget && e.propertyName === "grid-template-rows" && setFiltersSettled(filtersOpen)}
+        >
+          <div className={cx("min-h-0", !(filtersOpen && filtersSettled) && "overflow-hidden")} inert={!filtersOpen}>
+            <div className="mt-3 grid gap-x-3 gap-y-2.5 rounded-lg border border-line bg-alabaster/60 p-3 md:grid-cols-[92px_minmax(0,1fr)] md:items-center">
+              <FilterLabel>Mandate fit</FilterLabel>
+              <div className="flex flex-wrap items-center gap-2">
+                <Segmented<FitView>
+                  value={fit}
+                  onChange={setFit}
+                  options={[
+                    ["priority", "Strong + Partial"],
+                    ["strong", "Strong Only"],
+                    ["all", "All"],
+                    ["low", "Low Fit / Out of Box"],
+                  ]}
+                  className="max-w-full overflow-x-auto"
+                />
+              </div>
+              <span className="h-px bg-line md:col-span-2" aria-hidden />
+              <FilterLabel>Refine</FilterLabel>
+              <div className="flex flex-wrap items-center gap-2">
+                <Segmented<Received>
+                  value={received}
+                  onChange={setReceived}
+                  options={[
+                    ["7", "Last 7 days"],
+                    ["30", "Last 30 days"],
+                    ["90", "Last 90 days"],
+                    ["all", "All time"],
+                  ]}
+                  className="max-w-full overflow-x-auto"
+                />
+                <MultiSelect label="Broker / Firm" options={brokerOptions} value={brokers} onChange={setBrokers} width={300} />
+                {sectorOptions.length > 0 && <MultiSelect label="Sector" options={sectorOptions} value={sectors} onChange={setSectors} width={280} />}
+              </div>
+              <span className="h-px bg-line md:col-span-2" aria-hidden />
+              <FilterLabel>Teasers</FilterLabel>
+              <div className="flex flex-wrap items-center gap-2">
+                <Toggle on={hasAttachment} onChange={setHasAttachment}><Paperclip size={12} className="-ml-0.5" />Has Attachment / Teaser</Toggle>
+                <Toggle on={notPromoted} onChange={setNotPromoted}>Not Yet Promoted</Toggle>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
 
-      {/* keyed by view so switching tabs re-plays the quick card stagger */}
-      <div key={view} className="flex-1 space-y-2.5 px-4 py-5 md:px-8 md:py-6">
+      {/* keyed by view + filters so switching tabs or filters re-plays the quick card stagger */}
+      <div key={listKey} className="flex-1 space-y-2.5 px-4 py-5 md:px-8 md:py-6">
         {shown.map((e, i) => (
           <EmailCard key={e.id} e={e} i={i} busy={busy.has(e.id)} leaving={leaving.has(e.id)} onOpen={() => setOpenId(e.id)} onPromote={() => promote(e)} onDismiss={() => setEmailStatus(e, "Dismissed")} onRestore={() => setEmailStatus(e, "New")} />
         ))}
-        {shown.length === 0 && <Empty view={view} connected={connected} scanned={meta.totalScanned > 0} />}
-        {view === "all" && !q && meta.nonDealsTotal > meta.nonDealsShown && (
+        {shown.length === 0 && <Empty view={view} connected={connected} scanned={meta.totalScanned > 0} filtered={anyFilter} />}
+        {view === "all" && !anyFilter && meta.nonDealsTotal > meta.nonDealsShown && (
           <p className="pt-1 text-center text-[11.5px] text-faint">
             Showing every deal email and the latest {meta.nonDealsShown.toLocaleString("en-US")} of {meta.nonDealsTotal.toLocaleString("en-US")} non-deal emails (newsletters, notifications).
           </p>
@@ -281,12 +434,18 @@ function EmailCard({ e, i, busy, leaving, onOpen, onPromote, onDismiss, onRestor
   );
 }
 
-function Empty({ view, connected, scanned }: { view: View; connected: boolean; scanned: boolean }) {
+function FilterLabel({ children }: { children: React.ReactNode }) {
+  return <div className="text-[10.5px] font-semibold uppercase tracking-[0.12em] text-faint">{children}</div>;
+}
+
+function Empty({ view, connected, scanned, filtered }: { view: View; connected: boolean; scanned: boolean; filtered: boolean }) {
   const text = !connected
     ? "Connect the acquisitions mailbox (IMAP_HOST, IMAP_USER, IMAP_PASS in Vercel) to start scanning broker emails."
     : !scanned
       ? "Nothing scanned yet — click Scan Inbox Now to pull the last 7 days of email."
-      : view === "relevant"
+      : filtered
+        ? "No emails match these filters. Try widening the date range or clearing a filter."
+        : view === "relevant"
         ? "No new Strong or Partial Fit teasers. Check All Scanned for everything the scanner read."
         : view === "Promoted"
           ? "Nothing promoted yet."
