@@ -45,7 +45,7 @@ export function ContactsTable({ initial }: { initial: ContactDTO[] }) {
   return (
     <div>
       <PageHeader title="Broker Contacts" subtitle={<span className="num">{rows.length} intermediaries · {rows.filter((r) => r.existingRelationship).length} existing LCP relationships · contacts are captured automatically from scraped and imported deals</span>} />
-      <div className="sticky top-14 z-20 md:top-0 flex items-center gap-2 border-b border-line bg-surface/95 px-4 py-2.5 md:px-8 backdrop-blur">
+      <div className="sticky top-14 z-20 md:top-0 flex items-center gap-2 border-b border-line bg-surface px-4 py-2.5 md:px-8">
         <div className="relative">
           <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, firm, email, phone…" className="h-8 w-full sm:w-[280px] rounded-md border border-line bg-surface pl-8 pr-2 text-[12px] outline-none placeholder:text-faint focus:border-accent" />

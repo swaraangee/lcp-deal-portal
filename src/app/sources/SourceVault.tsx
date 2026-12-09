@@ -61,7 +61,7 @@ export function SourceVault({ sources }: { sources: SourceDTO[] }) {
         }
       />
 
-      <div className="sticky top-14 z-20 md:top-0 border-b border-line bg-surface/95 px-4 py-2.5 md:px-8 backdrop-blur">
+      <div className="sticky top-14 z-20 md:top-0 border-b border-line bg-surface px-4 py-2.5 md:px-8">
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative">
             <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />

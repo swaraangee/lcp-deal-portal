@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArrowUpRight, Check, ChevronDown, Inbox, Lock, Mail, MailX, MapPin, Paperclip, RefreshCw, RotateCcw, Search, SlidersHorizontal, Undo2, X } from "lucide-react";
@@ -8,6 +8,7 @@ import type { EmailDealDTO, EmailDealflowData } from "@/lib/email-deals";
 import type { ScanStatus } from "@/lib/email-scan";
 import { cx, fmtDateTime, fmtMoney } from "@/lib/format";
 import { Button, FitBadge, MultiSelect, PageHeader, Segmented, Toggle, toast, type Option } from "@/components/ui";
+import { EMAIL_BADGE_EVENT } from "@/components/Sidebar";
 
 type View = "relevant" | "all" | "Promoted" | "Dismissed";
 type FitView = "all" | "priority" | "strong" | "low";
@@ -15,6 +16,11 @@ type Received = "all" | "7" | "30" | "90";
 const isRelevant = (e: EmailDealDTO) => e.isDeal && e.fitScore !== "Low Fit";
 const FILTERS_KEY = "lcp.email.filtersOpen";
 const DAY = 86_400_000;
+/** Cards rendered per batch — long lists grow with "Show more" instead of mounting hundreds of cards at once. */
+const RENDER_STEP = 100;
+/** Only the first cards get the staggered entrance; the rest appear instantly. */
+const STAGGER_MAX = 15;
+
 
 /** Broker firm when the scanner extracted one, otherwise the sender's email domain. */
 const brokerOf = (e: EmailDealDTO): string | null => e.brokerFirm?.trim() || e.senderEmail?.split("@")[1]?.toLowerCase() || null;
@@ -37,6 +43,10 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
   const [status, setStatus] = useState(initial.status);
   const [view, setView] = useState<View>("relevant");
   const [q, setQ] = useState("");
+  // Filtering runs on the deferred value, so typing never waits on re-filtering hundreds of cards
+  const dq = useDeferredValue(q);
+  const [renderLimit, setRenderLimit] = useState(RENDER_STEP);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const [leaving, setLeaving] = useState<Set<string>>(new Set());
@@ -74,7 +84,7 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
   };
 
   const filterCount = [fit !== "all", received !== "all", brokers.length > 0, sectors.length > 0, hasAttachment, notPromoted].filter(Boolean).length;
-  const anyFilter = filterCount > 0 || q.trim() !== "";
+  const anyFilter = filterCount > 0 || dq.trim() !== "";
   const resetFilters = () => {
     setFit("all"); setReceived("all"); setBrokers([]); setSectors([]); setHasAttachment(false); setNotPromoted(false); setQ("");
   };
@@ -93,7 +103,7 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
 
   /** Whether an email belongs in the current view + filters + search. */
   const matches = useMemo(() => {
-    const needle = q.trim().toLowerCase();
+    const needle = dq.trim().toLowerCase();
     const since = received === "all" ? null : Date.now() - Number(received) * DAY;
     const brokerSet = new Set(brokers);
     const sectorSet = new Set(sectors);
@@ -111,10 +121,40 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
       if (!needle) return true;
       return [e.subject, e.extractedTitle, e.senderName, e.senderEmail, e.brokerFirm, e.geography, e.sector, e.subVertical].some((v) => v?.toLowerCase().includes(needle));
     };
-  }, [view, q, fit, received, brokers, sectors, hasAttachment, notPromoted]);
+  }, [view, dq, fit, received, brokers, sectors, hasAttachment, notPromoted]);
   const shown = useMemo(() => items.filter(matches), [items, matches]);
   // Re-key the list on view / filter changes (not search keystrokes) so the quick card stagger replays
   const listKey = [view, fit, received, brokers.join("|"), sectors.join("|"), hasAttachment, notPromoted].join("~");
+  useEffect(() => setRenderLimit(RENDER_STEP), [listKey, dq]);
+  const visible = shown.length > renderLimit ? shown.slice(0, renderLimit) : shown;
+
+  // keep the sidebar badge in step with promotes / dismisses / scans without re-rendering the server layout
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent(EMAIL_BADGE_EVENT, { detail: counts.relevant }));
+  }, [counts.relevant]);
+
+  /** Older non-deal emails, one page at a time (deal emails are always loaded in full). */
+  const loadMore = async () => {
+    const oldest = items.filter((e) => !e.isDeal && e.status === "New").reduce<string | null>((m, e) => (m == null || e.receivedAt < m ? e.receivedAt : m), null);
+    if (!oldest) return;
+    setLoadingMore(true);
+    try {
+      const res = await fetch(`/api/email-deals?before=${encodeURIComponent(oldest)}`);
+      const body = (await res.json()) as { items?: EmailDealDTO[]; error?: string };
+      if (!res.ok || !body.items) { toast(body.error ?? "Couldn't load more", { tone: "error" }); return; }
+      const page = body.items;
+      setItems((xs) => {
+        const have = new Set(xs.map((x) => x.id));
+        return [...xs, ...page.filter((x) => !have.has(x.id))].sort((a, b) => (a.receivedAt < b.receivedAt ? 1 : -1));
+      });
+      setMeta((m) => ({ ...m, nonDealsShown: m.nonDealsShown + page.length }));
+      setRenderLimit((n) => n + page.length);
+    } catch {
+      toast("Couldn't reach the server", { tone: "error" });
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   const upsert = (row: EmailDealDTO) => setItems((xs) => xs.map((x) => (x.id === row.id ? row : x)));
   const mark = (set: typeof setBusy, id: string, on: boolean) => set((s) => { const n = new Set(s); if (on) n.add(id); else n.delete(id); return n; });
@@ -136,7 +176,6 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
       const list = (await fetch("/api/email-deals").then((r) => r.json())) as EmailDealflowData;
       setItems(list.deals);
       setMeta({ totalScanned: list.totalScanned, nonDealsShown: list.nonDealsShown, nonDealsTotal: list.nonDealsTotal });
-      router.refresh(); // sidebar badge
       const n = (v: number) => v.toLocaleString("en-US");
       const found = `${n(s.processed)} email${s.processed === 1 ? "" : "s"} processed · ${n(s.relevant)} relevant deal${s.relevant === 1 ? "" : "s"}`;
       toast(
@@ -165,7 +204,6 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
       }
       if (!res.ok) { toast(body.error ?? "Couldn't promote", { tone: "error" }); return; }
       commit(body.email as EmailDealDTO);
-      router.refresh();
       toast("Added to the Deal Pipeline", { tone: "success", ms: 5000, action: { label: "Open", run: () => router.push(`/?deal=${body.dealId}`) } });
     } finally {
       mark(setBusy, e.id, false);
@@ -179,7 +217,6 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
       const body = await res.json();
       if (!res.ok) { toast(body.error ?? "Couldn't update", { tone: "error" }); return; }
       commit(body as EmailDealDTO);
-      router.refresh();
       if (next === "Dismissed") toast("Dismissed", { action: { label: "Undo", run: () => void setEmailStatus(body as EmailDealDTO, "New") } });
     } finally {
       mark(setBusy, e.id, false);
@@ -246,7 +283,8 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
       />
 
       {/* ── Toolbar: search + view tabs + Filters toggle; the filter panel collapses beneath it ── */}
-      <div className="z-30 border-b border-line bg-surface/90 px-4 py-3 backdrop-blur md:sticky md:top-0 md:px-8">
+      {/* solid, not backdrop-blurred: a blurred sticky bar over a scrolling list re-composites every frame */}
+      <div className="z-30 border-b border-line bg-surface px-4 py-3 md:sticky md:top-0 md:px-8">
         <div className="flex flex-wrap items-center gap-2 md:flex-nowrap">
           <label className="relative w-full sm:w-auto">
             <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
@@ -348,14 +386,26 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
 
       {/* keyed by view + filters so switching tabs or filters re-plays the quick card stagger */}
       <div key={listKey} className="flex-1 space-y-2.5 px-4 py-5 md:px-8 md:py-6">
-        {shown.map((e, i) => (
+        {visible.map((e, i) => (
           <EmailCard key={e.id} e={e} i={i} busy={busy.has(e.id)} leaving={leaving.has(e.id)} onOpen={() => setOpenId(e.id)} onPromote={() => promote(e)} onDismiss={() => setEmailStatus(e, "Dismissed")} onRestore={() => setEmailStatus(e, "New")} />
         ))}
         {shown.length === 0 && <Empty view={view} connected={connected} scanned={meta.totalScanned > 0} filtered={anyFilter} />}
-        {view === "all" && !anyFilter && meta.nonDealsTotal > meta.nonDealsShown && (
-          <p className="pt-1 text-center text-[11.5px] text-faint">
-            Showing every deal email and the latest {meta.nonDealsShown.toLocaleString("en-US")} of {meta.nonDealsTotal.toLocaleString("en-US")} non-deal emails (newsletters, notifications).
-          </p>
+        {shown.length > visible.length && (
+          <div className="flex justify-center pt-1">
+            <Button onClick={() => setRenderLimit((n) => n + RENDER_STEP)}>
+              Show more <span className="num text-faint">· {(shown.length - visible.length).toLocaleString("en-US")} more</span>
+            </Button>
+          </div>
+        )}
+        {view === "all" && shown.length <= visible.length && meta.nonDealsTotal > meta.nonDealsShown && (
+          <div className="flex flex-col items-center gap-2 pt-1">
+            <p className="text-center text-[11.5px] text-faint">
+              Showing every deal email and the latest {meta.nonDealsShown.toLocaleString("en-US")} of {meta.nonDealsTotal.toLocaleString("en-US")} non-deal emails (newsletters, notifications).
+            </p>
+            <Button onClick={loadMore} disabled={loadingMore}>
+              {loadingMore ? <RefreshCw size={13} className="animate-spin" /> : null} Load older emails
+            </Button>
+          </div>
         )}
       </div>
 
@@ -416,8 +466,8 @@ function EmailCard({ e, i, busy, leaving, onOpen, onPromote, onDismiss, onRestor
   return (
     <article
       onClick={onOpen}
-      className={cx("deal-card rise cursor-pointer rounded-xl border border-line bg-surface p-4 md:px-5", leaving && "leaving", muted && "bg-alabaster")}
-      style={{ "--i": Math.min(i, 10) + 2 } as React.CSSProperties}
+      className={cx("deal-card cursor-pointer rounded-xl border border-line bg-surface p-4 md:px-5", i < STAGGER_MAX && "rise", leaving && "leaving", muted && "bg-alabaster")}
+      style={i < STAGGER_MAX ? ({ "--i": Math.min(i, 10) + 2 } as React.CSSProperties) : undefined}
     >
       <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between md:gap-6">
         <div className="min-w-0 flex-1">
@@ -482,6 +532,18 @@ function Empty({ view, connected, scanned, filtered }: { view: View; connected: 
 function Preview({ e, busy, onClose, onPromote, onDismiss, onRestore }: { e: EmailDealDTO; busy: boolean; onClose: () => void; onPromote: () => void; onDismiss: () => void; onRestore: () => void }) {
   const [closing, setClosing] = useState(false);
   const close = useCallback(() => { setClosing(true); setTimeout(onClose, 260); }, [onClose]);
+  // The list payload leaves bodies out — fetch this one's full text when the drawer opens.
+  const [body, setBody] = useState<{ id: string; text: string | null } | null>(e.bodyText !== undefined ? { id: e.id, text: e.bodyText } : null);
+  useEffect(() => {
+    if (e.bodyText !== undefined) { setBody({ id: e.id, text: e.bodyText }); return; }
+    let live = true;
+    fetch(`/api/email-deals/${e.id}`)
+      .then((r) => (r.ok ? (r.json() as Promise<EmailDealDTO>) : null))
+      .then((full) => live && setBody({ id: e.id, text: full?.bodyText ?? null }))
+      .catch(() => live && setBody({ id: e.id, text: null }));
+    return () => { live = false; };
+  }, [e.id, e.bodyText]);
+  const bodyText = body?.id === e.id ? body.text : undefined;
   useEffect(() => {
     const k = (ev: KeyboardEvent) => ev.key === "Escape" && close();
     document.addEventListener("keydown", k);
@@ -554,8 +616,17 @@ function Preview({ e, busy, onClose, onPromote, onDismiss, onRestore }: { e: Ema
               )}
             </div>
             <div className="whitespace-pre-wrap break-words px-4 py-4 text-[13px] leading-[1.65] text-ink-2">
-              {e.bodyText ?? e.snippet ?? <span className="text-faint">No readable text in this email.</span>}
-              {!e.bodyText && e.snippet && <div className="mt-3 text-[11.5px] text-faint">Only a snippet is kept for non-deal emails.</div>}
+              {bodyText === undefined ? (
+                <>
+                  {e.snippet}
+                  <div className="mt-3 inline-flex items-center gap-1.5 text-[11.5px] text-faint"><RefreshCw size={11} className="animate-spin" /> Loading full email…</div>
+                </>
+              ) : (
+                <>
+                  {bodyText ?? e.snippet ?? <span className="text-faint">No readable text in this email.</span>}
+                  {!bodyText && e.snippet && <div className="mt-3 text-[11.5px] text-faint">Only a snippet is kept for non-deal emails.</div>}
+                </>
+              )}
             </div>
           </section>
 

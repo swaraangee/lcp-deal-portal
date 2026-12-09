@@ -1,14 +1,14 @@
 import { NextResponse } from "next/server";
 import { loadMandate } from "@/lib/mandate";
 import { prisma } from "@/lib/db";
-import { createDeal, dealInclude, findDuplicate, getDealDTO, toDTO } from "@/lib/deals";
+import { createDeal, findDuplicate, getDealDTO, listActiveDeals, toDTO } from "@/lib/deals";
 import { sanitize } from "@/lib/sanitize";
 import { currentUser } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const deals = await prisma.deal.findMany({ where: { movedToCimTracker: false }, include: dealInclude, orderBy: { dateAdded: "desc" } }) // legacy CIM ticks stay hidden;
+  const deals = await listActiveDeals();
   return NextResponse.json(deals.map(toDTO));
 }
 

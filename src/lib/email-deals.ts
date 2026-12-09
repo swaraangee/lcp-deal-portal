@@ -1,5 +1,5 @@
 /** Email Dealflow persistence: DTOs, list queries and Promote to Pipeline. Server-only. */
-import type { EmailDeal } from "@prisma/client";
+import type { EmailDeal, Prisma } from "@prisma/client";
 import { prisma } from "./db";
 import { createDeal, dedupeKey, findDuplicate, type DealInput } from "./deals";
 import { fingerprintTombstone, isTombstoned, messageTombstone } from "./cim-tracker";
@@ -15,7 +15,8 @@ export interface EmailDealDTO {
   senderEmail: string | null;
   receivedAt: string;
   snippet: string | null;
-  bodyText: string | null;
+  /** Full body — only on single-email responses (GET /api/email-deals/[id], PATCH, promote); undefined in list payloads. */
+  bodyText?: string | null;
   attachments: string[];
   isDeal: boolean;
   flagReason: string | null;
@@ -45,10 +46,19 @@ const arr = (s: string | null): string[] => {
   }
 };
 
-export function toEmailDTO(e: EmailDeal): EmailDealDTO {
+/** List columns: everything the cards and filters render — not the body or the parse blob (loaded when a card opens). */
+export const emailListSelect = {
+  id: true, subject: true, senderName: true, senderEmail: true, receivedAt: true, snippet: true, attachments: true,
+  isDeal: true, flagReason: true, extractedTitle: true, brokerFirm: true, sector: true, subVertical: true, geography: true,
+  revenue: true, ebitda: true, cashFlow: true, askingPrice: true, fitScore: true, fitRationale: true,
+  status: true, promotedDealId: true, actedBy: true, actedAt: true,
+} satisfies Prisma.EmailDealSelect;
+type EmailListRow = Prisma.EmailDealGetPayload<{ select: typeof emailListSelect }>;
+
+export function toEmailDTO(e: EmailListRow & { bodyText?: string | null }): EmailDealDTO {
   return {
     id: e.id, subject: e.subject, senderName: e.senderName, senderEmail: e.senderEmail, receivedAt: e.receivedAt.toISOString(),
-    snippet: e.snippet, bodyText: e.bodyText, attachments: arr(e.attachments), isDeal: e.isDeal, flagReason: e.flagReason,
+    snippet: e.snippet, ...(e.bodyText !== undefined ? { bodyText: e.bodyText } : {}), attachments: arr(e.attachments), isDeal: e.isDeal, flagReason: e.flagReason,
     extractedTitle: e.extractedTitle, brokerFirm: e.brokerFirm, sector: e.sector, subVertical: e.subVertical, geography: e.geography,
     revenue: e.revenue, ebitda: e.ebitda, cashFlow: e.cashFlow, askingPrice: e.askingPrice,
     fitScore: (e.fitScore as EmailDealDTO["fitScore"]) ?? "Low Fit", fitRationale: arr(e.fitRationale),
@@ -111,8 +121,8 @@ export async function promoteEmailDeal(id: string, author: string, force = false
   return { ok: true, dealId: deal.id };
 }
 
-/** Most recent non-deal emails sent to the client (deal emails and anything promoted / dismissed are always sent). */
-const NON_DEAL_LIMIT = 300;
+/** Non-deal emails (newsletters, notifications) are paged: the latest page on load, older pages via "Load more". */
+export const NON_DEAL_PAGE = 100;
 
 export interface EmailDealflowData {
   deals: EmailDealDTO[];
@@ -123,15 +133,35 @@ export interface EmailDealflowData {
   mailbox: string | null;
 }
 
-/** A fully scanned inbox can hold thousands of newsletters — send every deal, but only the latest non-deal mail. */
+/**
+ * A fully scanned inbox can hold thousands of newsletters — send every deal email (slim columns only), but just the
+ * latest page of non-deal mail.
+ */
 export async function loadEmailDealflow(): Promise<EmailDealflowData> {
   const [important, other, totalScanned, nonDealsTotal, status] = await Promise.all([
-    prisma.emailDeal.findMany({ where: { OR: [{ isDeal: true }, { status: { not: "New" } }] }, orderBy: { receivedAt: "desc" }, take: 5000 }),
-    prisma.emailDeal.findMany({ where: { isDeal: false, status: "New" }, orderBy: { receivedAt: "desc" }, take: NON_DEAL_LIMIT }),
+    prisma.emailDeal.findMany({ where: { OR: [{ isDeal: true }, { status: { not: "New" } }] }, select: emailListSelect, orderBy: { receivedAt: "desc" }, take: 5000 }),
+    prisma.emailDeal.findMany({ where: { isDeal: false, status: "New" }, select: emailListSelect, orderBy: { receivedAt: "desc" }, take: NON_DEAL_PAGE }),
     prisma.emailDeal.count(),
     prisma.emailDeal.count({ where: { isDeal: false, status: "New" } }),
     getScanStatus(),
   ]);
   const deals = [...important, ...other].sort((a, b) => +b.receivedAt - +a.receivedAt).map(toEmailDTO);
   return { deals, totalScanned, nonDealsShown: other.length, nonDealsTotal, status, mailbox: imapConfig()?.user ?? null };
+}
+
+/** The next page of non-deal emails received before `before` (keyset pagination on the receivedAt index). */
+export async function loadMoreNonDeals(before: Date): Promise<EmailDealDTO[]> {
+  const rows = await prisma.emailDeal.findMany({
+    where: { isDeal: false, status: "New", receivedAt: { lt: before } },
+    select: emailListSelect,
+    orderBy: { receivedAt: "desc" },
+    take: NON_DEAL_PAGE,
+  });
+  return rows.map(toEmailDTO);
+}
+
+/** One email with its full body — for the preview drawer. */
+export async function getEmailDTO(id: string): Promise<EmailDealDTO | null> {
+  const e = await prisma.emailDeal.findUnique({ where: { id }, select: { ...emailListSelect, bodyText: true } });
+  return e ? toEmailDTO(e) : null;
 }

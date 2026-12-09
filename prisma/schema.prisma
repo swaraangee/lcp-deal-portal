@@ -138,6 +138,8 @@ model Deal {
   @@index([origin, createdAt])
   @@index([dedupeKey])
   @@index([dateAdded])
+  @@index([createdAt])
+  @@index([status])
   @@index([fitBadge])
   @@index([assignedTo])
   @@index([movedToCimTracker])
@@ -219,6 +221,8 @@ model EmailDeal {
 
   @@index([status, isDeal, fitScore])
   @@index([receivedAt])
+  @@index([status, receivedAt])
+  @@index([isDeal, status, receivedAt])
 }
 
 model RefreshLog {

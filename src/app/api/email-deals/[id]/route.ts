@@ -1,9 +1,16 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { toEmailDTO } from "@/lib/email-deals";
+import { getEmailDTO, toEmailDTO } from "@/lib/email-deals";
 import { currentUser } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
+
+/** GET — one email with its full body (the list payload leaves bodies out). */
+export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const e = await getEmailDTO(id);
+  return e ? NextResponse.json(e) : NextResponse.json({ error: "Email not found" }, { status: 404 });
+}
 
 /** PATCH { status: "Dismissed" | "New" } — dismiss an email teaser, or restore it. (Promoting has its own route.) */
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {

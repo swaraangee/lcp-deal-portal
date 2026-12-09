@@ -1,5 +1,5 @@
 /** Deal persistence: scoring, dedupe, contact linking, drive time. Server-only. */
-import type { Deal, BrokerContact, Source, Prisma } from "@prisma/client";
+import type { Deal, BrokerContact, Prisma } from "@prisma/client";
 import { prisma } from "./db";
 import { classifySector, detectListingStatus, normalizeState, normalizeStatus, scoreDeal, type FitWeight } from "./criteria";
 import { computeDrive, type DriveResult } from "./geo";
@@ -188,7 +188,26 @@ export async function updateDeal(id: string, patch: DealInput, author = "Team me
   return updated as Deal;
 }
 
-type DealWithRels = Deal & { source: Pick<Source, "feedTier"> | null; contact: Pick<BrokerContact, "existingRelationship"> | null };
+/**
+ * Columns the pipeline list, drawer and DTO actually use. Deliberately leaves out rawText (the scraped listing /
+ * email text — by far the largest column), dedupeKey, listingKey and the legacy assignment fields, so the list
+ * query never ships those blobs to the client.
+ */
+export const dealSelect = {
+  id: true, title: true, summary: true, sector: true, subVertical: true,
+  sourceId: true, sourcePlatform: true, listingUrl: true,
+  revenue: true, ebitda: true, cashFlow: true, askingPrice: true,
+  address: true, city: true, state: true, zip: true, locationText: true, lat: true, lng: true,
+  driveMinutes: true, driveMiles: true, driveMethod: true, driveError: true,
+  brokerFirm: true, contactName: true, workPhone: true, directPhone: true, email: true, contactId: true,
+  listingStatus: true, movedToCimTracker: true, status: true, passReason: true, notes: true,
+  fitBadge: true, sizeFit: true, geoFit: true, sectorFit: true, fitReasons: true,
+  origin: true, dateAdded: true, updatedAt: true,
+  source: { select: { feedTier: true } },
+  contact: { select: { existingRelationship: true } },
+} satisfies Prisma.DealSelect;
+
+type DealWithRels = Prisma.DealGetPayload<{ select: typeof dealSelect }>;
 
 export function toDTO(d: DealWithRels): DealDTO {
   let reasons: string[] = [];
@@ -213,9 +232,12 @@ export function toDTO(d: DealWithRels): DealDTO {
   };
 }
 
-export const dealInclude = { source: { select: { feedTier: true } }, contact: { select: { existingRelationship: true } } } as const;
+/** Active pipeline (legacy "Moved to CIM Tracker" ticks stay hidden), newest first — slim columns only. */
+export function listActiveDeals() {
+  return prisma.deal.findMany({ where: { movedToCimTracker: false }, select: dealSelect, orderBy: { dateAdded: "desc" } });
+}
 
 export async function getDealDTO(id: string) {
-  const d = await prisma.deal.findUnique({ where: { id }, include: dealInclude });
+  const d = await prisma.deal.findUnique({ where: { id }, select: dealSelect });
   return d ? toDTO(d) : null;
 }

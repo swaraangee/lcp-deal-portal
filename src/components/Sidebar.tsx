@@ -18,11 +18,25 @@ const NAV = [
 ];
 
 /**
+ * Sidebar "N new" Email Dealflow badge: the email page dispatches this (detail = count) after promotes, dismisses and
+ * scans, so the badge updates in place instead of a full router.refresh() re-running the server layout + page queries.
+ */
+export const EMAIL_BADGE_EVENT = "lcp:email-badge";
+
+/**
  * Desktop: collapsible sidebar — the collapse / expand button sits at the top beside the logo; collapsed, it becomes a
  * 68px icon rail with hover tooltips. State persisted in localStorage. Mobile (< 768px): top bar + slide-over menu.
  */
-export function Sidebar({ user, activeSources, newEmailDeals }: { user: string; activeSources: number | null; newEmailDeals: number | null }) {
+export function Sidebar({ user, activeSources, newEmailDeals: serverEmailDeals }: { user: string; activeSources: number | null; newEmailDeals: number | null }) {
   const path = usePathname();
+  const [liveEmailDeals, setLiveEmailDeals] = useState<number | null>(null);
+  useEffect(() => setLiveEmailDeals(null), [serverEmailDeals]); // a fresh server value wins
+  useEffect(() => {
+    const on = (e: Event) => setLiveEmailDeals((e as CustomEvent<number>).detail);
+    window.addEventListener(EMAIL_BADGE_EVENT, on);
+    return () => window.removeEventListener(EMAIL_BADGE_EVENT, on);
+  }, []);
+  const newEmailDeals = liveEmailDeals ?? serverEmailDeals;
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [closing, setClosing] = useState(false);
@@ -77,7 +91,7 @@ export function Sidebar({ user, activeSources, newEmailDeals }: { user: string; 
   return (
     <>
       {/* ── Mobile top bar ── */}
-      <header className="reveal-side sticky top-0 z-40 flex h-14 items-center justify-between border-b border-line bg-surface/90 px-4 backdrop-blur md:hidden">
+      <header className="reveal-side sticky top-0 z-40 flex h-14 items-center justify-between border-b border-line bg-surface px-4 md:hidden">
         <Link href="/" className="flex items-center gap-2.5">
           <LogoMark />
           <Wordmark />
@@ -113,7 +127,7 @@ export function Sidebar({ user, activeSources, newEmailDeals }: { user: string; 
       {/* ── Desktop sidebar / icon rail ── */}
       <aside
         className={cx(
-          "reveal-side sticky top-0 hidden h-screen shrink-0 flex-col border-r border-line bg-surface/95 backdrop-blur transition-[width] duration-300 ease-spring md:flex",
+          "reveal-side sticky top-0 hidden h-screen shrink-0 flex-col border-r border-line bg-surface transition-[width] duration-300 ease-spring md:flex",
           collapsed ? "w-[68px] overflow-visible" : "w-[264px] overflow-hidden",
         )}
       >

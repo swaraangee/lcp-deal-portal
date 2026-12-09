@@ -83,7 +83,7 @@ export function SourceDirectory({ initial, lastRefreshed }: { initial: Directory
         }
       />
 
-      <div className="rise z-20 flex flex-wrap items-center gap-2 border-b border-line bg-surface/90 px-4 py-3 backdrop-blur md:sticky md:top-0 md:px-8">
+      <div className="rise z-20 flex flex-wrap items-center gap-2 border-b border-line bg-surface px-4 py-3 md:sticky md:top-0 md:px-8">
         <div className="relative w-full sm:w-auto">
           <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search firms, websites, notes…" className="h-8 w-full rounded-md border border-line bg-surface pl-8 pr-7 text-[12px] outline-none transition-colors placeholder:text-faint focus:border-accent sm:w-[260px]" />
@@ -110,7 +110,7 @@ export function SourceDirectory({ initial, lastRefreshed }: { initial: Directory
         {/* Phones: cards with the switch in reach */}
         <div className="space-y-2.5 md:hidden">
           {shown.map((r, i) => (
-            <article key={r.id} className={cx("deal-card rise rounded-xl border border-line bg-surface p-3.5", !r.active && "bg-alabaster")} style={{ "--i": Math.min(i, 10) + 3 } as React.CSSProperties}>
+            <article key={r.id} className={cx("deal-card rounded-xl border border-line bg-surface p-3.5", i < 15 && "rise", !r.active && "bg-alabaster")} style={i < 15 ? ({ "--i": Math.min(i, 10) + 3 } as React.CSSProperties) : undefined}>
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className={cx("text-[14px] font-medium", r.active ? "text-ink" : "text-ink-2")}>{r.name}</div>
@@ -152,7 +152,7 @@ export function SourceDirectory({ initial, lastRefreshed }: { initial: Directory
             </thead>
             <tbody>
               {shown.map((r, i) => (
-                <tr key={r.id} className={cx("deal-row rise group border-b border-line-2 align-top last:border-b-0 hover:bg-alabaster", !r.active && "text-muted")} style={{ "--i": Math.min(i, 12) + 3 } as React.CSSProperties}>
+                <tr key={r.id} className={cx("deal-row group border-b border-line-2 align-top last:border-b-0 hover:bg-alabaster", i < 15 && "rise", !r.active && "text-muted")} style={i < 15 ? ({ "--i": Math.min(i, 12) + 3 } as React.CSSProperties) : undefined}>
                   <td className="sticky left-0 z-[1] bg-surface px-4 py-3.5 shadow-[1px_0_0_var(--color-line-2)] transition-colors group-hover:bg-alabaster">
                     <div className={cx("text-[13px] font-medium", r.active ? "text-ink" : "text-ink-2")}>{r.name}</div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-faint">

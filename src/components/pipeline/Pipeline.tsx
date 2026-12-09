@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Check, ChevronDown, ClipboardPaste, MapPin, SlidersHorizontal, Search, X } from "lucide-react";
 import type { DealDTO } from "@/lib/types";
 import { CIM_STATUS, CORE_STATES, EBITDA_MAX, EBITDA_MIN, ebitdaMargin, FEED_TIERS, LISTING_STATUSES, MARGIN_TARGET, SPOKEN_FOR, type Taxonomy, STATUSES, withinRadius } from "@/lib/criteria";
@@ -36,6 +36,10 @@ type SortKey = "fit" | "date" | "revenue" | "ebitda" | "asking" | "drive" | "sta
 const FIT_RANK: Record<string, number> = { "Strong Fit": 0, "Partial Fit": 1, "Out of Box": 2 };
 const DATE_LABEL: Record<DateRange, string> = { today: "Today", "7d": "Last 7 Days", "30d": "Last 30 Days", quarter: "This Quarter", all: "All Time", custom: "Custom Range" };
 const LEAVE_MS = 380;
+/** Rows rendered per batch — the rest arrive with "Show more" so a long pipeline never mounts hundreds of rows at once. */
+const RENDER_STEP = 150;
+/** Only the first rows / cards get the staggered entrance; later ones render instantly (no queued CSS animations). */
+const STAGGER_MAX = 15;
 
 export function Pipeline(props: {
   initialDeals: DealDTO[];
@@ -59,6 +63,9 @@ export function Pipeline(props: {
   const [leaving, setLeaving] = useState<Set<string>>(new Set());
 
   const [q, setQ] = useState(props.initialQuery);
+  // Filtering runs on the deferred value, so keystrokes never wait on re-filtering the whole pipeline
+  const dq = useDeferredValue(q);
+  const [renderLimit, setRenderLimit] = useState(RENDER_STEP);
   const [date, setDate] = useState<DateRange>("all");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -124,8 +131,8 @@ export function Pipeline(props: {
     ];
   }, [deals]);
 
-  const statusOptions: Option[] = STATUSES.map((s) => ({ value: s, label: s, count: deals.filter((d) => d.status === s).length }));
-  const listingOptions: Option[] = LISTING_STATUSES.map((s) => ({ value: s, label: s, count: deals.filter((d) => d.listingStatus === s).length }));
+  const statusOptions: Option[] = useMemo(() => STATUSES.map((s) => ({ value: s, label: s, count: deals.filter((d) => d.status === s).length })), [deals]);
+  const listingOptions: Option[] = useMemo(() => LISTING_STATUSES.map((s) => ({ value: s, label: s, count: deals.filter((d) => d.listingStatus === s).length })), [deals]);
 
   // ── Filtering ────────────────────────────────────────────────────────────
   const dateFiltered = useMemo(() => {
@@ -148,7 +155,7 @@ export function Pipeline(props: {
   }, [deals, date, from, to]);
 
   const filtered = useMemo(() => {
-    const needle = q.trim().toLowerCase();
+    const needle = dq.trim().toLowerCase();
     return dateFiltered.filter((d) => {
       if (fitView === "priority" && d.fitBadge === "Out of Box") return false;
       if (fitView === "strong" && d.fitBadge !== "Strong Fit") return false;
@@ -172,7 +179,7 @@ export function Pipeline(props: {
       }
       return true;
     });
-  }, [dateFiltered, q, fitView, firms, sectors, srcSel, statuses, tEbitda, tMargin, t60, tRadius, tOutside, tStates, hideSpoken, listingSel, drive]);
+  }, [dateFiltered, dq, fitView, firms, sectors, srcSel, statuses, tEbitda, tMargin, t60, tRadius, tOutside, tStates, hideSpoken, listingSel, drive]);
 
   const sorted = useMemo(() => {
     const val = (d: DealDTO): number | null => {
@@ -196,6 +203,10 @@ export function Pipeline(props: {
       return +new Date(b.dateAdded) - +new Date(a.dateAdded);
     });
   }, [filtered, sort, drive]);
+
+  // back to the first batch whenever the result set changes shape (not on background reloads)
+  useEffect(() => setRenderLimit(RENDER_STEP), [dq, date, from, to, firms, sectors, srcSel, statuses, fitView, tEbitda, tMargin, t60, tRadius, tOutside, tStates, hideSpoken, listingSel, sort]);
+  const visibleRows = sorted.length > renderLimit ? sorted.slice(0, renderLimit) : sorted;
 
   const stats = useMemo(() => {
     const visible = sorted.filter((d) => !leaving.has(d.id));
@@ -335,7 +346,8 @@ export function Pipeline(props: {
       </div>
 
       {/* ── Toolbar: search + Filters toggle; the full filter panel collapses beneath it ── */}
-      <div className="rise z-30 border-b border-line bg-surface/90 px-4 py-3 backdrop-blur md:sticky md:top-0 md:px-8" style={{ "--i": 3 } as React.CSSProperties}>
+      {/* solid, not backdrop-blurred: a blurred sticky bar over the scrolling table re-composites every frame */}
+      <div className="rise z-30 border-b border-line bg-surface px-4 py-3 md:sticky md:top-0 md:px-8" style={{ "--i": 3 } as React.CSSProperties}>
         <div className="flex flex-wrap items-center gap-2 md:flex-nowrap">
           <div className="relative w-full sm:w-auto">
             <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
@@ -433,7 +445,7 @@ export function Pipeline(props: {
         {/* Mobile: cards — Date Added · Fit, then deal info, then status */}
         {/* keyed by fit view: switching it re-plays the quick row stagger */}
         <div key={`m|${fitView}`} className="space-y-3 md:hidden">
-          {sorted.map((d, i) => (
+          {visibleRows.map((d, i) => (
             <DealCard key={d.id} i={i} d={d} drive={drive(d)} customOrigin={origin.isCustom} leaving={leaving.has(d.id)} onOpen={() => setOpenId(d.id)} onStatus={(s) => setStatus(d, s)} />
           ))}
         </div>
@@ -463,7 +475,7 @@ export function Pipeline(props: {
               </tr>
             </thead>
             <tbody key={`t|${fitView}`}>
-              {sorted.map((d, i) => (
+              {visibleRows.map((d, i) => (
                 <DealRow key={d.id} i={i} d={d} drive={drive(d)} customOrigin={origin.isCustom} selected={d.id === openId} leaving={leaving.has(d.id)} onOpen={() => setOpenId(d.id)} onStatus={(s) => setStatus(d, s)} />
               ))}
             </tbody>
@@ -473,6 +485,14 @@ export function Pipeline(props: {
         {sorted.length === 0 && (
           <div className="rounded-xl border border-line bg-surface md:hidden">
             <Empty hidden={stats.hidden} fitView={fitView} onReset={clearAll} />
+          </div>
+        )}
+
+        {sorted.length > visibleRows.length && (
+          <div className="mt-3 flex justify-center">
+            <Button onClick={() => setRenderLimit((n) => n + RENDER_STEP)}>
+              Show more <span className="num text-faint">· {sorted.length - visibleRows.length} more</span>
+            </Button>
           </div>
         )}
 
@@ -637,8 +657,8 @@ function DealRow({ d, i, drive, customOrigin, selected, leaving, onOpen, onStatu
     <tr
       onClick={onOpen}
       data-selected={selected}
-      className={cx("deal-row rise group cursor-pointer border-b border-line-2 align-top last:border-b-0", selected ? "bg-accent-soft" : "hover:bg-alabaster", leaving && "leaving", out && "text-muted")}
-      style={{ "--i": Math.min(i, 12) + 5 } as React.CSSProperties}
+      className={cx("deal-row group cursor-pointer border-b border-line-2 align-top last:border-b-0", i < STAGGER_MAX && "rise", selected ? "bg-accent-soft" : "hover:bg-alabaster", leaving && "leaving", out && "text-muted")}
+      style={i < STAGGER_MAX ? ({ "--i": Math.min(i, 12) + 5 } as React.CSSProperties) : undefined}
     >
       <td className="px-4 py-4">
         <Added iso={d.dateAdded} />
@@ -672,7 +692,7 @@ function DealRow({ d, i, drive, customOrigin, selected, leaving, onOpen, onStatu
 function DealCard({ d, i, drive, customOrigin, leaving, onOpen, onStatus }: { d: DealDTO; i: number; drive: DriveView; customOrigin: boolean; leaving: boolean; onOpen: () => void; onStatus: (s: string) => void }) {
   const stop = (e: React.SyntheticEvent) => e.stopPropagation();
   return (
-    <article onClick={onOpen} className={cx("deal-card rise cursor-pointer rounded-xl border border-line bg-surface p-4", leaving && "leaving")} style={{ "--i": Math.min(i, 10) + 5 } as React.CSSProperties}>
+    <article onClick={onOpen} className={cx("deal-card cursor-pointer rounded-xl border border-line bg-surface p-4", i < STAGGER_MAX && "rise", leaving && "leaving")} style={i < STAGGER_MAX ? ({ "--i": Math.min(i, 10) + 5 } as React.CSSProperties) : undefined}>
       <div className="flex items-start justify-between gap-3">
         <div>
           <Added iso={d.dateAdded} />
