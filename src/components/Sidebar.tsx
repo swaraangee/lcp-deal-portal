@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { BriefcaseBusiness, ChevronsLeft, ChevronsRight, KeyRound, LogOut, ScrollText, UsersRound } from "lucide-react";
+import { BriefcaseBusiness, ChevronsLeft, ChevronsRight, KeyRound, LogOut, Menu, ScrollText, UsersRound, X } from "lucide-react";
 import { cx } from "@/lib/format";
 
 const NAV = [
@@ -13,9 +13,12 @@ const NAV = [
   { href: "/logs", label: "Refresh Logs", icon: ScrollText },
 ];
 
+/** Desktop: collapsible rail (state persisted in localStorage). Mobile (< 768px): top bar + slide-over menu. */
 export function Sidebar({ user }: { user: string }) {
   const path = usePathname();
   const [collapsed, setCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [closing, setClosing] = useState(false);
 
   useEffect(() => {
     try {
@@ -24,6 +27,7 @@ export function Sidebar({ user }: { user: string }) {
       /* storage unavailable */
     }
   }, []);
+
   const toggle = () => {
     setCollapsed((c) => {
       try {
@@ -35,66 +39,153 @@ export function Sidebar({ user }: { user: string }) {
     });
   };
 
+  const closeMobile = () => {
+    setClosing(true);
+    setTimeout(() => {
+      setMobileOpen(false);
+      setClosing(false);
+    }, 240);
+  };
+
+  // close the slide-over after navigating
+  useEffect(() => {
+    setMobileOpen(false);
+    setClosing(false);
+  }, [path]);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const k = (e: KeyboardEvent) => e.key === "Escape" && closeMobile();
+    document.addEventListener("keydown", k);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", k);
+      document.body.style.overflow = prev;
+    };
+  }, [mobileOpen]);
+
   if (path === "/login") return null;
 
   return (
-    <aside className={cx("sticky top-0 flex h-screen shrink-0 flex-col border-r border-line bg-white transition-[width] duration-200", collapsed ? "w-[60px]" : "w-[236px]")}>
-      <div className={cx("flex h-16 items-center border-b border-line", collapsed ? "justify-center px-0" : "gap-2.5 px-5")}>
-        <LogoMark />
-        {!collapsed && (
-          <div className="leading-tight">
-            <div className="font-serif text-[17px] font-medium tracking-tight text-ink">Legacy</div>
-            <div className="text-[10px] font-medium uppercase tracking-[0.16em] text-muted">Capital Partners</div>
-          </div>
-        )}
-      </div>
+    <>
+      {/* ── Mobile top bar ── */}
+      <header className="sticky top-0 z-40 flex h-14 items-center justify-between border-b border-line bg-white/90 px-4 backdrop-blur md:hidden">
+        <Link href="/" className="flex items-center gap-2.5">
+          <LogoMark />
+          <Wordmark />
+        </Link>
+        <button onClick={() => setMobileOpen(true)} className="press rounded-md p-2 text-ink-2 hover:bg-line-2" aria-label="Open menu" aria-expanded={mobileOpen}>
+          <Menu size={20} />
+        </button>
+      </header>
 
-      <nav className="flex-1 space-y-0.5 p-2.5">
-        {NAV.map(({ href, label, icon: Icon }) => {
-          const active = href === "/" ? path === "/" : path.startsWith(href);
-          return (
-            <Link
-              key={href}
-              href={href}
-              title={collapsed ? label : undefined}
-              className={cx(
-                "group relative flex items-center gap-2.5 rounded-md py-2 text-[13px] transition-colors",
-                collapsed ? "justify-center px-0" : "px-3",
-                active ? "bg-gold-soft font-medium text-ink" : "text-ink-2 hover:bg-line-2 hover:text-ink",
-              )}
-            >
-              {active && <span className="absolute inset-y-1.5 left-0 w-[2px] rounded-full bg-gold" />}
-              <Icon size={16} strokeWidth={1.75} className={active ? "text-gold-deep" : "text-muted group-hover:text-ink-2"} />
-              {!collapsed && <span className="truncate">{label}</span>}
-            </Link>
-          );
-        })}
-      </nav>
-
-      {!collapsed && (
-        <div className="mx-3 mb-3 rounded-md border border-line bg-alabaster p-3 text-[11px] leading-[1.45] text-muted">
-          <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-gold-deep">2026 Mandate</div>
-          <div className="num">$1M–$15M EBITDA · 10%+ margin</div>
-          <div>NY · NJ · CT · PA · MA</div>
-          <div className="num">≤120 min or 60 mi of Great Neck</div>
-          <div>Healthcare · Prof. Services · Home Services · T&amp;L</div>
+      {mobileOpen && (
+        <div className="fixed inset-0 z-[60] md:hidden" role="dialog" aria-modal="true" aria-label="Navigation">
+          <div className={cx("absolute inset-0 bg-ink/25 backdrop-blur-[2px]", closing ? "fade-out" : "fade-in")} onClick={closeMobile} />
+          <aside className={cx("absolute inset-y-0 left-0 flex w-[min(84vw,300px)] flex-col bg-white shadow-[0_24px_64px_-16px_rgba(15,23,42,0.45)] transition-transform duration-[240ms] ease-spring", closing ? "-translate-x-full" : "nav-in")}>
+            <div className="flex h-14 items-center justify-between border-b border-line px-4">
+              <div className="flex items-center gap-2.5">
+                <LogoMark />
+                <Wordmark />
+              </div>
+              <button onClick={closeMobile} className="rounded-md p-2 text-muted hover:bg-line-2 hover:text-ink" aria-label="Close menu">
+                <X size={18} />
+              </button>
+            </div>
+            <NavLinks path={path} collapsed={false} large />
+            <Mandate />
+            <SignOut user={user} collapsed={false} />
+          </aside>
         </div>
       )}
-      <form action="/api/auth/logout" method="post" className={cx("flex items-center border-t border-line", collapsed ? "justify-center py-2" : "justify-between px-4 py-2.5")}>
-        {!collapsed && (
-          <div className="min-w-0 leading-tight">
-            <div className="text-[10px] uppercase tracking-[0.12em] text-faint">Signed in</div>
-            <div className="truncate text-[12.5px] font-medium text-ink">{user}</div>
+
+      {/* ── Desktop rail ── */}
+      <aside className={cx("sticky top-0 hidden h-screen shrink-0 flex-col overflow-hidden border-r border-line bg-white/95 backdrop-blur transition-[width] duration-300 ease-spring md:flex", collapsed ? "w-[64px]" : "w-[240px]")}>
+        <div className={cx("flex h-16 shrink-0 items-center border-b border-line transition-[padding] duration-300 ease-spring", collapsed ? "px-[19px]" : "gap-2.5 px-5")}>
+          <LogoMark />
+          <div className={cx("whitespace-nowrap transition-opacity duration-200", collapsed ? "pointer-events-none opacity-0" : "opacity-100")}>
+            <Wordmark />
           </div>
-        )}
-        <button type="submit" title="Sign out" className="rounded p-1.5 text-muted hover:bg-line-2 hover:text-ink" aria-label="Sign out">
-          <LogOut size={15} />
+        </div>
+
+        <NavLinks path={path} collapsed={collapsed} />
+
+        {!collapsed && <Mandate />}
+        <SignOut user={user} collapsed={collapsed} />
+        <button
+          onClick={toggle}
+          className="flex h-10 shrink-0 items-center justify-center gap-2 border-t border-line text-[12px] text-muted transition-colors hover:bg-alabaster hover:text-ink"
+          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+        >
+          {collapsed ? <ChevronsRight size={15} /> : <><ChevronsLeft size={15} /> Collapse</>}
         </button>
-      </form>
-      <button onClick={toggle} className="flex h-10 items-center justify-center gap-2 border-t border-line text-[12px] text-muted hover:text-ink" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}>
-        {collapsed ? <ChevronsRight size={15} /> : <><ChevronsLeft size={15} /> Collapse</>}
+      </aside>
+    </>
+  );
+}
+
+function NavLinks({ path, collapsed, large }: { path: string; collapsed: boolean; large?: boolean }) {
+  return (
+    <nav className="flex-1 space-y-0.5 p-2.5">
+      {NAV.map(({ href, label, icon: Icon }) => {
+        const active = href === "/" ? path === "/" : path.startsWith(href);
+        return (
+          <Link
+            key={href}
+            href={href}
+            title={collapsed ? label : undefined}
+            className={cx(
+              "group relative flex items-center gap-2.5 overflow-hidden whitespace-nowrap rounded-md transition-colors duration-200",
+              large ? "px-3 py-3 text-[14px]" : "px-[13px] py-2 text-[13px]",
+              active ? "bg-gold-soft font-medium text-ink" : "text-ink-2 hover:bg-line-2 hover:text-ink",
+            )}
+          >
+            <span className={cx("absolute inset-y-1.5 left-0 w-[2px] rounded-full bg-gold transition-transform duration-300 ease-spring", active ? "scale-y-100" : "scale-y-0")} />
+            <Icon size={16} strokeWidth={1.75} className={cx("shrink-0", active ? "text-gold-deep" : "text-muted group-hover:text-ink-2")} />
+            <span className={cx("truncate transition-opacity duration-200", collapsed ? "opacity-0" : "opacity-100")}>{label}</span>
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}
+
+function Mandate() {
+  return (
+    <div className="fade-in mx-3 mb-3 rounded-md border border-line bg-alabaster p-3 text-[11px] leading-[1.45] text-muted">
+      <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-gold-deep">2026 Mandate</div>
+      <div className="num">$1M–$15M EBITDA · 10%+ margin</div>
+      <div>NY · NJ · CT · PA · MA</div>
+      <div className="num">≤120 min or 60 mi of Great Neck</div>
+      <div>Healthcare · Prof. Services · Home Services · T&amp;L</div>
+    </div>
+  );
+}
+
+function SignOut({ user, collapsed }: { user: string; collapsed: boolean }) {
+  return (
+    <form action="/api/auth/logout" method="post" className={cx("flex shrink-0 items-center border-t border-line", collapsed ? "justify-center py-2" : "justify-between gap-2 px-4 py-2.5")}>
+      {!collapsed && (
+        <div className="min-w-0 leading-tight">
+          <div className="text-[10px] uppercase tracking-[0.12em] text-faint">Signed in</div>
+          <div className="truncate text-[12.5px] font-medium text-ink" title={user}>{user}</div>
+        </div>
+      )}
+      <button type="submit" title="Sign out" className="rounded p-1.5 text-muted hover:bg-line-2 hover:text-ink" aria-label="Sign out">
+        <LogOut size={15} />
       </button>
-    </aside>
+    </form>
+  );
+}
+
+function Wordmark() {
+  return (
+    <div className="leading-tight">
+      <div className="font-serif text-[17px] font-medium tracking-tight text-ink">Legacy</div>
+      <div className="text-[10px] font-medium uppercase tracking-[0.16em] text-muted">Capital Partners</div>
+    </div>
   );
 }
 

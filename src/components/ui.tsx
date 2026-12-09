@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, Copy, Search, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Check, ChevronDown, CircleAlert, CircleCheck, Copy, Search, X } from "lucide-react";
 import { cx } from "@/lib/format";
 
 export function FitBadge({ fit, size = "sm" }: { fit: string; size?: "sm" | "md" }) {
@@ -171,13 +171,119 @@ export function Toggle({ on, onChange, children }: { on: boolean; onChange: (v: 
 
 export function PageHeader({ title, subtitle, right }: { title: string; subtitle?: React.ReactNode; right?: React.ReactNode }) {
   return (
-    <header className="flex items-end justify-between gap-4 border-b border-line bg-white px-7 pb-4 pt-5">
-      <div>
-        <h1 className="font-serif text-[26px] font-medium leading-tight tracking-tight text-ink">{title}</h1>
-        {subtitle && <div className="mt-0.5 text-[12px] text-muted">{subtitle}</div>}
+    <header className="flex flex-col gap-3 border-b border-line bg-white px-4 pb-4 pt-5 md:flex-row md:items-end md:justify-between md:gap-4 md:px-8 md:pt-6">
+      <div className="min-w-0">
+        <h1 className="font-serif text-[23px] font-medium leading-tight tracking-tight text-ink md:text-[27px]">{title}</h1>
+        {subtitle && <div className="mt-1 text-[12px] leading-[1.5] text-muted">{subtitle}</div>}
       </div>
-      {right && <div className="flex items-center gap-2">{right}</div>}
+      {right && <div className="flex flex-wrap items-center gap-2">{right}</div>}
     </header>
+  );
+}
+
+/** Segmented control whose active pill glides between options. */
+export function Segmented<T extends string>({ value, onChange, options, className }: { value: T; onChange: (v: T) => void; options: [T, React.ReactNode][]; className?: string }) {
+  const wrap = useRef<HTMLDivElement>(null);
+  const [pill, setPill] = useState<{ left: number; width: number } | null>(null);
+  useLayoutEffect(() => {
+    const measure = () => {
+      const el = wrap.current?.querySelector<HTMLButtonElement>(`[data-v="${CSS.escape(value)}"]`);
+      if (el) setPill({ left: el.offsetLeft, width: el.offsetWidth });
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    if (wrap.current) ro.observe(wrap.current);
+    return () => ro.disconnect();
+  }, [value, options.length]);
+  return (
+    <div ref={wrap} role="tablist" className={cx("relative flex h-8 shrink-0 items-center rounded-md border border-line bg-alabaster p-0.5 text-[12px]", className)}>
+      {pill && <span aria-hidden className="ease-spring absolute bottom-0.5 top-0.5 rounded bg-white shadow-[0_0_0_1px_#E2E8F0,0_1px_2px_rgba(15,23,42,0.06)] transition-[left,width] duration-300" style={{ left: pill.left, width: pill.width }} />}
+      {options.map(([v, l]) => (
+        <button key={v} data-v={v} role="tab" aria-selected={value === v} onClick={() => onChange(v)} className={cx("relative z-10 h-full whitespace-nowrap rounded px-2.5 transition-colors duration-200", value === v ? "font-medium text-ink" : "text-muted hover:text-ink")}>
+          {l}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Round "Moved to CIM Tracker" tick with a pop + drawn checkmark. */
+export function CimCheck({ checked, onChange, size = 18, label = "Moved to CIM Tracker" }: { checked: boolean; onChange: (v: boolean) => void; size?: number; label?: string }) {
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={checked}
+      aria-label={label}
+      title={checked ? `${label} — click to move back to the active pipeline` : `Mark as ${label.toLowerCase()}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        onChange(!checked);
+      }}
+      className={cx(
+        "inline-flex shrink-0 items-center justify-center rounded-full border transition-colors duration-200",
+        checked ? "check-pop border-gold bg-gold text-white" : "border-[#cbd5e1] bg-white text-transparent hover:border-gold hover:bg-gold-soft",
+      )}
+      style={{ width: size, height: size }}
+    >
+      <svg viewBox="0 0 16 16" width={size * 0.62} height={size * 0.62} fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <path d="M3.5 8.5l3 3 6-7" className={checked ? "check-draw" : undefined} />
+      </svg>
+    </button>
+  );
+}
+
+// ── Toasts ──────────────────────────────────────────────────────────────────
+type ToastTone = "default" | "success" | "error";
+interface ToastMsg {
+  id: number;
+  text: string;
+  tone: ToastTone;
+  action?: { label: string; run: () => void };
+}
+let toastSeq = 0;
+
+/** Fire-and-forget notification; rendered by <Toaster /> in the root layout. */
+export function toast(text: string, opts: { tone?: ToastTone; action?: ToastMsg["action"]; ms?: number } = {}) {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent("lcp-toast", { detail: { id: ++toastSeq, text, tone: opts.tone ?? "default", action: opts.action, ms: opts.ms ?? 3200 } }));
+}
+
+export function Toaster() {
+  const [items, setItems] = useState<(ToastMsg & { leaving?: boolean })[]>([]);
+  useEffect(() => {
+    const dismiss = (id: number) => {
+      setItems((xs) => xs.map((x) => (x.id === id ? { ...x, leaving: true } : x)));
+      setTimeout(() => setItems((xs) => xs.filter((x) => x.id !== id)), 220);
+    };
+    const on = (e: Event) => {
+      const t = (e as CustomEvent<ToastMsg & { ms: number }>).detail;
+      setItems((xs) => [...xs.slice(-2), t]);
+      setTimeout(() => dismiss(t.id), t.ms);
+    };
+    window.addEventListener("lcp-toast", on);
+    return () => window.removeEventListener("lcp-toast", on);
+  }, []);
+  return (
+    <div aria-live="polite" className="pointer-events-none fixed bottom-4 left-1/2 z-[70] flex w-[min(92vw,380px)] -translate-x-1/2 flex-col gap-2 md:left-auto md:right-5 md:translate-x-0">
+      {items.map((t) => (
+        <div key={t.id} className={cx("pointer-events-auto flex items-center gap-2.5 rounded-lg border border-ink/10 bg-ink px-3.5 py-2.5 text-[12.5px] text-white shadow-[0_16px_40px_-16px_rgba(15,23,42,0.6)]", t.leaving ? "fade-out" : "toast-in")}>
+          {t.tone === "success" ? <CircleCheck size={15} className="shrink-0 text-gold" /> : t.tone === "error" ? <CircleAlert size={15} className="shrink-0 text-[#fca5a5]" /> : null}
+          <span className="flex-1">{t.text}</span>
+          {t.action && (
+            <button
+              onClick={() => {
+                t.action!.run();
+                setItems((xs) => xs.filter((x) => x.id !== t.id));
+              }}
+              className="shrink-0 rounded px-1.5 py-0.5 text-[12px] font-medium text-gold hover:bg-white/10"
+            >
+              {t.action.label}
+            </button>
+          )}
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -188,7 +294,7 @@ export function Button({ children, variant = "secondary", className, ...rest }: 
     ghost: "bg-transparent border-transparent text-ink-2 hover:bg-line-2",
   } as const;
   return (
-    <button {...rest} className={cx("inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-[12px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60", v[variant], className)}>
+    <button {...rest} className={cx("press inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-[12px] font-medium transition-[colors,transform] disabled:cursor-not-allowed disabled:opacity-60", v[variant], className)}>
       {children}
     </button>
   );

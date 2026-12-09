@@ -7,12 +7,11 @@ export const dynamic = "force-dynamic";
 
 export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
-  const [deals, sources, meta, contacts, team, user] = await Promise.all([
+  const [deals, sources, meta, contacts, user] = await Promise.all([
     prisma.deal.findMany({ include: dealInclude, orderBy: { dateAdded: "desc" } }),
     prisma.source.findMany({ select: { id: true, name: true, feedTier: true, fitTier: true, isGated: true, url: true }, orderBy: { name: "asc" } }),
     prisma.appMeta.findUnique({ where: { key: "lastRefreshed" } }),
     prisma.brokerContact.findMany({ select: { id: true, name: true, firm: true, existingRelationship: true }, orderBy: { name: "asc" } }),
-    prisma.teamMember.findMany({ where: { active: true }, select: { id: true, name: true, timezone: true }, orderBy: { name: "asc" } }),
     currentUser(),
   ]);
   return (
@@ -25,7 +24,6 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
       initialImportSource={sp.import ?? null}
       initialOpenId={sp.deal ?? null}
       currentUser={user}
-      team={team}
     />
   );
 }

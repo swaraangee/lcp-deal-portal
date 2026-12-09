@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { authMode, isValidSession, SESSION_COOKIE } from "@/lib/auth";
+import { authMode, SESSION_COOKIE, sessionEmail } from "@/lib/auth";
 
 /** Paths reachable without a session. /api/cron validates CRON_SECRET itself. */
 const PUBLIC = [/^\/login\/?$/, /^\/api\/auth\//, /^\/api\/cron\//];
@@ -17,7 +17,7 @@ export async function middleware(req: NextRequest) {
     return NextResponse.redirect(new URL("/login?error=config", req.url));
   }
 
-  if (await isValidSession(req.cookies.get(SESSION_COOKIE)?.value)) return NextResponse.next();
+  if (await sessionEmail(req.cookies.get(SESSION_COOKIE)?.value)) return NextResponse.next();
 
   if (isApi) return NextResponse.json({ error: "Sign in required" }, { status: 401 });
   const login = new URL("/login", req.url);

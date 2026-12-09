@@ -60,9 +60,6 @@ td,
     opacity: 1;
   }
 }
-.drawer-in {
-  animation: drawer-in 180ms ease-out;
-}
 @keyframes fade-in {
   from {
     opacity: 0;
@@ -78,4 +75,174 @@ td,
 :focus-visible {
   outline: 2px solid var(--color-gold);
   outline-offset: 1px;
+}
+
+/* ── Motion system ─────────────────────────────────────────────────────────── */
+:root {
+  --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Staggered fade-and-rise; set --i on each element for its place in the sequence */
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.rise {
+  animation: rise 520ms var(--ease-spring) backwards; /* not "both": a held end-state would block hover lift / exit transitions */
+  animation-delay: calc(var(--i, 0) * 45ms);
+}
+
+/* Deal drawer: slides in from the right on desktop, up from the bottom on phones */
+.drawer-in {
+  animation: drawer-in 420ms var(--ease-spring);
+}
+.drawer-out {
+  animation: drawer-out 260ms var(--ease-spring) forwards;
+}
+@keyframes drawer-out {
+  to {
+    transform: translateX(32px);
+    opacity: 0;
+  }
+}
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+@keyframes sheet-out {
+  to {
+    transform: translateY(100%);
+  }
+}
+@media (max-width: 767px) {
+  .drawer-in {
+    animation: sheet-in 460ms var(--ease-spring);
+  }
+  .drawer-out {
+    animation: sheet-out 280ms var(--ease-spring) forwards;
+  }
+}
+.fade-out {
+  animation: fade-in 220ms ease-in reverse forwards;
+}
+
+/* Mobile navigation slide-over */
+@keyframes nav-in {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+.nav-in {
+  animation: nav-in 380ms var(--ease-spring);
+}
+
+.ease-spring {
+  transition-timing-function: var(--ease-spring);
+}
+
+/* Pipeline row hover: gold accent on the leading edge + soft lift */
+.deal-row > td:first-child {
+  box-shadow: inset 2px 0 0 transparent;
+  transition: box-shadow 200ms var(--ease-spring);
+}
+.deal-row:hover > td:first-child,
+.deal-row[data-selected="true"] > td:first-child {
+  box-shadow: inset 2px 0 0 var(--color-gold);
+}
+.deal-row {
+  transition: background-color 160ms ease, box-shadow 200ms var(--ease-spring), opacity 380ms var(--ease-spring), transform 380ms var(--ease-spring);
+}
+.deal-row:hover {
+  box-shadow: 0 6px 18px -14px rgba(15, 23, 42, 0.35);
+}
+/* Row leaving the view after being ticked "Moved to CIM Tracker" */
+.deal-row.leaving,
+.deal-card.leaving {
+  opacity: 0;
+  transform: translateX(14px);
+  pointer-events: none;
+}
+.deal-card {
+  transition: box-shadow 200ms var(--ease-spring), transform 200ms var(--ease-spring), opacity 380ms var(--ease-spring);
+}
+.deal-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 24px -18px rgba(15, 23, 42, 0.45);
+}
+.lift {
+  transition: box-shadow 200ms var(--ease-spring), transform 200ms var(--ease-spring);
+}
+.lift:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 24px -20px rgba(15, 23, 42, 0.4);
+}
+
+/* Satisfying tick */
+@keyframes check-pop {
+  0% {
+    transform: scale(0.6);
+  }
+  60% {
+    transform: scale(1.18);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+.check-pop {
+  animation: check-pop 360ms var(--ease-spring);
+}
+@keyframes check-draw {
+  from {
+    stroke-dashoffset: 16;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.check-draw {
+  stroke-dasharray: 16;
+  animation: check-draw 320ms var(--ease-spring) both;
+}
+
+/* Toasts */
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.toast-in {
+  animation: toast-in 380ms var(--ease-spring);
+}
+
+.press:active {
+  transform: scale(0.98);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    transition-duration: 1ms !important;
+  }
 }

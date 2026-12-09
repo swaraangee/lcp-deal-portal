@@ -94,10 +94,12 @@ model Deal {
   status         String         @default("New") /// New | Reviewing | NDA Sent | CIM Received | Passed
   passReason     String?
   notes          String?
-  /// Team member who owns broker outreach (null = Unassigned) — prevents duplicate outreach across time zones
+  /// Legacy: "Assigned to" was removed from the app (column kept so existing data isn't dropped)
   assignedTo     String?
   assignedAt     DateTime?
   activity       DealActivity[]
+  /// Ticked once the deal has been copied into the team's CIM Tracker sheet — hidden from the active pipeline
+  movedToCimTracker Boolean    @default(false)
 
   fitBadge       String         @default("Partial Fit") /// Strong Fit | Partial Fit | Out of Box
   sizeFit        String? /// pass | fail | unknown
@@ -117,6 +119,7 @@ model Deal {
   @@index([dateAdded])
   @@index([fitBadge])
   @@index([assignedTo])
+  @@index([movedToCimTracker])
 }
 
 /// Timestamped, append-only activity log per deal (notes, calls, status / assignment changes).
@@ -124,7 +127,7 @@ model DealActivity {
   id        String   @id @default(cuid())
   dealId    String
   deal      Deal     @relation(fields: [dealId], references: [id], onDelete: Cascade)
-  author    String /// display name entered at sign-in
+  author    String /// signed-in email (older rows: display name)
   kind      String   @default("note") /// note | call | email | status | assignment | listing | system
   body      String
   createdAt DateTime @default(now())
@@ -132,7 +135,7 @@ model DealActivity {
   @@index([dealId, createdAt])
 }
 
-/// Editable roster for the "Assigned to" dropdown.
+/// Legacy roster for the removed "Assigned to" feature — no longer read or written by the app.
 model TeamMember {
   id        String   @id @default(cuid())
   name      String   @unique

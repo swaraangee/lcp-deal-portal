@@ -19,13 +19,15 @@ Next.js 15 (App Router) · Prisma 6 + PostgreSQL · Cheerio (+ Playwright locall
    | Variable | Purpose |
    | --- | --- |
    | `DATABASE_URL` | pooled Postgres URL from step 1 |
-   | `TEAM_ACCESS_PASSWORD` | shared team password for the login gate (**required** — sign-in is disabled without it) |
+   | `TEAM_ACCESS_PASSWORD` | team password paired with an allowed email at sign-in (**required** — sign-in is disabled without it) |
    | `CRON_SECRET` | random string; Vercel Cron sends it to `/api/cron/refresh` (daily auto-refresh, 11:00 UTC) |
    | `GOOGLE_MAPS_API_KEY` | *recommended* — traffic-aware drive times and reliable geocoding from cloud IPs |
 4. **Deploy** — `vercel deploy --prod` (or push to the connected Git repo). `npm run build` runs `prisma generate`.
 
-Share the URL and the team password. Each person signs in with their name, which is used for assignments
-and activity-log entries. Rotating `TEAM_ACCESS_PASSWORD` signs everyone out.
+Access is limited to three emails — `ms@`, `nf@` and `sp@legacycp1.com` (case-insensitive; edit
+`ALLOWED_EMAILS` in `src/lib/auth.ts` to change) — each signing in with `TEAM_ACCESS_PASSWORD`. Any other
+email is refused. The signed session cookie carries the email, which is shown as the author of activity-log
+entries. Rotating `TEAM_ACCESS_PASSWORD` signs everyone out.
 
 ### How refresh works on serverless
 `/api/refresh` never runs past the response: each call scrapes sources for ~25 s, saves progress (pending
@@ -56,11 +58,14 @@ Locally, if `TEAM_ACCESS_PASSWORD` is unset the gate is open (dev only); in prod
 All variables are documented in `.env.example`.
 
 ## Team features
-- **Assigned to** (drawer + table + filter): one owner per deal for broker outreach. Assignment is
-  conflict-checked — if a teammate claimed the deal after you loaded it, you get a warning instead of
-  silently taking over. Roster = everyone who has signed in, editable via *Manage team*.
+- **Read-only deal data**: financials, sector, location, drive time, broker, source and listing URL come from
+  the listing / Quick Import and can't be edited in the app (the API rejects them too). The team changes only
+  LCP status (and pass reason), broker listing status, notes, and the CIM Tracker tick.
+- **Moved to CIM Tracker**: once a deal has been copied into the team's CIM Tracker Google Sheet, tick it
+  (table, mobile card or drawer). Ticked deals drop out of the default *Active* view; switch to
+  *Moved to CIM* or *All* (or untick *Hide Moved to CIM*) to see them again.
 - **Activity log** (drawer → Notes & Team Activity): timestamped notes / calls / emails / meetings, plus automatic
-  entries for status, assignment and listing-status changes. Times render in each viewer's own time zone.
+  entries for status, CIM Tracker and listing-status changes. Times render in each viewer's own time zone.
 - **Origin** (filter bar): analysts can view drive times from their own city or airport (saved in their browser).
   Fit scoring, the 120-min / 60-mi ⚑ flag and the 5-state filter always use Great Neck HQ.
 - The pipeline re-syncs every 45 s (and when the tab regains focus) so teammates' changes appear without reloading.

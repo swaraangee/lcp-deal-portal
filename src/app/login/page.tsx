@@ -7,7 +7,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   const next = sp.next && sp.next.startsWith("/") && !sp.next.startsWith("//") ? sp.next : "/";
   return (
     <div className="flex min-h-screen items-center justify-center bg-alabaster px-4">
-      <div className="w-full max-w-[380px]">
+      <div className="rise w-full max-w-[380px]">
         <div className="mb-6 flex items-center gap-3">
           <svg width="30" height="32" viewBox="0 0 26 28" aria-hidden>
             <rect x="1" y="0" width="7" height="22" fill="#0F172A" />
@@ -21,7 +21,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         </div>
         <div className="rounded-xl border border-line bg-white p-6">
           <h1 className="font-serif text-[22px] font-medium text-ink">Deal Portal</h1>
-          <p className="mt-1 text-[12.5px] text-muted">Internal pipeline &amp; credentials vault — authorized LCP team members only.</p>
+          <p className="mt-1 text-[12.5px] text-muted">Internal pipeline &amp; credentials vault — sign in with your Legacy Capital Partners email.</p>
           {sp.error === "config" ? (
             <div className="mt-4 rounded-md border border-[#fecdca] bg-neg-soft px-3 py-2 text-[12px] text-neg">
               Sign-in is disabled: <code>TEAM_ACCESS_PASSWORD</code> is not set on the server. Add it in Vercel → Settings → Environment Variables and redeploy.

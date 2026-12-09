@@ -31,8 +31,7 @@ export interface DealDTO {
   contactId: string | null;
   contactExisting: boolean;
   listingStatus: string;
-  assignedTo: string | null;
-  assignedAt: string | null;
+  movedToCimTracker: boolean;
   status: string;
   passReason: string | null;
   notes: string | null;

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Inter, Newsreader } from "next/font/google";
 import { Sidebar } from "@/components/Sidebar";
+import { Toaster } from "@/components/ui";
 import { currentUser } from "@/lib/session";
 import "./globals.css";
 
@@ -17,10 +18,11 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang="en" className={`${inter.variable} ${newsreader.variable}`}>
       <body className="font-sans text-[13px] leading-5">
-        <div className="flex min-h-screen">
+        <div className="flex min-h-screen flex-col md:flex-row">
           <Sidebar user={user} />
           <main className="min-w-0 flex-1">{children}</main>
         </div>
+        <Toaster />
       </body>
     </html>
   );

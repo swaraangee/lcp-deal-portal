@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { RefreshCw, X } from "lucide-react";
-import { Button } from "../ui";
+import { Button, toast as notify } from "../ui";
 
 interface Progress {
   id: string;
@@ -59,17 +59,19 @@ export function RefreshButton({ onDone }: { onDone: (finishedAt: string) => void
       setP(snap);
       setToast(true);
       await onDone(snap.finishedAt ?? new Date().toISOString());
+      notify(snap.status === "failed" ? "Refresh failed — see Refresh Logs" : `Deal feed refreshed · ${snap.newDeals} new deal${snap.newDeals === 1 ? "" : "s"}`, { tone: snap.status === "failed" ? "error" : "success" });
     } catch (e) {
       setErr((e as Error).message);
       setP((x) => (x ? { ...x, status: "failed" } : x));
       setToast(true);
+      notify("Refresh interrupted — click Refresh again to resume", { tone: "error" });
     }
   };
 
   return (
     <div className="relative">
       <Button variant="primary" onClick={start} disabled={running}>
-        <RefreshCw size={14} className={running ? "animate-spin" : ""} />
+        <RefreshCw size={14} className={running ? "animate-spin [animation-duration:1.4s]" : ""} />
         {running ? (
           <span className="num">
             Scraping {p!.sourcesAttempted}/{p!.totalSources || "…"} · {p!.newDeals} new
@@ -79,7 +81,7 @@ export function RefreshButton({ onDone }: { onDone: (finishedAt: string) => void
         )}
       </Button>
       {toast && p && p.status !== "running" && (
-        <div className="fade-in absolute right-0 top-10 z-40 w-[310px] rounded-lg border border-line bg-white p-3 text-[12px] shadow-[0_8px_24px_-12px_rgba(15,23,42,0.25)]">
+        <div className="toast-in absolute right-0 top-10 z-40 w-[min(310px,88vw)] rounded-lg border border-line bg-white p-3 text-[12px] shadow-[0_8px_24px_-12px_rgba(15,23,42,0.25)]">
           <div className="flex items-start justify-between">
             <div className="font-medium text-ink">{err ? "Refresh interrupted" : `Refresh ${p.status === "success" ? "complete" : p.status === "partial" ? "complete (some sources skipped/failed)" : "failed"}`}</div>
             <button onClick={() => setToast(false)} className="text-faint hover:text-ink" aria-label="Dismiss">

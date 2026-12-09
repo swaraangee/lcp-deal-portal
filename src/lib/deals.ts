@@ -10,7 +10,7 @@ export type DealInput = Partial<
     Deal,
     | "title" | "summary" | "sector" | "subVertical" | "rawText" | "sourceId" | "sourcePlatform" | "listingUrl"
     | "revenue" | "ebitda" | "cashFlow" | "askingPrice" | "address" | "city" | "state" | "zip" | "locationText"
-    | "brokerFirm" | "contactName" | "workPhone" | "directPhone" | "email" | "status" | "passReason" | "notes" | "origin" | "listingStatus" | "assignedTo"
+    | "brokerFirm" | "contactName" | "workPhone" | "directPhone" | "email" | "status" | "passReason" | "notes" | "origin" | "listingStatus" | "movedToCimTracker"
   >
 > & { dateAdded?: Date; lat?: number | null; lng?: number | null; driveMinutes?: number | null; driveMiles?: number | null; drive?: DriveResult; skipDrive?: boolean };
 
@@ -135,8 +135,8 @@ function activityFor(current: Deal, patch: DealInput, author: string): Prisma.De
   const add = (kind: string, body: string) => out.push({ dealId: current.id, author, kind, body });
   if (patch.status !== undefined && patch.status !== current.status) add("status", `Status: ${current.status} → ${patch.status}${patch.status === "Passed" && patch.passReason ? ` (${patch.passReason})` : ""}`);
   else if (patch.passReason !== undefined && patch.passReason !== current.passReason && patch.passReason) add("status", `Pass reason: ${patch.passReason}`);
-  if (patch.assignedTo !== undefined && (patch.assignedTo ?? null) !== (current.assignedTo ?? null))
-    add("assignment", patch.assignedTo ? `Assigned to ${patch.assignedTo}${current.assignedTo ? ` (was ${current.assignedTo})` : ""}` : `Unassigned (was ${current.assignedTo})`);
+  if (patch.movedToCimTracker !== undefined && patch.movedToCimTracker !== current.movedToCimTracker)
+    add("cim", patch.movedToCimTracker ? "Marked as moved to CIM Tracker" : "Unmarked — back in the active pipeline");
   if (patch.listingStatus !== undefined && patch.listingStatus !== current.listingStatus) add("listing", `Broker listing status: ${current.listingStatus} → ${patch.listingStatus}`);
   return out;
 }
@@ -162,7 +162,6 @@ export async function updateDeal(id: string, patch: DealInput, author = "Team me
     next.driveMiles = drive.driveMiles;
   }
   Object.assign(data, scoreFields(next), { dedupeKey: dedupeKey(next) });
-  if (patch.assignedTo !== undefined && (patch.assignedTo ?? null) !== (current.assignedTo ?? null)) data.assignedAt = patch.assignedTo ? new Date() : null;
   const log = activityFor(current, patch, author);
   const [updated] = await prisma.$transaction([prisma.deal.update({ where: { id }, data }), ...(log.length ? [prisma.dealActivity.createMany({ data: log })] : [])]);
   return updated as Deal;
@@ -186,7 +185,7 @@ export function toDTO(d: DealWithRels): DealDTO {
     brokerFirm: d.brokerFirm, contactName: d.contactName, workPhone: d.workPhone, directPhone: d.directPhone, email: d.email,
     contactId: d.contactId, contactExisting: d.contact?.existingRelationship ?? false,
     listingStatus: d.listingStatus,
-    assignedTo: d.assignedTo, assignedAt: d.assignedAt?.toISOString() ?? null,
+    movedToCimTracker: d.movedToCimTracker,
     status: d.status, passReason: d.passReason, notes: d.notes,
     fitBadge: d.fitBadge, sizeFit: d.sizeFit, geoFit: d.geoFit, sectorFit: d.sectorFit, fitReasons: reasons,
     origin: d.origin, dateAdded: d.dateAdded.toISOString(), updatedAt: d.updatedAt.toISOString(),

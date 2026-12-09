@@ -19,7 +19,7 @@ export default async function LogsPage() {
         title="Refresh Logs"
         subtitle={<span className="num">Every &quot;Refresh Deal Feed&quot; run, per-source results, and dedupe counts · Last refreshed {meta ? fmtDateTime(meta.value) : "never"}</span>}
       />
-      <div className="space-y-3 px-7 py-5">
+      <div className="space-y-3 px-4 py-5 md:px-8">
         {logs.length === 0 && (
           <div className="rounded-lg border border-line bg-white px-6 py-14 text-center">
             <div className="font-serif text-[18px] text-ink">No refresh runs yet</div>
@@ -38,8 +38,8 @@ export default async function LogsPage() {
                 </span>
                 <span className="ml-auto text-[11px] text-faint group-open:hidden">Show sources ▾</span>
               </summary>
-              <div className="border-t border-line">
-                <table className="w-full border-collapse text-left">
+              <div className="scroll-thin overflow-x-auto border-t border-line">
+                <table className="w-full min-w-[760px] border-collapse text-left">
                   <thead>
                     <tr className="bg-alabaster text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted">
                       <th className="px-4 py-2">Source</th>

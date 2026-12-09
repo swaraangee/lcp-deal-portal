@@ -45,17 +45,17 @@ export function ContactsTable({ initial }: { initial: ContactDTO[] }) {
   return (
     <div>
       <PageHeader title="Broker Contacts" subtitle={<span className="num">{rows.length} intermediaries · {rows.filter((r) => r.existingRelationship).length} existing LCP relationships · contacts are captured automatically from scraped and imported deals</span>} />
-      <div className="sticky top-0 z-20 flex items-center gap-2 border-b border-line bg-white/95 px-7 py-2.5 backdrop-blur">
+      <div className="sticky top-14 z-20 md:top-0 flex items-center gap-2 border-b border-line bg-white/95 px-4 py-2.5 md:px-8 backdrop-blur">
         <div className="relative">
           <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, firm, email, phone…" className="h-8 w-[280px] rounded-md border border-line bg-white pl-8 pr-2 text-[12px] outline-none placeholder:text-faint focus:border-gold" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, firm, email, phone…" className="h-8 w-full sm:w-[280px] rounded-md border border-line bg-white pl-8 pr-2 text-[12px] outline-none placeholder:text-faint focus:border-gold" />
         </div>
         <Toggle on={lcpOnly} onChange={setLcpOnly}>Existing LCP relationships</Toggle>
       </div>
       <div className="px-7 py-5">
         {err && <div className="mb-2 text-[12px] text-neg">{err}</div>}
-        <div className="overflow-hidden rounded-lg border border-line bg-white">
-          <table className="w-full border-collapse text-left">
+        <div className="rise scroll-thin overflow-x-auto rounded-xl border border-line bg-white">
+          <table className="w-full min-w-[760px] border-collapse text-left">
             <thead>
               <tr className="border-b border-line bg-alabaster text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted">
                 <th className="px-3 py-2">Contact</th>

@@ -61,11 +61,11 @@ export function SourceVault({ sources }: { sources: SourceDTO[] }) {
         }
       />
 
-      <div className="sticky top-0 z-20 border-b border-line bg-white/95 px-7 py-2.5 backdrop-blur">
+      <div className="sticky top-14 z-20 md:top-0 border-b border-line bg-white/95 px-4 py-2.5 md:px-8 backdrop-blur">
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative">
             <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search sources, regions, notes…" className="h-8 w-[260px] rounded-md border border-line bg-white pl-8 pr-2 text-[12px] outline-none placeholder:text-faint focus:border-gold" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search sources, regions, notes…" className="h-8 w-full sm:w-[260px] rounded-md border border-line bg-white pl-8 pr-2 text-[12px] outline-none placeholder:text-faint focus:border-gold" />
           </div>
           <select value={feed ?? ""} onChange={(e) => setFeed(e.target.value || null)} className={cx("h-8 rounded-md border px-2 text-[12px] outline-none", feed ? "border-gold-line bg-gold-soft" : "border-line bg-white")}>
             <option value="">Feed tier: All</option>
@@ -85,15 +85,15 @@ export function SourceVault({ sources }: { sources: SourceDTO[] }) {
         </div>
       </div>
 
-      <div className="space-y-6 px-7 py-5">
+      <div className="space-y-6 px-4 py-5 md:px-8">
         {grouped.map((g) => (
           <section key={g.tier}>
             <h2 className="mb-2 flex items-baseline gap-2">
               <span className="font-serif text-[18px] font-medium text-ink">{g.tier}</span>
               <span className="num text-[12px] text-faint">{g.items.length}</span>
             </h2>
-            <div className="overflow-hidden rounded-lg border border-line bg-white">
-              <table className="w-full border-collapse text-left">
+            <div className="rise scroll-thin overflow-x-auto rounded-xl border border-line bg-white">
+              <table className="w-full min-w-[760px] border-collapse text-left">
                 <thead>
                   <tr className="border-b border-line bg-alabaster text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted">
                     <th className="w-[26%] px-3 py-2">Source</th>

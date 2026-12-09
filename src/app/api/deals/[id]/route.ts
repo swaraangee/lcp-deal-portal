@@ -1,9 +1,15 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { getDealDTO, updateDeal } from "@/lib/deals";
+import { getDealDTO, updateDeal, type DealInput } from "@/lib/deals";
 import { LISTING_STATUSES, STATUSES } from "@/lib/criteria";
 import { sanitize } from "@/lib/sanitize";
 import { currentUser } from "@/lib/session";
+
+/**
+ * Deal financials and listing details are read-only in the app — they come from the listing / Quick Import.
+ * The team can only move a deal through the pipeline, keep notes, and tick it off once it's in the CIM Tracker.
+ */
+const EDITABLE = ["status", "passReason", "listingStatus", "notes", "movedToCimTracker"] as const;
 
 export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -13,27 +19,18 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
 
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const raw = (await req.json()) as Record<string, unknown>;
-  const patch = sanitize(raw);
+  const raw = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  const locked = Object.keys(raw).filter((k) => !(EDITABLE as readonly string[]).includes(k));
+  if (locked.length) return NextResponse.json({ error: `Read-only field${locked.length > 1 ? "s" : ""}: ${locked.join(", ")}` }, { status: 400 });
+
+  const clean = sanitize(raw);
+  const patch: DealInput = Object.fromEntries(EDITABLE.filter((k) => k in clean).map((k) => [k, clean[k]]));
   if (patch.status && !(STATUSES as readonly string[]).includes(patch.status)) return NextResponse.json({ error: "Invalid status" }, { status: 400 });
   if (patch.listingStatus && !(LISTING_STATUSES as readonly string[]).includes(patch.listingStatus)) return NextResponse.json({ error: "Invalid listing status" }, { status: 400 });
-  if ("title" in patch && !patch.title) return NextResponse.json({ error: "Title cannot be empty" }, { status: 400 });
-  if ("assignedTo" in patch) {
-    const current = await prisma.deal.findUnique({ where: { id }, select: { assignedTo: true } });
-    if (!current) return NextResponse.json({ error: "Not found" }, { status: 404 });
-    // Optimistic check: someone else claimed (or released) this deal since you loaded it
-    if ("ifAssignedTo" in raw && (raw.ifAssignedTo ?? null) !== (current.assignedTo ?? null)) {
-      return NextResponse.json({ error: "conflict", assignedTo: current.assignedTo, message: current.assignedTo ? `${current.assignedTo} took this deal while you were viewing it.` : "This deal was just unassigned by a teammate." }, { status: 409 });
-    }
-    if (patch.assignedTo && !(await prisma.teamMember.findFirst({ where: { name: patch.assignedTo, active: true } }))) {
-      return NextResponse.json({ error: `"${patch.assignedTo}" is not on the team roster` }, { status: 400 });
-    }
-  }
   try {
     await updateDeal(id, patch, await currentUser());
   } catch (e) {
     const msg = (e as Error).message;
-    if (/Unique constraint/i.test(msg)) return NextResponse.json({ error: "Another deal already uses that listing URL" }, { status: 409 });
     if (/No .* found|not found/i.test(msg)) return NextResponse.json({ error: "Not found" }, { status: 404 });
     throw e;
   }
