@@ -4,6 +4,7 @@ import { prisma } from "./db";
 import { createDeal, findDuplicate, type DealInput } from "./deals";
 import { loadMandate } from "./mandate";
 import type { ParsedListing } from "./parse";
+import { getScanStatus, imapConfig, type ScanStatus } from "./email-scan";
 
 export interface EmailDealDTO {
   id: string;
@@ -103,4 +104,29 @@ export async function promoteEmailDeal(id: string, author: string, force = false
     prisma.emailDeal.update({ where: { id }, data: { status: "Promoted", promotedDealId: deal.id, actedBy: author, actedAt: new Date() } }),
   ]);
   return { ok: true, dealId: deal.id };
+}
+
+/** Most recent non-deal emails sent to the client (deal emails and anything promoted / dismissed are always sent). */
+const NON_DEAL_LIMIT = 300;
+
+export interface EmailDealflowData {
+  deals: EmailDealDTO[];
+  totalScanned: number;
+  nonDealsShown: number;
+  nonDealsTotal: number;
+  status: ScanStatus | null;
+  mailbox: string | null;
+}
+
+/** A fully scanned inbox can hold thousands of newsletters — send every deal, but only the latest non-deal mail. */
+export async function loadEmailDealflow(): Promise<EmailDealflowData> {
+  const [important, other, totalScanned, nonDealsTotal, status] = await Promise.all([
+    prisma.emailDeal.findMany({ where: { OR: [{ isDeal: true }, { status: { not: "New" } }] }, orderBy: { receivedAt: "desc" }, take: 5000 }),
+    prisma.emailDeal.findMany({ where: { isDeal: false, status: "New" }, orderBy: { receivedAt: "desc" }, take: NON_DEAL_LIMIT }),
+    prisma.emailDeal.count(),
+    prisma.emailDeal.count({ where: { isDeal: false, status: "New" } }),
+    getScanStatus(),
+  ]);
+  const deals = [...important, ...other].sort((a, b) => +b.receivedAt - +a.receivedAt).map(toEmailDTO);
+  return { deals, totalScanned, nonDealsShown: other.length, nonDealsTotal, status, mailbox: imapConfig()?.user ?? null };
 }

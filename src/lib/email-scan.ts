@@ -1,10 +1,16 @@
 /**
  * Acquisitions-inbox scanner (Intermedia Exchange / Outlook / any IMAP server). Server-only.
  *
- * Reads IMAP_HOST / IMAP_PORT (993) / IMAP_USER / IMAP_PASS (+ optional IMAP_MAILBOX, IMAP_SECURE). Each run looks at
- * messages since the last completed scan (first run: last 7 days), skips Message-IDs already in EmailDeal, and
- * stores every new message — deal teasers with their parsed fields and fit score, everything else flagged as
- * "not a deal" with only a snippet. Time-boxed for serverless: whatever doesn't fit is picked up next run.
+ * Reads IMAP_HOST / IMAP_PORT (993) / IMAP_USER / IMAP_PASS (+ optional IMAP_MAILBOX, IMAP_SECURE).
+ *
+ * The whole mailbox is scanned, tracked by IMAP UID (stable within a mailbox's UIDVALIDITY):
+ *   • a UID cursor `[low, high]` in AppMeta marks the contiguous range already processed;
+ *   • every run first takes NEW mail (UID > high, oldest first), then works the historical BACKLOG
+ *     (UID < low, newest first) until the per-request time budget (35 s) runs out;
+ *   • the cursor moves after every message, so a run that stops mid-batch never skips or repeats mail.
+ * Each response reports what was processed and how much backlog remains, so repeated "Scan Inbox Now" clicks
+ * (or chained cron hops) clear the history; after that, runs only see mail newer than the last synced UID.
+ * Message-IDs already in EmailDeal are never imported twice (covers moved / re-delivered mail and UIDVALIDITY resets).
  */
 import { ImapFlow, type FetchMessageObject, type MessageStructureObject } from "imapflow";
 import { simpleParser } from "mailparser";
@@ -16,26 +22,41 @@ import { analyzeEmail, bestBodyText, cleanBody } from "./email-analyze";
 import { CORE_STATES } from "./criteria";
 
 const STATUS_KEY = "emailScan.status";
+const CURSOR_KEY = "emailScan.cursor";
 const LOCK_KEY = "emailScan.lock";
-const FIRST_SCAN_DAYS = 7;
-const MAX_LOOKBACK_DAYS = 30;
-const BUDGET_MS = Number(process.env.EMAIL_SCAN_BUDGET_MS ?? 40_000);
-const FULL_SOURCE_MAX = 2_500_000; // larger messages (PDF-heavy teasers): fetch only the text part
-const DRIVE_TIMEOUT_MS = 6_000;
+/** Whole request (connect → logout) stays under this. */
+const REQUEST_BUDGET_MS = Number(process.env.EMAIL_SCAN_BUDGET_MS ?? 35_000);
+/** Stop starting new work this long before the budget ends (final DB writes + logout). */
+const RESERVE_MS = 5_000;
+const BATCH = 20; // messages per IMAP FETCH
+/** Only the first part of each message is downloaded — headers + text body; attachments are listed, not fetched. */
+const SOURCE_SLICE = 384 * 1024;
+const DRIVE_TIMEOUT_MS = 5_000;
 
 export interface ScanStatus {
   at: string; // when the scan ran
   ok: boolean;
   trigger: string;
   mailbox: string | null;
-  scanned: number; // messages looked at this run
-  newMessages: number;
+  durationMs: number;
+  processed: number; // messages processed by this run (new + backlog)
+  newMessages: number; // stored this run (excludes Message-IDs already on file)
   newDeals: number;
   relevant: number; // new Strong / Partial Fit deals
-  remaining: number; // left for the next run (time budget)
+  /** Messages still to scan: unscanned new mail + historical backlog. 0 = inbox fully synced. */
+  remaining: number;
+  backlogRemaining: number;
+  totalInMailbox: number;
+  /** Highest UID processed — later runs only look above it (plus any backlog). */
+  lastUid: number | null;
   error?: string;
-  /** Messages received after this were fully processed — the next run starts here. */
-  cursor: string | null;
+}
+
+interface Cursor {
+  mailbox: string;
+  uidValidity: string;
+  high: number; // every UID in [low, high] is processed
+  low: number;
 }
 
 export function imapConfig() {
@@ -48,18 +69,17 @@ export function imapConfig() {
   return { host, user, pass, port, secure, mailbox: process.env.IMAP_MAILBOX?.trim() || "INBOX" };
 }
 
-export async function getScanStatus(): Promise<ScanStatus | null> {
-  const row = await prisma.appMeta.findUnique({ where: { key: STATUS_KEY } });
+async function readMeta<T>(key: string): Promise<T | null> {
+  const row = await prisma.appMeta.findUnique({ where: { key } });
   try {
-    return row ? (JSON.parse(row.value) as ScanStatus) : null;
+    return row ? (JSON.parse(row.value) as T) : null;
   } catch {
     return null;
   }
 }
+const writeMeta = (key: string, v: unknown) => prisma.appMeta.upsert({ where: { key }, create: { key, value: JSON.stringify(v) }, update: { value: JSON.stringify(v) } });
 
-async function saveStatus(s: ScanStatus) {
-  await prisma.appMeta.upsert({ where: { key: STATUS_KEY }, create: { key: STATUS_KEY, value: JSON.stringify(s) }, update: { value: JSON.stringify(s) } });
-}
+export const getScanStatus = () => readMeta<ScanStatus>(STATUS_KEY);
 
 /** Lease in AppMeta so a cron run and a "Scan Inbox Now" click never scan at the same time. */
 async function acquireLock(ms: number): Promise<boolean> {
@@ -112,143 +132,188 @@ const ctl = (s: string) => s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u0
 const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T | null> => Promise.race([p, new Promise<null>((r) => setTimeout(() => r(null), ms))]);
 
 export async function scanInbox(trigger: "manual" | "cron"): Promise<ScanStatus> {
+  const started = Date.now();
   const cfg = imapConfig();
   const prev = await getScanStatus();
-  const base: ScanStatus = { at: new Date().toISOString(), ok: false, trigger, mailbox: cfg?.user ?? null, scanned: 0, newMessages: 0, newDeals: 0, relevant: 0, remaining: 0, cursor: prev?.cursor ?? null };
+  const status: ScanStatus = {
+    at: new Date(started).toISOString(), ok: false, trigger, mailbox: cfg?.user ?? null, durationMs: 0,
+    processed: 0, newMessages: 0, newDeals: 0, relevant: 0,
+    remaining: prev?.remaining ?? 0, backlogRemaining: prev?.backlogRemaining ?? 0, totalInMailbox: prev?.totalInMailbox ?? 0, lastUid: prev?.lastUid ?? null,
+  };
   if (!cfg) {
-    const s = { ...base, error: "Mailbox not connected — set IMAP_HOST, IMAP_USER and IMAP_PASS in Vercel → Settings → Environment Variables." };
-    await saveStatus(s);
-    return s;
+    status.error = "Mailbox not connected — set IMAP_HOST, IMAP_USER and IMAP_PASS in Vercel → Settings → Environment Variables.";
+    await writeMeta(STATUS_KEY, status);
+    return status;
   }
-  if (!(await acquireLock(BUDGET_MS + 30_000))) return { ...(prev ?? base), error: "A scan is already running — try again in a minute." };
+  if (!(await acquireLock(REQUEST_BUDGET_MS + 30_000))) return { ...(prev ?? status), ok: false, error: "A scan is already running — try again in a minute." };
 
-  const started = Date.now();
-  const deadline = started + BUDGET_MS;
-  const client = new ImapFlow({ host: cfg.host, port: cfg.port, secure: cfg.secure, auth: { user: cfg.user, pass: cfg.pass }, logger: false, connectionTimeout: 15_000, greetingTimeout: 10_000, socketTimeout: 45_000 });
-  const status = { ...base };
+  const deadline = started + REQUEST_BUDGET_MS - RESERVE_MS;
+  const client = new ImapFlow({ host: cfg.host, port: cfg.port, secure: cfg.secure, auth: { user: cfg.user, pass: cfg.pass }, logger: false, connectionTimeout: 12_000, greetingTimeout: 8_000, socketTimeout: 30_000 });
+  const mailboxKey = `${cfg.user}/${cfg.mailbox}`;
+  let cursor: Cursor | null = null;
   try {
     await loadMandate();
     const sources = await prisma.source.findMany({ select: { name: true, url: true } });
     const knownFirms = sources.map((s) => ({ name: platformName(s.name), domain: domainOf(s.url) }));
 
-    // IMAP SINCE has day granularity: start one day before the cursor (duplicates are skipped by Message-ID).
-    const floor = Date.now() - MAX_LOOKBACK_DAYS * 86_400_000;
-    const since = new Date(Math.max(floor, prev?.cursor ? new Date(prev.cursor).getTime() - 86_400_000 : Date.now() - FIRST_SCAN_DAYS * 86_400_000));
-
     await client.connect();
     const lock = await client.getMailboxLock(cfg.mailbox);
     try {
-      const uids = (await client.search({ since }, { uid: true })) || [];
-      const heads: FetchMessageObject[] = uids.length ? await client.fetchAll(uids.join(","), { envelope: true, internalDate: true, size: true, bodyStructure: true }, { uid: true }) : [];
-      const idOf = (m: FetchMessageObject) => m.envelope?.messageId?.trim() || `${cfg.user}:${cfg.mailbox}:${m.uid}:${new Date(m.internalDate ?? 0).getTime()}`;
-      const known = new Set(
-        (await prisma.emailDeal.findMany({ where: { messageId: { in: heads.map(idOf) } }, select: { messageId: true } })).map((r) => r.messageId),
-      );
-      const fresh = heads.filter((m) => !known.has(idOf(m))).sort((a, b) => +new Date(b.internalDate ?? 0) - +new Date(a.internalDate ?? 0)); // newest first
-      status.scanned = heads.length;
+      const box = client.mailbox && typeof client.mailbox === "object" ? client.mailbox : null;
+      const uidValidity = String(box?.uidValidity ?? "0");
+      const all = ((await client.search({ all: true }, { uid: true })) || []).sort((a, b) => a - b);
+      const maxUid = all.length ? all[all.length - 1] : 0;
 
-      let done = 0;
-      for (const m of fresh) {
-        if (Date.now() > deadline) break;
-        const env = m.envelope;
-        const from = env?.from?.[0];
-        let subject = env?.subject ?? "";
-        let senderName = from?.name || null;
-        let senderEmail = from?.address?.toLowerCase() || null;
-        let text = "";
-        let attachments: string[] = [];
-        try {
-          if ((m.size ?? 0) <= FULL_SOURCE_MAX) {
-            const full = await client.fetchOne(String(m.uid), { source: true }, { uid: true });
-            if (full && full.source) {
-              const p = await simpleParser(full.source);
-              subject = p.subject ?? subject;
-              senderName = p.from?.value[0]?.name || senderName;
-              senderEmail = p.from?.value[0]?.address?.toLowerCase() || senderEmail;
-              text = bestBodyText(p.text, typeof p.html === "string" ? p.html : null);
-              attachments = p.attachments.map((a) => a.filename).filter((f): f is string => Boolean(f));
-            }
-          } else {
-            const parts = walkStructure(m.bodyStructure);
-            attachments = parts.files;
-            const part = parts.plain ?? parts.html;
-            if (part) {
-              const dl = await client.download(String(m.uid), part, { uid: true });
-              if ("content" in dl && dl.content) {
-                const raw = await streamToString(dl.content);
-                text = parts.plain ? cleanBody(raw) : bestBodyText(null, raw);
-              }
+      // Cursor: reuse when it belongs to this mailbox + UIDVALIDITY; otherwise everything present is backlog.
+      const saved = await readMeta<Cursor>(CURSOR_KEY);
+      cursor = saved && saved.mailbox === mailboxKey && saved.uidValidity === uidValidity ? saved : { mailbox: mailboxKey, uidValidity, high: maxUid, low: maxUid + 1 };
+      const c = cursor;
+
+      const fresh = all.filter((u) => u > c.high); // new since last sync — oldest first keeps `high` contiguous
+      const backlog = all.filter((u) => u < c.low).reverse(); // history — newest first
+      const queue: { uid: number; kind: "new" | "backlog" }[] = [...fresh.map((uid) => ({ uid, kind: "new" as const })), ...backlog.map((uid) => ({ uid, kind: "backlog" as const }))];
+      status.totalInMailbox = all.length;
+
+      const idOf = (m: FetchMessageObject) => m.envelope?.messageId?.trim() || `${mailboxKey}:${uidValidity}:${m.uid}`;
+      let qi = 0;
+      while (qi < queue.length && Date.now() < deadline - 2_000) {
+        const batch = queue.slice(qi, qi + BATCH);
+        const fetched = await client.fetchAll(
+          batch.map((b) => b.uid).join(","),
+          { uid: true, envelope: true, internalDate: true, size: true, bodyStructure: true, source: { maxLength: SOURCE_SLICE } },
+          { uid: true },
+        );
+        const byUid = new Map(fetched.map((m) => [m.uid, m]));
+        const known = new Set(
+          (await prisma.emailDeal.findMany({ where: { messageId: { in: fetched.map(idOf) } }, select: { messageId: true } })).map((r) => r.messageId),
+        );
+
+        for (const item of batch) {
+          if (Date.now() > deadline) break;
+          const m = byUid.get(item.uid);
+          if (m && !known.has(idOf(m))) {
+            const r = await processMessage(client, m, idOf(m), mailboxKey, knownFirms, deadline);
+            if (r) {
+              status.newMessages++;
+              if (r.isDeal) status.newDeals++;
+              if (r.relevant) status.relevant++;
             }
           }
-        } catch {
-          text = ""; // unreadable body — keep the headers, the detector will flag it
+          // advance the cursor past this UID (also for expunged / already-imported messages)
+          if (item.kind === "new") c.high = Math.max(c.high, item.uid);
+          else c.low = Math.min(c.low, item.uid);
+          status.processed++;
+          qi++;
         }
-
-        subject = ctl(subject).trim();
-        senderName = senderName ? ctl(senderName).trim() : null;
-        text = ctl(text);
-        let a = analyzeEmail({ subject, senderName, senderEmail, text, attachments }, { knownFirms });
-        // Drive time decides the geography pillar (Strong Fit needs it) — only for in-footprint deals, time-boxed.
-        if (a.isDeal && Date.now() + DRIVE_TIMEOUT_MS < deadline && (CORE_STATES as readonly string[]).includes(a.parsed.state ?? "")) {
-          const drive = await withTimeout(computeDrive(a.parsed), DRIVE_TIMEOUT_MS).catch(() => null);
-          if (drive?.driveMinutes != null) a = analyzeEmail({ subject, senderName, senderEmail, text, attachments }, { knownFirms, drive });
-        }
-
-        const p = a.parsed;
-        const created = await prisma.emailDeal
-          .create({
-            data: {
-              messageId: idOf(m),
-              subject: subject.slice(0, 500) || "(no subject)",
-              senderName: senderName?.slice(0, 200) ?? null,
-              senderEmail,
-              receivedAt: new Date(m.internalDate ?? env?.date ?? Date.now()),
-              snippet: text.replace(/\s+/g, " ").slice(0, 300) || null,
-              bodyText: a.isDeal ? text : null, // non-deal mail: headers + snippet only
-              attachments: attachments.length ? JSON.stringify(attachments.slice(0, 20)) : null,
-              isDeal: a.isDeal,
-              flagReason: a.flagReason.slice(0, 500),
-              extractedTitle: a.title,
-              brokerFirm: a.brokerFirm,
-              sector: a.isDeal ? p.sector : null,
-              subVertical: a.isDeal ? p.subVertical : null,
-              geography: a.isDeal ? a.geography : null,
-              revenue: a.isDeal ? p.revenue : null,
-              ebitda: a.isDeal ? p.ebitda : null,
-              cashFlow: a.isDeal ? p.cashFlow : null,
-              askingPrice: a.isDeal ? p.askingPrice : null,
-              fitScore: a.fitScore,
-              fitRationale: a.isDeal ? JSON.stringify(a.reasons) : null,
-              parsedJson: a.isDeal ? JSON.stringify(p) : null,
-              status: "New",
-              mailbox: `${cfg.user}/${cfg.mailbox}`,
-            },
-          })
-          .catch((e: { code?: string }) => {
-            if (e.code === "P2002") return null; // imported a moment ago by a concurrent run
-            throw e;
-          });
-        done++;
-        if (!created) continue;
-        status.newMessages++;
-        if (a.isDeal) status.newDeals++;
-        if (a.isDeal && a.fitScore !== "Low Fit") status.relevant++;
+        await writeMeta(CURSOR_KEY, c); // persist progress after every batch
       }
-      status.remaining = fresh.length - done;
+
+      const freshLeft = all.filter((u) => u > c.high).length;
+      status.backlogRemaining = all.filter((u) => u < c.low).length;
+      status.remaining = freshLeft + status.backlogRemaining;
+      status.lastUid = c.high || null;
     } finally {
       lock.release();
     }
     await client.logout().catch(() => undefined);
     status.ok = true;
-    // advance the cursor only when nothing was left behind, so a time-boxed run never skips mail
-    if (status.remaining === 0) status.cursor = new Date(started).toISOString();
   } catch (e) {
     status.ok = false;
     status.error = friendlyError(e);
     client.close();
   } finally {
-    await saveStatus(status).catch(() => undefined);
+    if (cursor) await writeMeta(CURSOR_KEY, cursor).catch(() => undefined);
+    status.durationMs = Date.now() - started;
+    await writeMeta(STATUS_KEY, status).catch(() => undefined);
     await releaseLock();
   }
   return status;
+}
+
+/** Parse, analyze and store one message. Returns null when another run stored it first. */
+async function processMessage(
+  client: ImapFlow,
+  m: FetchMessageObject,
+  messageId: string,
+  mailboxKey: string,
+  knownFirms: { name: string; domain: string | null }[],
+  deadline: number,
+): Promise<{ isDeal: boolean; relevant: boolean } | null> {
+  const env = m.envelope;
+  const from = env?.from?.[0];
+  let subject = env?.subject ?? "";
+  let senderName = from?.name || null;
+  let senderEmail = from?.address?.toLowerCase() || null;
+  let text = "";
+  const parts = walkStructure(m.bodyStructure);
+  const attachments = parts.files;
+  try {
+    if (m.source?.length) {
+      // A truncated source still parses: headers + leading text parts are complete; cut-off attachments are ignored.
+      const p = await simpleParser(m.source);
+      subject = p.subject ?? subject;
+      senderName = p.from?.value[0]?.name || senderName;
+      senderEmail = p.from?.value[0]?.address?.toLowerCase() || senderEmail;
+      text = bestBodyText(p.text, typeof p.html === "string" ? p.html : null);
+    }
+    // Text part lies beyond the slice (e.g. huge inline images first): fetch just that part.
+    if (!text.trim() && (parts.plain || parts.html) && Date.now() + 3_000 < deadline) {
+      const dl = await client.download(String(m.uid), (parts.plain ?? parts.html)!, { uid: true, maxBytes: 1_000_000 });
+      if ("content" in dl && dl.content) {
+        const raw = await streamToString(dl.content);
+        text = parts.plain ? cleanBody(raw) : bestBodyText(null, raw);
+      }
+    }
+  } catch {
+    // unreadable body — keep the headers, the detector will flag it
+  }
+
+  subject = ctl(subject).trim();
+  senderName = senderName ? ctl(senderName).trim() : null;
+  text = ctl(text);
+
+  const input = { subject, senderName, senderEmail, text, attachments };
+  let a = analyzeEmail(input, { knownFirms });
+  // Drive time decides the geography pillar (Strong Fit needs it) — only for in-footprint deals, time-boxed.
+  if (a.isDeal && Date.now() + DRIVE_TIMEOUT_MS < deadline && (CORE_STATES as readonly string[]).includes(a.parsed.state ?? "")) {
+    const drive = await withTimeout(computeDrive(a.parsed), DRIVE_TIMEOUT_MS).catch(() => null);
+    if (drive?.driveMinutes != null) a = analyzeEmail(input, { knownFirms, drive });
+  }
+
+  const p = a.parsed;
+  const created = await prisma.emailDeal
+    .create({
+      data: {
+        messageId,
+        subject: subject.slice(0, 500) || "(no subject)",
+        senderName: senderName?.slice(0, 200) ?? null,
+        senderEmail,
+        receivedAt: new Date(m.internalDate ?? env?.date ?? Date.now()),
+        snippet: text.replace(/\s+/g, " ").slice(0, 300) || null,
+        bodyText: a.isDeal ? text : null, // non-deal mail: headers + snippet only
+        attachments: attachments.length ? JSON.stringify(attachments.slice(0, 20)) : null,
+        isDeal: a.isDeal,
+        flagReason: a.flagReason.slice(0, 500),
+        extractedTitle: a.title,
+        brokerFirm: a.brokerFirm,
+        sector: a.isDeal ? p.sector : null,
+        subVertical: a.isDeal ? p.subVertical : null,
+        geography: a.isDeal ? a.geography : null,
+        revenue: a.isDeal ? p.revenue : null,
+        ebitda: a.isDeal ? p.ebitda : null,
+        cashFlow: a.isDeal ? p.cashFlow : null,
+        askingPrice: a.isDeal ? p.askingPrice : null,
+        fitScore: a.fitScore,
+        fitRationale: a.isDeal ? JSON.stringify(a.reasons) : null,
+        parsedJson: a.isDeal ? JSON.stringify(p) : null,
+        status: "New",
+        mailbox: mailboxKey,
+      },
+    })
+    .catch((e: { code?: string }) => {
+      if (e.code === "P2002") return null; // imported a moment ago by a concurrent run
+      throw e;
+    });
+  if (!created) return null;
+  return { isDeal: a.isDeal, relevant: a.isDeal && a.fitScore !== "Low Fit" };
 }

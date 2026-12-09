@@ -1,10 +1,14 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { authMode, safeEqual, SESSION_COOKIE, sessionEmail } from "@/lib/auth";
 import { scanInbox } from "@/lib/email-scan";
 
 export const dynamic = "force-dynamic";
+// Each scan is time-boxed to ~35 s (EMAIL_SCAN_BUDGET_MS); 60 s is only the hard ceiling.
 export const maxDuration = 60;
+
+/** Cron hops per day: each hop works another ~35 s of backlog, so a large history clears overnight. */
+const MAX_HOPS = 25;
 
 const cronOk = (req: Request) => {
   const secret = process.env.CRON_SECRET;
@@ -12,13 +16,27 @@ const cronOk = (req: Request) => {
 };
 const sessionOk = async () => authMode() === "open-dev" || Boolean(await sessionEmail((await cookies()).get(SESSION_COOKIE)?.value));
 
-/** Vercel Cron (daily, see vercel.json) — `Authorization: Bearer $CRON_SECRET`. */
+/**
+ * Vercel Cron (daily, see vercel.json) — `Authorization: Bearer $CRON_SECRET`. New mail first, then backlog;
+ * while backlog remains it re-invokes itself after responding (like /api/cron/refresh).
+ */
 export async function GET(req: Request) {
-  if (!cronOk(req)) return NextResponse.json({ error: process.env.CRON_SECRET ? "Unauthorized" : "CRON_SECRET not configured" }, { status: process.env.CRON_SECRET ? 401 : 503 });
-  return NextResponse.json(await scanInbox("cron"));
+  const secret = process.env.CRON_SECRET;
+  if (!cronOk(req)) return NextResponse.json({ error: secret ? "Unauthorized" : "CRON_SECRET not configured" }, { status: secret ? 401 : 503 });
+  const url = new URL(req.url);
+  const hop = Number(url.searchParams.get("hop") ?? 0);
+  const status = await scanInbox("cron");
+  if (status.ok && status.remaining > 0 && status.processed > 0 && hop < MAX_HOPS) {
+    const next = new URL(url);
+    next.searchParams.set("hop", String(hop + 1));
+    after(async () => {
+      await fetch(next, { headers: { authorization: `Bearer ${secret}` } }).catch(() => undefined);
+    });
+  }
+  return NextResponse.json({ hop, ...status });
 }
 
-/** "Scan Inbox Now" button (signed-in team member) — also accepts the cron secret. */
+/** "Scan Inbox Now" (signed-in team member) — one time-boxed batch; click again while `remaining` > 0. */
 export async function POST(req: Request) {
   if (!cronOk(req) && !(await sessionOk())) return NextResponse.json({ error: "Sign in required" }, { status: 401 });
   const status = await scanInbox("manual");

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArrowUpRight, Check, Inbox, Mail, MailX, MapPin, Paperclip, RefreshCw, RotateCcw, Search, Undo2, X } from "lucide-react";
-import type { EmailDealDTO } from "@/lib/email-deals";
+import type { EmailDealDTO, EmailDealflowData } from "@/lib/email-deals";
 import type { ScanStatus } from "@/lib/email-scan";
 import { cx, fmtDateTime, fmtMoney } from "@/lib/format";
 import { Button, FitBadge, PageHeader, Segmented, toast } from "@/components/ui";
@@ -12,10 +12,12 @@ import { Button, FitBadge, PageHeader, Segmented, toast } from "@/components/ui"
 type View = "relevant" | "all" | "Promoted" | "Dismissed";
 const isRelevant = (e: EmailDealDTO) => e.isDeal && e.fitScore !== "Low Fit";
 
-export function EmailDealflow({ initial, initialStatus, mailbox }: { initial: EmailDealDTO[]; initialStatus: ScanStatus | null; mailbox: string | null }) {
+export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
   const router = useRouter();
-  const [items, setItems] = useState(initial);
-  const [status, setStatus] = useState(initialStatus);
+  const { mailbox } = initial;
+  const [items, setItems] = useState(initial.deals);
+  const [meta, setMeta] = useState({ totalScanned: initial.totalScanned, nonDealsShown: initial.nonDealsShown, nonDealsTotal: initial.nonDealsTotal });
+  const [status, setStatus] = useState(initial.status);
   const [view, setView] = useState<View>("relevant");
   const [q, setQ] = useState("");
   const [scanning, setScanning] = useState(false);
@@ -26,7 +28,7 @@ export function EmailDealflow({ initial, initialStatus, mailbox }: { initial: Em
   const counts = useMemo(
     () => ({
       relevant: items.filter((e) => e.status === "New" && isRelevant(e)).length,
-      all: items.length,
+      all: meta.totalScanned,
       Promoted: items.filter((e) => e.status === "Promoted").length,
       Dismissed: items.filter((e) => e.status === "Dismissed").length,
     }),
@@ -59,12 +61,18 @@ export function EmailDealflow({ initial, initialStatus, mailbox }: { initial: Em
     try {
       const res = await fetch("/api/email-scan", { method: "POST" });
       const s = (await res.json()) as ScanStatus & { error?: string };
-      if (s.at) setStatus(s);
+      if (s.at && res.status !== 409) setStatus(s);
       if (!res.ok || !s.ok) { toast(s.error ?? "Scan failed", { tone: "error", ms: 6000 }); return; }
-      const list = await fetch("/api/email-deals").then((r) => r.json()) as { deals: EmailDealDTO[] };
+      const list = (await fetch("/api/email-deals").then((r) => r.json())) as EmailDealflowData;
       setItems(list.deals);
+      setMeta({ totalScanned: list.totalScanned, nonDealsShown: list.nonDealsShown, nonDealsTotal: list.nonDealsTotal });
       router.refresh(); // sidebar badge
-      toast(s.newMessages ? `Scanned ${s.newMessages} new email${s.newMessages === 1 ? "" : "s"} · ${s.relevant} relevant deal${s.relevant === 1 ? "" : "s"}${s.remaining ? ` · ${s.remaining} more next scan` : ""}` : "Inbox is up to date — no new emails", { tone: "success", ms: 4500 });
+      const n = (v: number) => v.toLocaleString("en-US");
+      const found = `${n(s.processed)} email${s.processed === 1 ? "" : "s"} processed · ${n(s.relevant)} relevant deal${s.relevant === 1 ? "" : "s"}`;
+      toast(
+        s.remaining > 0 ? `${found} · ${n(s.remaining)} left in backlog — click Scan again to continue` : s.processed ? `${found} · inbox fully synced` : "Inbox is up to date — no new emails",
+        { tone: "success", ms: s.remaining > 0 ? 6500 : 4500 },
+      );
     } catch {
       toast("Couldn't reach the server", { tone: "error" });
     } finally {
@@ -106,6 +114,8 @@ export function EmailDealflow({ initial, initialStatus, mailbox }: { initial: Em
 
   const open = items.find((e) => e.id === openId) ?? null;
   const connected = Boolean(mailbox);
+  const backlog = status?.ok ? status.remaining : 0;
+  const progress = status?.totalInMailbox ? Math.max(1, Math.round(((status.totalInMailbox - status.remaining) / status.totalInMailbox) * 100)) : 0;
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -119,14 +129,31 @@ export function EmailDealflow({ initial, initialStatus, mailbox }: { initial: Em
             </span>
             <span className="text-faint">·</span>
             <span className="num">{status?.at ? `Last synced ${fmtDateTime(status.at)}${status.trigger === "cron" ? " (daily auto-scan)" : ""}` : "Never synced"}</span>
+            {status?.ok && status.totalInMailbox > 0 && (
+              <>
+                <span className="text-faint">·</span>
+                {status.remaining > 0 ? (
+                  <span className="num text-gold-deep">{status.remaining.toLocaleString("en-US")} of {status.totalInMailbox.toLocaleString("en-US")} emails left to scan</span>
+                ) : (
+                  <span className="num">All {status.totalInMailbox.toLocaleString("en-US")} emails scanned</span>
+                )}
+              </>
+            )}
             {status && !status.ok && status.error && <span className="w-full text-neg">{status.error}</span>}
           </span>
         }
         right={
-          <Button variant="primary" onClick={scan} disabled={scanning} className="h-9 px-4 text-[12.5px]">
-            <RefreshCw size={14} className={cx(scanning && "animate-spin [animation-duration:1.2s]")} />
-            {scanning ? "Scanning inbox…" : "Scan Inbox Now"}
-          </Button>
+          <div className="flex w-full flex-col items-stretch gap-1.5 md:w-auto md:items-end">
+            <Button variant="primary" onClick={scan} disabled={scanning} className="h-9 justify-center px-4 text-[12.5px]">
+              <RefreshCw size={14} className={cx(scanning && "animate-spin [animation-duration:1.2s]")} />
+              {scanning ? "Scanning inbox…" : backlog > 0 ? `Continue Scan · ${backlog.toLocaleString("en-US")} left` : "Scan Inbox Now"}
+            </Button>
+            {status?.ok && status.totalInMailbox > 0 && backlog > 0 && (
+              <div className="h-1 w-full overflow-hidden rounded-full bg-line md:w-[220px]" title={`${progress}% of the mailbox scanned`}>
+                <div className="ease-spring h-full rounded-full bg-gold transition-[width] duration-700" style={{ width: `${progress}%` }} />
+              </div>
+            )}
+          </div>
         }
       />
 
@@ -152,7 +179,12 @@ export function EmailDealflow({ initial, initialStatus, mailbox }: { initial: Em
         {shown.map((e, i) => (
           <EmailCard key={e.id} e={e} i={i} busy={busy.has(e.id)} leaving={leaving.has(e.id)} onOpen={() => setOpenId(e.id)} onPromote={() => promote(e)} onDismiss={() => setEmailStatus(e, "Dismissed")} onRestore={() => setEmailStatus(e, "New")} />
         ))}
-        {shown.length === 0 && <Empty view={view} connected={connected} scanned={items.length > 0} />}
+        {shown.length === 0 && <Empty view={view} connected={connected} scanned={meta.totalScanned > 0} />}
+        {view === "all" && !q && meta.nonDealsTotal > meta.nonDealsShown && (
+          <p className="pt-1 text-center text-[11.5px] text-faint">
+            Showing every deal email and the latest {meta.nonDealsShown.toLocaleString("en-US")} of {meta.nonDealsTotal.toLocaleString("en-US")} non-deal emails (newsletters, notifications).
+          </p>
+        )}
       </div>
 
       {open && (

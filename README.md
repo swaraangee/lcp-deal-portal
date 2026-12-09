@@ -63,8 +63,11 @@ All variables are documented in `.env.example`.
   the listing / Quick Import and can't be edited in the app (the API rejects them too). The team changes only
   LCP status (and pass reason), broker listing status, notes, and the CIM Tracker tick.
 - **Email Dealflow** (sidebar, with a "N new" badge): scans the acquisitions inbox over IMAP — daily via Vercel
-  Cron and on demand with *Scan Inbox Now*. Each run reads mail since the last completed scan (first run: last 7
-  days), never re-imports a Message-ID, separates broker teasers from newsletters / notifications / auto-replies,
+  Cron and on demand with *Scan Inbox Now*. The whole mailbox is scanned, tracked by IMAP UID: each request
+  (~35 s) takes new mail first, then works the historical backlog newest-first, and reports how many emails were
+  processed and how many remain — click *Continue Scan* until it reaches 0 (the daily cron also chains itself
+  through the backlog). Once synced, runs only see mail above the last synced UID. It never re-imports a
+  Message-ID, separates broker teasers from newsletters / notifications / auto-replies,
   extracts title, broker, location, revenue, EBITDA and asking price, and scores each teaser against the active
   Mandate & Keywords. *Promote to Pipeline* creates a Deal (source "Email Dealflow — <broker>"); *Dismiss* hides it.
   Non-deal mail keeps only headers and a snippet.
