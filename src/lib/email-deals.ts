@@ -1,7 +1,8 @@
 /** Email Dealflow persistence: DTOs, list queries and Promote to Pipeline. Server-only. */
 import type { EmailDeal } from "@prisma/client";
 import { prisma } from "./db";
-import { createDeal, findDuplicate, type DealInput } from "./deals";
+import { createDeal, dedupeKey, findDuplicate, type DealInput } from "./deals";
+import { fingerprintTombstone, isTombstoned, messageTombstone } from "./cim-tracker";
 import { LIMITS } from "./limits";
 import { loadMandate } from "./mandate";
 import type { ParsedListing } from "./parse";
@@ -62,7 +63,7 @@ export const newRelevantCount = () => prisma.emailDeal.count({ where: { status: 
 export const emailSourceLabel = (e: Pick<EmailDeal, "brokerFirm" | "senderName" | "senderEmail">) =>
   `Email Dealflow — ${e.brokerFirm || e.senderName || e.senderEmail || "Unknown sender"}`;
 
-export type PromoteResult = { ok: true; dealId: string } | { ok: false; status: number; error: string; duplicateId?: string; duplicateTitle?: string };
+export type PromoteResult = { ok: true; dealId: string } | { ok: false; status: number; error: string; duplicateId?: string; duplicateTitle?: string; cimTracker?: boolean };
 
 export async function promoteEmailDeal(id: string, author: string, force = false): Promise<PromoteResult> {
   const e = await prisma.emailDeal.findUnique({ where: { id } });
@@ -95,6 +96,8 @@ export async function promoteEmailDeal(id: string, author: string, force = false
     origin: "email",
   };
   if (!force) {
+    if (await isTombstoned([messageTombstone(e.messageId), fingerprintTombstone(dedupeKey(input))]))
+      return { ok: false, status: 409, error: "Already added to the CIM Tracker", cimTracker: true };
     // Email Dealflow is kept separate from Website Deals: only another email-promoted deal counts as a duplicate
     const dup = await findDuplicate(input, { origin: "email" });
     if (dup) return { ok: false, status: 409, error: "duplicate", duplicateId: dup.id, duplicateTitle: dup.title };

@@ -1,7 +1,7 @@
 /** Deal persistence: scoring, dedupe, contact linking, drive time. Server-only. */
 import type { Deal, BrokerContact, Source, Prisma } from "@prisma/client";
 import { prisma } from "./db";
-import { classifySector, detectListingStatus, normalizeState, scoreDeal, type FitWeight } from "./criteria";
+import { classifySector, detectListingStatus, normalizeState, normalizeStatus, scoreDeal, type FitWeight } from "./criteria";
 import { computeDrive, type DriveResult } from "./geo";
 import type { DealDTO } from "./types";
 import { clampText, LIMITS } from "./limits";
@@ -207,7 +207,7 @@ export function toDTO(d: DealWithRels): DealDTO {
     contactId: d.contactId, contactExisting: d.contact?.existingRelationship ?? false,
     listingStatus: d.listingStatus,
     movedToCimTracker: d.movedToCimTracker,
-    status: d.status, passReason: d.passReason, notes: d.notes,
+    status: normalizeStatus(d.status), passReason: d.passReason, notes: d.notes,
     fitBadge: d.fitBadge, sizeFit: d.sizeFit, geoFit: d.geoFit, sectorFit: d.sectorFit, fitReasons: reasons,
     origin: d.origin, dateAdded: d.dateAdded.toISOString(), updatedAt: d.updatedAt.toISOString(),
   };

@@ -28,8 +28,15 @@ export function withinRadius(driveMinutes?: number | null, driveMiles?: number |
 }
 export type CoreState = (typeof CORE_STATES)[number];
 
-export const STATUSES = ["New", "Reviewing", "NDA Sent", "CIM Received", "Passed"] as const;
+/**
+ * Pipeline statuses. "Added to CIM Tracker" is never stored: choosing it tombstones the listing and deletes the
+ * deal (see discardToCimTracker) — the CIM Tracker sheet is the system of record from then on.
+ */
+export const CIM_STATUS = "Added to CIM Tracker";
+export const STATUSES = ["New", "Reviewed", CIM_STATUS] as const;
 export type DealStatus = (typeof STATUSES)[number];
+/** Rows saved under the old workflow (Reviewing, NDA Sent, CIM Received, Passed) read as "Reviewed". */
+export const normalizeStatus = (s: string): DealStatus => (s === "New" ? "New" : "Reviewed");
 
 export const PASS_REASONS = [
   "Below $1M EBITDA",

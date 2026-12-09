@@ -8,7 +8,7 @@ import { currentUser } from "@/lib/session";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const deals = await prisma.deal.findMany({ include: dealInclude, orderBy: { dateAdded: "desc" } });
+  const deals = await prisma.deal.findMany({ where: { movedToCimTracker: false }, include: dealInclude, orderBy: { dateAdded: "desc" } }) // legacy CIM ticks stay hidden;
   return NextResponse.json(deals.map(toDTO));
 }
 

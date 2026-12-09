@@ -21,6 +21,8 @@ import { domainOf, platformName } from "./sources";
 import { analyzeEmail, bestBodyText, cleanBody } from "./email-analyze";
 import { CORE_STATES } from "./criteria";
 import { cappedJson, clampText, LIMITS } from "./limits";
+import { dedupeKey } from "./deals";
+import { fingerprintTombstone, isTombstoned, messageTombstone } from "./cim-tracker";
 
 const STATUS_KEY = "emailScan.status";
 const CURSOR_KEY = "emailScan.cursor";
@@ -282,6 +284,12 @@ async function processMessage(
   }
 
   const p = a.parsed;
+  // Already added to the CIM Tracker (same Message-ID, or the same deal re-sent): keep the record, but dismissed.
+  // Same fingerprint inputs as promoteEmailDeal builds for the pipeline deal.
+  const fp = a.isDeal
+    ? dedupeKey({ brokerFirm: a.brokerFirm, revenue: p.revenue, ebitda: p.ebitda, cashFlow: p.cashFlow, askingPrice: p.askingPrice, city: p.city, locationText: p.locationText ?? a.geography, title: a.title?.slice(0, LIMITS.title) || subject.slice(0, 500) || "(no subject)" })
+    : null;
+  const inCimTracker = a.isDeal && (await isTombstoned([messageTombstone(messageId), fingerprintTombstone(fp)]).catch(() => false));
   const created = await prisma.emailDeal
     .create({
       data: {
@@ -295,7 +303,7 @@ async function processMessage(
         bodyText: a.isDeal ? clampText(text, LIMITS.bodyText) : null,
         attachments: attachments.length ? JSON.stringify(attachments.slice(0, 20)) : null,
         isDeal: a.isDeal,
-        flagReason: a.flagReason.slice(0, 500),
+        flagReason: (inCimTracker ? `Already added to the CIM Tracker — ${a.flagReason}` : a.flagReason).slice(0, 500),
         extractedTitle: a.title?.slice(0, LIMITS.title) ?? null,
         brokerFirm: a.brokerFirm,
         sector: a.isDeal ? p.sector : null,
@@ -308,7 +316,7 @@ async function processMessage(
         fitScore: a.fitScore,
         fitRationale: a.isDeal ? JSON.stringify(a.reasons) : null,
         parsedJson: a.isDeal ? cappedJson({ ...p }) : null,
-        status: "New",
+        status: inCimTracker ? "Dismissed" : "New",
         mailbox: mailboxKey,
       },
     })
@@ -317,5 +325,5 @@ async function processMessage(
       throw e;
     });
   if (!created) return null;
-  return { isDeal: a.isDeal, relevant: a.isDeal && a.fitScore !== "Low Fit" };
+  return { isDeal: a.isDeal, relevant: a.isDeal && a.fitScore !== "Low Fit" && !inCimTracker };
 }

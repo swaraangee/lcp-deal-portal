@@ -214,32 +214,6 @@ export function Segmented<T extends string>({ value, onChange, options, classNam
   );
 }
 
-/** Round "Moved to CIM Tracker" tick with a pop + drawn checkmark. */
-export function CimCheck({ checked, onChange, size = 18, label = "Moved to CIM Tracker" }: { checked: boolean; onChange: (v: boolean) => void; size?: number; label?: string }) {
-  return (
-    <button
-      type="button"
-      role="checkbox"
-      aria-checked={checked}
-      aria-label={label}
-      title={checked ? `${label} — click to move back to the active pipeline` : `Mark as ${label.toLowerCase()}`}
-      onClick={(e) => {
-        e.stopPropagation();
-        onChange(!checked);
-      }}
-      className={cx(
-        "inline-flex shrink-0 items-center justify-center rounded-full border transition-colors duration-200",
-        checked ? "check-pop border-accent bg-accent text-on-accent" : "border-line-strong bg-surface text-transparent hover:border-accent hover:bg-accent-soft",
-      )}
-      style={{ width: size, height: size }}
-    >
-      <svg viewBox="0 0 16 16" width={size * 0.62} height={size * 0.62} fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-        <path d="M3.5 8.5l3 3 6-7" className={checked ? "check-draw" : undefined} />
-      </svg>
-    </button>
-  );
-}
-
 // ── Toasts ──────────────────────────────────────────────────────────────────
 type ToastTone = "default" | "success" | "error";
 interface ToastMsg {

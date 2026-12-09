@@ -10,7 +10,8 @@ import { dedupeKey } from "./deals";
 
 export const WEBSITE_ORIGIN = "scrape";
 export const WEBSITE_RETENTION_DAYS = 30;
-const TOMBSTONE_DAYS = 180;
+/** PurgedListing tombstones (retention purges and deals added to the CIM Tracker) expire after this long. */
+export const TOMBSTONE_DAYS = 180;
 const DAY_MS = 86_400_000;
 
 /** Query params that only track the click, never identify the listing. */
@@ -92,7 +93,7 @@ export function websiteIdentity(l: { listingUrl: string; rawText?: string | null
   return { listingKey: canonicalListingUrl(l.listingUrl), brokerListingId: brokerListingIdOf(l.listingUrl, card) };
 }
 
-const tombstoneKeys = (sourceId: string | null, id: WebsiteIdentity) => [
+export const tombstoneKeys = (sourceId: string | null, id: WebsiteIdentity) => [
   ...(id.listingKey ? [`url|${id.listingKey}`] : []),
   ...(sourceId && id.brokerListingId ? [`id|${sourceId}|${id.brokerListingId}`] : []),
 ];
@@ -128,7 +129,7 @@ export async function findWebsiteDuplicate(
 
 /**
  * A Website Deal the team has acted on counts as promoted to the active pipeline and is never purged:
- * status moved off "New" (Reviewing, NDA Sent, CIM Received, Passed), ticked as moved to the CIM Tracker,
+ * status moved off "New" (Reviewed — or a legacy status), the legacy "Moved to CIM Tracker" tick,
  * notes written, or any activity-log entry (calls, emails, status changes, comments).
  */
 const untouched: Prisma.DealWhereInput = {

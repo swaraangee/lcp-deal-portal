@@ -155,6 +155,10 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
     try {
       const res = await fetch(`/api/email-deals/${e.id}/promote`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ force }) });
       const body = await res.json();
+      if (res.status === 409 && body.cimTracker) {
+        toast("This deal was already added to the CIM Tracker", { ms: 8000, action: { label: "Add anyway", run: () => void promote(e, true) } });
+        return;
+      }
       if (res.status === 409 && body.duplicateId) {
         toast(`Looks like it's already in the pipeline: “${body.duplicateTitle}”`, { ms: 8000, action: { label: "Add anyway", run: () => void promote(e, true) } });
         return;
@@ -366,7 +370,8 @@ function Money({ label, v }: { label: string; v: number | null }) {
 }
 
 function StatusTag({ e }: { e: EmailDealDTO }) {
-  if (e.status === "Promoted") return <span className="inline-flex items-center gap-1 rounded-full border border-pos-line bg-pos-soft px-2 py-px text-[11px] font-medium text-pos"><Check size={11} /> In pipeline</span>;
+  if (e.status === "Promoted")
+    return <span className="inline-flex items-center gap-1 rounded-full border border-pos-line bg-pos-soft px-2 py-px text-[11px] font-medium text-pos"><Check size={11} /> {e.promotedDealId ? "In pipeline" : "Added to CIM Tracker"}</span>;
   if (e.status === "Dismissed") return <span className="rounded-full border border-line bg-line-2 px-2 py-px text-[11px] text-muted">Dismissed</span>;
   if (!e.isDeal) return <span className="rounded-full border border-line bg-line-2 px-2 py-px text-[11px] text-muted" title={e.flagReason ?? undefined}>Not a deal</span>;
   return null;

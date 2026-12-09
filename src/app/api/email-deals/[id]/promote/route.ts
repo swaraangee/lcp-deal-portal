@@ -11,7 +11,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const { id } = await params;
   const body = (await req.json().catch(() => ({}))) as { force?: boolean };
   const r = await promoteEmailDeal(id, await currentUser(), Boolean(body.force));
-  if (!r.ok) return NextResponse.json({ error: r.error, duplicateId: r.duplicateId, duplicateTitle: r.duplicateTitle }, { status: r.status });
+  if (!r.ok) return NextResponse.json({ error: r.error, duplicateId: r.duplicateId, duplicateTitle: r.duplicateTitle, cimTracker: r.cimTracker }, { status: r.status });
   const row = await prisma.emailDeal.findUniqueOrThrow({ where: { id } });
   return NextResponse.json({ dealId: r.dealId, email: toEmailDTO(row) });
 }

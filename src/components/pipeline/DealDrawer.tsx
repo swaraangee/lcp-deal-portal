@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, Check, CircleDashed, CircleX, ExternalLink, Loader2, Mail, Phone, Trash2, X } from "lucide-react";
 import type { DealDTO } from "@/lib/types";
-import { ebitdaMargin, LISTING_STATUSES, MARGIN_TARGET, PASS_REASONS, withinRadius } from "@/lib/criteria";
+import { CIM_STATUS, ebitdaMargin, LISTING_STATUSES, MARGIN_TARGET, withinRadius } from "@/lib/criteria";
 import { cx, fmtDate, fmtDrive, fmtMoney, fmtMultiple, fmtPct, fmtPhone, multiple, relativeDay, telHref } from "@/lib/format";
-import { CimCheck, CopyButton, FitBadge, toast } from "../ui";
+import { CopyButton, FitBadge, toast } from "../ui";
 import { CIM_TRACKER_URL, DriveBadge, ListingBadge, StatusSelect } from "./Pipeline";
 import { ActivityLog } from "./Collaboration";
 import type { DriveView } from "./Origin";
@@ -15,12 +15,12 @@ type SaveState = "idle" | "saving" | "saved" | "error";
 
 /**
  * Deal detail. Everything that comes from the listing (financials, sector, location, broker, source) is
- * read-only; the team can only change pipeline status, notes, and the "Moved to CIM Tracker" tick.
+ * read-only; the team can only change pipeline status and notes. "Added to CIM Tracker" removes the deal from the portal.
  */
 export function DealDrawer({
-  deal: d, customDrive, onClose, onPatch, onMoved, onDeleted,
+  deal: d, customDrive, onClose, onPatch, onStatus, onDeleted,
 }: {
-  deal: DealDTO; customDrive: (DriveView & { label: string }) | null; onClose: () => void; onPatch: Save; onMoved: (v: boolean) => void; onDeleted: () => void;
+  deal: DealDTO; customDrive: (DriveView & { label: string }) | null; onClose: () => void; onPatch: Save; onStatus: (s: string) => Promise<void>; onDeleted: () => void;
 }) {
   const [saving, setSaving] = useState<SaveState>("idle");
   const [error, setError] = useState<string | null>(null);
@@ -108,11 +108,10 @@ export function DealDrawer({
         <div className="scroll-thin flex-1 space-y-4 overflow-y-auto bg-alabaster px-4 py-5 md:px-7">
           {/* Actions — the only editable part of a deal */}
           <Card title="Pipeline" i={0} tone="gold">
-            <div className={cx("flex items-center gap-3 rounded-lg border px-3.5 py-3 transition-colors duration-300", d.movedToCimTracker ? "border-accent-line bg-accent-soft" : "border-line bg-surface")}>
-              <CimCheck checked={d.movedToCimTracker} onChange={onMoved} size={22} />
+            <div className="flex items-center gap-3 rounded-lg border border-line bg-surface px-3.5 py-3">
               <div className="min-w-0 flex-1">
-                <div className="text-[13px] font-medium text-ink">Moved to CIM Tracker</div>
-                <div className="text-[11.5px] text-muted">{d.movedToCimTracker ? "Hidden from the active pipeline — untick to bring it back." : "Tick once this deal has been added to the team sheet."}</div>
+                <div className="text-[13px] font-medium text-ink">CIM Tracker</div>
+                <div className="text-[11.5px] text-muted">Once the deal is in the team sheet, set status to “{CIM_STATUS}” — it&apos;s removed from the portal and never re-imported by scans.</div>
               </div>
               <a href={CIM_TRACKER_URL} target="_blank" rel="noreferrer" className="inline-flex shrink-0 items-center gap-1 text-[12px] font-medium text-accent-deep hover:underline">
                 Open sheet <ExternalLink size={11} />
@@ -120,7 +119,7 @@ export function DealDrawer({
             </div>
             <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Labeled label="LCP status">
-                <StatusSelect value={d.status} onChange={async (s) => { if (typeof (await save({ status: s })) !== "string") toast(`Status → ${s}`, { tone: "success", ms: 2200 }); }} className="h-9" />
+                <StatusSelect value={d.status} onChange={(s) => { if (s === CIM_STATUS) close(); void onStatus(s); }} className="h-9" />
               </Labeled>
               <Labeled label="Broker listing status">
                 <select value={d.listingStatus} onChange={(e) => save({ listingStatus: e.target.value })} className="h-9 w-full rounded-md border border-line bg-surface px-2 text-[12px] outline-none transition-colors focus:border-accent">
@@ -129,18 +128,6 @@ export function DealDrawer({
                   ))}
                 </select>
               </Labeled>
-              {d.status === "Passed" && (
-                <div className="fade-in sm:col-span-2">
-                  <Labeled label="Pass reason">
-                    <select value={d.passReason ?? ""} onChange={(e) => save({ passReason: e.target.value || null })} className="h-9 w-full rounded-md border border-line bg-surface px-2 text-[12px] outline-none focus:border-accent">
-                      <option value="">— Select reason —</option>
-                      {PASS_REASONS.map((r) => (
-                        <option key={r}>{r}</option>
-                      ))}
-                    </select>
-                  </Labeled>
-                </div>
-              )}
             </div>
           </Card>
 

@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Check, ChevronDown, ClipboardPaste, SlidersHorizontal, Search, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ChevronDown, ClipboardPaste, MapPin, SlidersHorizontal, Search, X } from "lucide-react";
 import type { DealDTO } from "@/lib/types";
-import { CORE_STATES, EBITDA_MAX, EBITDA_MIN, ebitdaMargin, FEED_TIERS, LISTING_STATUSES, MARGIN_TARGET, SPOKEN_FOR, type Taxonomy, STATUSES, withinRadius } from "@/lib/criteria";
+import { CIM_STATUS, CORE_STATES, EBITDA_MAX, EBITDA_MIN, ebitdaMargin, FEED_TIERS, LISTING_STATUSES, MARGIN_TARGET, SPOKEN_FOR, type Taxonomy, STATUSES, withinRadius } from "@/lib/criteria";
 import { cx, fmtDate, fmtDateTime, fmtDrive, fmtMoney, fmtMultiple, fmtPct, multiple, relativeDay } from "@/lib/format";
-import { Button, CimCheck, FitBadge, MultiSelect, PageHeader, Segmented, Toggle, toast, useClickOutside, type Option } from "../ui";
+import { Button, FitBadge, MultiSelect, PageHeader, Segmented, Toggle, toast, useClickOutside, type Option } from "../ui";
 import { DealDrawer } from "./DealDrawer";
 import { QuickImport } from "./QuickImport";
 import { RefreshButton } from "./RefreshButton";
@@ -26,12 +26,11 @@ export interface ContactLite {
   existingRelationship: boolean;
 }
 
-/** The team's CIM Tracker (Google Sheet) — deals are copied there by hand, then ticked off here. */
+/** The team's CIM Tracker (Google Sheet) — deals are copied there by hand, then set to "Added to CIM Tracker" here. */
 export const CIM_TRACKER_URL = "https://docs.google.com/spreadsheets/d/1mGSIG9G-25BnHN0QrFDqwrLgdAePKtvpYQv3moLk5ok/edit?usp=sharing";
 
 type DateRange = "today" | "7d" | "30d" | "quarter" | "all" | "custom";
 type FitView = "priority" | "strong" | "all" | "out";
-type CimView = "active" | "moved" | "all";
 type SortKey = "fit" | "date" | "revenue" | "ebitda" | "asking" | "drive" | "status";
 
 const FIT_RANK: Record<string, number> = { "Strong Fit": 0, "Partial Fit": 1, "Out of Box": 2 };
@@ -56,11 +55,10 @@ export function Pipeline(props: {
   // Filter panel: collapsed by default, the user's open / closed choice persisted (see FILTERS_KEY)
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [filtersSettled, setFiltersSettled] = useState(false); // reveal finished → let dropdowns overflow the panel
-  /** Rows playing their exit animation after a CIM tick — still rendered until it finishes. */
+  /** Rows playing their exit animation after "Added to CIM Tracker" — still rendered until it finishes. */
   const [leaving, setLeaving] = useState<Set<string>>(new Set());
 
   const [q, setQ] = useState(props.initialQuery);
-  const [cimView, setCimView] = useState<CimView>("active");
   const [date, setDate] = useState<DateRange>("all");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -86,7 +84,7 @@ export function Pipeline(props: {
     if (res.ok) setDeals(await res.json());
   }, []);
 
-  // Remote team: pick up teammates' status / CIM changes without a manual reload.
+  // Remote team: pick up teammates' status changes and discards without a manual reload.
   useEffect(() => {
     const tick = () => {
       if (document.visibilityState === "visible") void reload();
@@ -152,10 +150,6 @@ export function Pipeline(props: {
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return dateFiltered.filter((d) => {
-      if (!leaving.has(d.id)) {
-        if (cimView === "active" && d.movedToCimTracker) return false;
-        if (cimView === "moved" && !d.movedToCimTracker) return false;
-      }
       if (fitView === "priority" && d.fitBadge === "Out of Box") return false;
       if (fitView === "strong" && d.fitBadge !== "Strong Fit") return false;
       if (fitView === "out" && d.fitBadge !== "Out of Box") return false;
@@ -178,7 +172,7 @@ export function Pipeline(props: {
       }
       return true;
     });
-  }, [dateFiltered, q, cimView, leaving, fitView, firms, sectors, srcSel, statuses, tEbitda, tMargin, t60, tRadius, tOutside, tStates, hideSpoken, listingSel, drive]);
+  }, [dateFiltered, q, fitView, firms, sectors, srcSel, statuses, tEbitda, tMargin, t60, tRadius, tOutside, tStates, hideSpoken, listingSel, drive]);
 
   const sorted = useMemo(() => {
     const val = (d: DealDTO): number | null => {
@@ -208,21 +202,19 @@ export function Pipeline(props: {
     return {
       inView: visible.length,
       strong: visible.filter((d) => d.fitBadge === "Strong Fit").length,
-      active: visible.filter((d) => d.status === "NDA Sent" || d.status === "CIM Received").length,
+      fresh: visible.filter((d) => d.status === "New").length,
+      reviewed: visible.filter((d) => d.status === "Reviewed").length,
       within60: visible.filter((d) => (drive(d).minutes ?? Infinity) <= 60).length,
-      moved: deals.filter((d) => d.movedToCimTracker).length,
-      unmoved: deals.filter((d) => !d.movedToCimTracker).length,
       hidden: dateFiltered.filter((d) => d.fitBadge === "Out of Box").length,
       spoken: dateFiltered.filter((d) => SPOKEN_FOR.includes(d.listingStatus) && (fitView === "all" || d.fitBadge !== "Out of Box")).length,
-      movedInRange: dateFiltered.filter((d) => d.movedToCimTracker).length,
     };
-  }, [sorted, leaving, deals, dateFiltered, fitView, drive]);
+  }, [sorted, leaving, dateFiltered, fitView, drive]);
 
   const criteriaCount = [tEbitda, tMargin, t60, tRadius, tOutside, tStates].filter(Boolean).length;
   const secondaryCount = (date !== "all" ? 1 : 0) + firms.length + sectors.length + srcSel.length + statuses.length + listingSel.length + criteriaCount + (fitView !== "priority" ? 1 : 0) + (hideSpoken ? 0 : 1);
-  const anyFilter = q || cimView !== "active" || secondaryCount > 0;
+  const anyFilter = q || secondaryCount > 0;
   const clearAll = () => {
-    setQ(""); setCimView("active"); setDate("all"); setFrom(""); setTo(""); setFirms([]); setSectors([]); setSrcSel([]); setStatuses([]);
+    setQ(""); setDate("all"); setFrom(""); setTo(""); setFirms([]); setSectors([]); setSrcSel([]); setStatuses([]);
     setTEbitda(false); setTMargin(false); setT60(false); setTRadius(false); setTOutside(false); setTStates(false); setHideSpoken(true); setListingSel([]); setFitView("priority");
   };
 
@@ -263,39 +255,42 @@ export function Pipeline(props: {
     [upsert],
   );
 
-  /** Ticks / unticks "Moved to CIM Tracker" with an optimistic update, exit animation and Undo. */
-  const setMoved = useCallback(
-    async (d: DealDTO, moved: boolean, opts: { silent?: boolean } = {}) => {
-      const leavesView = (cimView === "active" && moved) || (cimView === "moved" && !moved);
-      if (leavesView && d.id !== openId) {
-        setLeaving((s) => new Set(s).add(d.id));
-        setTimeout(() => setLeaving((s) => {
-          const n = new Set(s);
-          n.delete(d.id);
-          return n;
-        }), LEAVE_MS);
-      }
-      upsert({ ...d, movedToCimTracker: moved });
-      const r = await patchDeal(d.id, { movedToCimTracker: moved });
-      if (typeof r === "string") {
-        upsert(d); // revert
-        return;
-      }
-      if (!opts.silent)
-        toast(moved ? `Moved to CIM Tracker · ${d.title}` : `Back in the active pipeline · ${d.title}`, {
-          tone: "success",
-          action: { label: "Undo", run: () => void setMoved({ ...d, movedToCimTracker: moved }, !moved, { silent: true }) },
-        });
-    },
-    [cimView, openId, upsert, patchDeal],
-  );
+  const markLeaving = (id: string, on: boolean) =>
+    setLeaving((s) => {
+      const n = new Set(s);
+      if (on) n.add(id);
+      else n.delete(id);
+      return n;
+    });
+
+  /**
+   * "Added to CIM Tracker": the server tombstones the listing (so scans never re-import it) and deletes the deal.
+   * The row fades out while the request runs and is dropped once both have finished.
+   */
+  const addToCimTracker = useCallback(async (d: DealDTO) => {
+    markLeaving(d.id, true);
+    const minFade = new Promise((r) => setTimeout(r, LEAVE_MS));
+    const res = await fetch(`/api/deals/${d.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: CIM_STATUS }) }).catch(() => null);
+    const body = (await res?.json().catch(() => ({}))) as { error?: string } | undefined;
+    if (!res?.ok && res?.status !== 404) {
+      markLeaving(d.id, false);
+      toast(body?.error ?? "Couldn't reach the server", { tone: "error" });
+      return;
+    }
+    await minFade;
+    setDeals((ds) => ds.filter((x) => x.id !== d.id));
+    setOpenId((o) => (o === d.id ? null : o));
+    markLeaving(d.id, false);
+    toast("Added to CIM Tracker and removed from portal", { tone: "success", ms: 4500 });
+  }, []);
 
   const setStatus = useCallback(
     async (d: DealDTO, s: string) => {
+      if (s === CIM_STATUS) return addToCimTracker(d);
       const r = await patchDeal(d.id, { status: s });
       if (typeof r !== "string") toast(`Status → ${s}`, { tone: "success", ms: 2200 });
     },
-    [patchDeal],
+    [patchDeal, addToCimTracker],
   );
 
   const open = deals.find((d) => d.id === openId) ?? null;
@@ -332,14 +327,14 @@ export function Pipeline(props: {
 
       {/* ── KPI cards ── */}
       <div className="grid grid-cols-2 gap-3 border-b border-line bg-alabaster px-4 py-4 sm:grid-cols-3 md:px-8 lg:grid-cols-5">
-        <Stat i={0} label={cimView === "moved" ? "Moved deals in view" : "Deals in view"} value={stats.inView} />
+        <Stat i={0} label="Deals in view" value={stats.inView} />
         <Stat i={1} label="Strong Fit" value={stats.strong} accent />
-        <Stat i={2} label="NDA / CIM in progress" value={stats.active} />
-        <Stat i={3} label={`Within 60 min of ${origin.isCustom ? origin.label : "HQ"}`} value={stats.within60} />
-        <Stat i={4} label="Moved to CIM Tracker" value={stats.moved} onClick={() => setCimView(cimView === "moved" ? "active" : "moved")} active={cimView === "moved"} />
+        <Stat i={2} label="New · to review" value={stats.fresh} />
+        <Stat i={3} label="Reviewed" value={stats.reviewed} />
+        <Stat i={4} label={`Within 60 min of ${origin.isCustom ? origin.label : "HQ"}`} value={stats.within60} />
       </div>
 
-      {/* ── Toolbar: search + view + Filters toggle; the full filter panel collapses beneath it ── */}
+      {/* ── Toolbar: search + Filters toggle; the full filter panel collapses beneath it ── */}
       <div className="rise z-30 border-b border-line bg-surface/90 px-4 py-3 backdrop-blur md:sticky md:top-0 md:px-8" style={{ "--i": 3 } as React.CSSProperties}>
         <div className="flex flex-wrap items-center gap-2 md:flex-nowrap">
           <div className="relative w-full sm:w-auto">
@@ -356,15 +351,6 @@ export function Pipeline(props: {
               </button>
             )}
           </div>
-          <Segmented<CimView>
-            value={cimView}
-            onChange={setCimView}
-            options={[
-              ["active", <>Active <Count n={stats.unmoved} /></>],
-              ["moved", <>Moved to CIM <Count n={stats.moved} /></>],
-              ["all", "All"],
-            ]}
-          />
           <div className="ml-auto flex shrink-0 items-center gap-2">
             {anyFilter ? (
               <button onClick={clearAll} className="fade-in px-1 text-[12px] font-medium text-muted underline-offset-2 transition-colors hover:text-ink hover:underline">
@@ -436,7 +422,6 @@ export function Pipeline(props: {
                   ]}
                 />
                 <Toggle on={hideSpoken && !listingSel.length} onChange={(v) => { setHideSpoken(v); setListingSel([]); }}>Hide Under Contract</Toggle>
-                <Toggle on={cimView === "active"} onChange={(v) => setCimView(v ? "active" : "all")}>Hide Moved to CIM</Toggle>
               </div>
             </div>
           </div>
@@ -445,54 +430,55 @@ export function Pipeline(props: {
 
       {/* ── Deals ── */}
       <div className="flex-1 px-4 py-5 md:px-8 md:py-6">
-        {/* Mobile: cards */}
-        {/* keyed by view: switching Active / Moved / fit view re-plays the quick row stagger */}
-        <div key={`m|${cimView}|${fitView}`} className="space-y-3 md:hidden">
+        {/* Mobile: cards — Date Added · Fit, then deal info, then status */}
+        {/* keyed by fit view: switching it re-plays the quick row stagger */}
+        <div key={`m|${fitView}`} className="space-y-3 md:hidden">
           {sorted.map((d, i) => (
-            <DealCard key={d.id} i={i} d={d} drive={drive(d)} customOrigin={origin.isCustom} leaving={leaving.has(d.id)} onOpen={() => setOpenId(d.id)} onStatus={(s) => setStatus(d, s)} onMoved={(v) => setMoved(d, v)} />
+            <DealCard key={d.id} i={i} d={d} drive={drive(d)} customOrigin={origin.isCustom} leaving={leaving.has(d.id)} onOpen={() => setOpenId(d.id)} onStatus={(s) => setStatus(d, s)} />
           ))}
         </div>
 
-        {/* Tablet / desktop: table with sticky first columns */}
+        {/* Tablet / desktop: Date Added · Fit Criteria · Deal Info · Status */}
         <div className="rise scroll-thin hidden overflow-x-auto rounded-xl border border-line bg-surface shadow-[0_1px_2px_rgba(15,23,42,0.04)] md:block" style={{ "--i": 4 } as React.CSSProperties}>
-          <table className="w-full min-w-[1160px] border-collapse text-left">
+          <table className="w-full min-w-[820px] border-collapse text-left">
             <thead>
               <tr className="border-b border-line bg-alabaster text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted">
-                <th className="sticky left-0 z-10 w-[56px] min-w-[56px] bg-alabaster px-4 py-3 text-center" title="Moved to CIM Tracker">CIM</th>
-                <Th className="sticky left-[56px] z-10 w-[320px] min-w-[280px] bg-alabaster shadow-[1px_0_0_var(--color-line)]">Deal</Th>
-                <Th {...sortProps("fit", 1)} className="w-[120px]">LCP Fit</Th>
-                <Th {...sortProps("date")} className="w-[96px]">Added</Th>
-                <Th {...sortProps("revenue")} right>Revenue</Th>
-                <Th {...sortProps("ebitda")} right>EBITDA</Th>
-                <Th {...sortProps("asking")} right>Asking</Th>
-                <Th {...sortProps("drive", 1)} className="w-[170px]">{driveLabel}</Th>
-                <Th className="min-w-[180px]">Broker</Th>
-                <Th {...sortProps("status", 1)} className="w-[150px]">Status</Th>
+                <Th {...sortProps("date")} className="w-[112px]">Date Added</Th>
+                <Th {...sortProps("fit", 1)} className="w-[128px]">Fit Criteria</Th>
+                <th className="px-4 py-3 font-semibold">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span>Deal Info</span>
+                    <span className="flex items-center gap-2 font-medium normal-case tracking-normal text-faint">
+                      Sort
+                      {([["revenue", "Revenue", -1], ["ebitda", "EBITDA", -1], ["asking", "Asking", -1], ["drive", "Drive", 1]] as const).map(([k, label, dir]) => (
+                        <button key={k} onClick={headerSort(k, dir)} className={cx("inline-flex items-center gap-0.5 transition-colors hover:text-ink", sort.key === k ? "text-ink" : "text-muted")}>
+                          {label}
+                          {sort.key === k && (sort.dir === 1 ? <ArrowUp size={10} /> : <ArrowDown size={10} />)}
+                        </button>
+                      ))}
+                    </span>
+                  </div>
+                </th>
+                <Th {...sortProps("status", 1)} className="w-[200px]">Status</Th>
               </tr>
             </thead>
-            <tbody key={`t|${cimView}|${fitView}`}>
+            <tbody key={`t|${fitView}`}>
               {sorted.map((d, i) => (
-                <DealRow key={d.id} i={i} d={d} drive={drive(d)} customOrigin={origin.isCustom} selected={d.id === openId} leaving={leaving.has(d.id)} onOpen={() => setOpenId(d.id)} onStatus={(s) => setStatus(d, s)} onMoved={(v) => setMoved(d, v)} />
+                <DealRow key={d.id} i={i} d={d} drive={drive(d)} customOrigin={origin.isCustom} selected={d.id === openId} leaving={leaving.has(d.id)} onOpen={() => setOpenId(d.id)} onStatus={(s) => setStatus(d, s)} />
               ))}
             </tbody>
           </table>
-          {sorted.length === 0 && <Empty cimView={cimView} hidden={stats.hidden} fitView={fitView} onReset={clearAll} />}
+          {sorted.length === 0 && <Empty hidden={stats.hidden} fitView={fitView} onReset={clearAll} />}
         </div>
         {sorted.length === 0 && (
           <div className="rounded-xl border border-line bg-surface md:hidden">
-            <Empty cimView={cimView} hidden={stats.hidden} fitView={fitView} onReset={clearAll} />
+            <Empty hidden={stats.hidden} fitView={fitView} onReset={clearAll} />
           </div>
         )}
 
         <div className="num mt-3 flex flex-col gap-1 text-[11px] text-faint lg:flex-row lg:justify-between">
           <span>
             Showing {stats.inView} of {deals.length} deals
-            {cimView === "active" && stats.movedInRange > 0 && (
-              <>
-                {" "}· {stats.movedInRange} moved to CIM hidden ·{" "}
-                <button className="text-muted underline underline-offset-2 hover:text-ink" onClick={() => setCimView("all")}>show</button>
-              </>
-            )}
             {fitView === "priority" && stats.hidden > 0 && (
               <>
                 {" "}· {stats.hidden} Out of Box hidden ·{" "}
@@ -519,7 +505,7 @@ export function Pipeline(props: {
           customDrive={origin.isCustom ? { ...drive(open), label: origin.fullLabel } : null}
           onClose={() => setOpenId(null)}
           onPatch={(p) => patchDeal(open.id, p)}
-          onMoved={(v) => setMoved(open, v)}
+          onStatus={(st) => setStatus(open, st)}
           onDeleted={() => {
             setDeals((ds) => ds.filter((x) => x.id !== open.id));
             setOpenId(null);
@@ -567,10 +553,10 @@ function Stat({ label, value, accent, i, onClick, active }: { label: string; val
   );
 }
 
-function Empty({ cimView, hidden, fitView, onReset }: { cimView: CimView; hidden: number; fitView: FitView; onReset: () => void }) {
+function Empty({ hidden, fitView, onReset }: { hidden: number; fitView: FitView; onReset: () => void }) {
   return (
     <div className="fade-in px-6 py-16 text-center">
-      <div className="font-serif text-[18px] text-ink">{cimView === "moved" ? "No deals moved to the CIM Tracker yet" : "No deals match these filters"}</div>
+      <div className="font-serif text-[18px] text-ink">No deals match these filters</div>
       <div className="mt-1 text-[12px] text-muted">
         {hidden > 0 && fitView === "priority" ? `${hidden} Out of Box deals are hidden by the default view. ` : ""}
         <button className="text-accent-deep underline underline-offset-2" onClick={onReset}>Reset filters</button>
@@ -609,97 +595,102 @@ function Added({ iso }: { iso: string }) {
   );
 }
 
-function DealRow({ d, i, drive, customOrigin, selected, leaving, onOpen, onStatus, onMoved }: { d: DealDTO; i: number; drive: DriveView; customOrigin: boolean; selected: boolean; leaving: boolean; onOpen: () => void; onStatus: (s: string) => void; onMoved: (v: boolean) => void }) {
+function Location({ d, drive, customOrigin }: { d: DealDTO; drive: DriveView; customOrigin: boolean }) {
+  const outside = withinRadius(d.driveMinutes, d.driveMiles) === false;
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1.5">
+      <MapPin size={11} className="shrink-0 text-faint" />
+      <span className="truncate text-ink-2">{[d.city, d.state].filter(Boolean).join(", ") || d.locationText || "Location undisclosed"}</span>
+      {outside && <span className="text-neg" title="Beyond 120 min / 60 mi of Great Neck — kept because financials meet the size mandate">⚑</span>}
+      <DriveBadge minutes={drive.minutes} miles={drive.miles} method={drive.method} radiusAware={!customOrigin} inline />
+    </span>
+  );
+}
+
+function Broker({ d }: { d: DealDTO }) {
+  return (
+    <span className="min-w-0 truncate" title={d.brokerFirm ?? undefined}>
+      <span className="font-medium text-ink-2">{d.brokerFirm ?? "Broker n/a"}</span>
+      {d.contactName && <span className="text-muted"> · {d.contactName}</span>}
+      {d.contactExisting && <span className="font-medium text-accent-deep" title="Existing LCP broker relationship"> · LCP</span>}
+    </span>
+  );
+}
+
+/** Revenue · EBITDA (+ margin) · Asking (+ multiple) — shared by the table's Deal Info cell and the mobile card. */
+function Financials({ d, className }: { d: DealDTO; className?: string }) {
   const margin = ebitdaMargin(d.revenue, d.ebitda);
   const mult = multiple(d.askingPrice, d.ebitda);
-  const outside = withinRadius(d.driveMinutes, d.driveMiles) === false;
+  return (
+    <dl className={cx("num grid grid-cols-3 gap-3", className)}>
+      <Mini label="Revenue" value={fmtMoney(d.revenue)} />
+      <Mini label="EBITDA" value={fmtMoney(d.ebitda)} sub={margin != null ? fmtPct(margin) : undefined} good={margin != null ? margin >= MARGIN_TARGET : undefined} />
+      <Mini label="Asking" value={fmtMoney(d.askingPrice)} sub={mult != null ? fmtMultiple(mult) : undefined} />
+    </dl>
+  );
+}
+
+function DealRow({ d, i, drive, customOrigin, selected, leaving, onOpen, onStatus }: { d: DealDTO; i: number; drive: DriveView; customOrigin: boolean; selected: boolean; leaving: boolean; onOpen: () => void; onStatus: (s: string) => void }) {
   const stop = (e: React.SyntheticEvent) => e.stopPropagation();
-  // sticky cells need an opaque background that follows the row's hover / selected state
-  const stickyBg = selected ? "bg-accent-soft" : "bg-surface group-hover:bg-alabaster";
+  const out = d.fitBadge === "Out of Box";
   return (
     <tr
       onClick={onOpen}
       data-selected={selected}
-      className={cx("deal-row rise group cursor-pointer border-b border-line-2 align-top last:border-b-0", selected ? "bg-accent-soft" : "hover:bg-alabaster", leaving && "leaving", d.fitBadge === "Out of Box" && "text-muted")}
+      className={cx("deal-row rise group cursor-pointer border-b border-line-2 align-top last:border-b-0", selected ? "bg-accent-soft" : "hover:bg-alabaster", leaving && "leaving", out && "text-muted")}
       style={{ "--i": Math.min(i, 12) + 5 } as React.CSSProperties}
     >
-      <td className={cx("sticky left-0 z-[1] px-4 py-4 text-center transition-colors", stickyBg)} onClick={stop}>
-        <CimCheck checked={d.movedToCimTracker} onChange={onMoved} />
-      </td>
-      <td className={cx("sticky left-[56px] z-[1] w-[320px] max-w-[360px] px-4 py-4 shadow-[1px_0_0_var(--color-line-2)] transition-colors", stickyBg)}>
-        <div className={cx("font-serif text-[15px] font-medium leading-snug", d.fitBadge === "Out of Box" ? "text-ink-2" : "text-ink")}>{d.title}</div>
-        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-muted">
-          <span className="max-w-[300px] truncate">{metaLine(d)}</span>
-          {d.listingStatus !== "Available" && <ListingBadge status={d.listingStatus} />}
-        </div>
+      <td className="px-4 py-4">
+        <Added iso={d.dateAdded} />
       </td>
       <td className="px-4 py-4">
         <FitBadge fit={d.fitBadge} />
       </td>
       <td className="px-4 py-4">
-        <Added iso={d.dateAdded} />
-      </td>
-      <td className="num px-4 py-4 text-right text-[13px] text-ink">{fmtMoney(d.revenue)}</td>
-      <td className="num px-4 py-4 text-right">
-        <div className="text-[13px] font-medium text-ink">{fmtMoney(d.ebitda)}</div>
-        {margin != null && <div className={cx("mt-0.5 whitespace-nowrap text-[11px]", margin >= MARGIN_TARGET ? "text-pos" : "text-neg")}>{fmtPct(margin)} margin</div>}
-      </td>
-      <td className="num px-4 py-4 text-right">
-        <div className="text-[13px] text-ink">{fmtMoney(d.askingPrice)}</div>
-        {mult != null && <div className="mt-0.5 whitespace-nowrap text-[11px] text-faint">{fmtMultiple(mult)} EBITDA</div>}
-      </td>
-      <td className="px-4 py-4 text-[12.5px]">
-        <div className="whitespace-nowrap text-ink-2">
-          {[d.city, d.state].filter(Boolean).join(", ") || d.locationText || "—"}
-          {outside && <span className="ml-1 text-neg" title="Beyond 120 min / 60 mi of Great Neck — kept because financials meet the size mandate">⚑</span>}
-        </div>
-        <div className="mt-1">
-          <DriveBadge minutes={drive.minutes} miles={drive.miles} method={drive.method} radiusAware={!customOrigin} inline />
-        </div>
-      </td>
-      <td className="px-4 py-4 text-[12.5px]">
-        <div className="max-w-[220px] truncate font-medium text-ink-2" title={d.brokerFirm ?? undefined}>{d.brokerFirm ?? "—"}</div>
-        <div className="mt-0.5 text-[11.5px] text-muted">
-          {d.contactName ?? "—"}
-          {d.contactExisting && <span className="ml-1 font-medium text-accent-deep" title="Existing LCP broker relationship">· LCP</span>}
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between lg:gap-6">
+          <div className="min-w-0 flex-1">
+            <div className={cx("font-serif text-[15px] font-medium leading-snug", out ? "text-ink-2" : "text-ink")}>{d.title}</div>
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-muted">
+              <span className="max-w-[360px] truncate">{metaLine(d)}</span>
+              {d.listingStatus !== "Available" && <ListingBadge status={d.listingStatus} />}
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
+              <Location d={d} drive={drive} customOrigin={customOrigin} />
+              <Broker d={d} />
+            </div>
+          </div>
+          <Financials d={d} className="shrink-0 lg:w-[300px] lg:text-right" />
         </div>
       </td>
       <td className="px-4 py-4" onClick={stop}>
         <StatusSelect value={d.status} onChange={onStatus} />
-        {d.status === "Passed" && d.passReason && <div className="mt-1 text-[10.5px] leading-tight text-faint">{d.passReason}</div>}
       </td>
     </tr>
   );
 }
 
-function DealCard({ d, i, drive, customOrigin, leaving, onOpen, onStatus, onMoved }: { d: DealDTO; i: number; drive: DriveView; customOrigin: boolean; leaving: boolean; onOpen: () => void; onStatus: (s: string) => void; onMoved: (v: boolean) => void }) {
-  const margin = ebitdaMargin(d.revenue, d.ebitda);
-  const mult = multiple(d.askingPrice, d.ebitda);
+function DealCard({ d, i, drive, customOrigin, leaving, onOpen, onStatus }: { d: DealDTO; i: number; drive: DriveView; customOrigin: boolean; leaving: boolean; onOpen: () => void; onStatus: (s: string) => void }) {
   const stop = (e: React.SyntheticEvent) => e.stopPropagation();
   return (
     <article onClick={onOpen} className={cx("deal-card rise cursor-pointer rounded-xl border border-line bg-surface p-4", leaving && "leaving")} style={{ "--i": Math.min(i, 10) + 5 } as React.CSSProperties}>
       <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="font-serif text-[16px] font-medium leading-snug text-ink">{d.title}</div>
-          <div className="mt-1 truncate text-[11.5px] text-muted">{metaLine(d)}</div>
+        <div>
+          <Added iso={d.dateAdded} />
         </div>
         <FitBadge fit={d.fitBadge} />
       </div>
-      <dl className="num mt-3 grid grid-cols-3 gap-2 rounded-lg bg-alabaster px-3 py-2.5">
-        <Mini label="Revenue" value={fmtMoney(d.revenue)} />
-        <Mini label="EBITDA" value={fmtMoney(d.ebitda)} sub={margin != null ? fmtPct(margin) : undefined} good={margin != null ? margin >= MARGIN_TARGET : undefined} />
-        <Mini label="Asking" value={fmtMoney(d.askingPrice)} sub={mult != null ? fmtMultiple(mult) : undefined} />
-      </dl>
-      <div className="mt-3 flex items-center justify-between gap-2 text-[12px] text-ink-2">
-        <span className="truncate">{[d.city, d.state].filter(Boolean).join(", ") || d.locationText || "Location undisclosed"}</span>
-        <DriveBadge minutes={drive.minutes} miles={drive.miles} method={drive.method} radiusAware={!customOrigin} inline />
+      <div className="mt-2.5 font-serif text-[16px] font-medium leading-snug text-ink">{d.title}</div>
+      <div className="mt-1 flex flex-wrap items-center gap-2 text-[11.5px] text-muted">
+        <span className="truncate">{metaLine(d)}</span>
+        {d.listingStatus !== "Available" && <ListingBadge status={d.listingStatus} />}
       </div>
-      <div className="mt-3 flex items-center gap-3 border-t border-line-2 pt-3" onClick={stop}>
-        <StatusSelect value={d.status} onChange={onStatus} className="h-9 flex-1" />
-        <label className="flex shrink-0 items-center gap-2 text-[12px] text-ink-2">
-          <CimCheck checked={d.movedToCimTracker} onChange={onMoved} size={22} />
-          Moved to CIM
-        </label>
+      <div className="mt-2 flex flex-col gap-1 text-[12px]">
+        <Location d={d} drive={drive} customOrigin={customOrigin} />
+        <Broker d={d} />
+      </div>
+      <Financials d={d} className="mt-3 rounded-lg bg-alabaster px-3 py-2.5" />
+      <div className="mt-3 border-t border-line-2 pt-3" onClick={stop}>
+        <StatusSelect value={d.status} onChange={onStatus} className="h-9" />
       </div>
     </article>
   );
@@ -774,10 +765,8 @@ export function DriveBadge({ minutes, miles, method, large, inline, radiusAware 
 export function StatusSelect({ value, onChange, className }: { value: string; onChange: (s: string) => void; className?: string }) {
   const tone: Record<string, string> = {
     New: "border-line text-ink-2",
-    Reviewing: "border-line-strong bg-line-2 text-ink",
-    "NDA Sent": "border-accent-line bg-accent-soft text-accent-deep",
-    "CIM Received": "border-accent bg-accent text-on-accent",
-    Passed: "border-line bg-alabaster text-faint",
+    Reviewed: "border-accent-line bg-accent-soft text-accent-deep",
+    [CIM_STATUS]: "border-accent bg-accent text-on-accent",
   };
   return (
     <select
