@@ -7,6 +7,7 @@ import { LIMITS } from "./limits";
 import { loadMandate } from "./mandate";
 import type { ParsedListing } from "./parse";
 import { getScanStatus, imapConfig, type ScanStatus } from "./email-scan";
+import type { DigestItem, EmailType } from "./email-analyze";
 
 export interface EmailDealDTO {
   id: string;
@@ -35,6 +36,14 @@ export interface EmailDealDTO {
   promotedDealId: string | null;
   actedBy: string | null;
   actedAt: string | null;
+  emailType: EmailType | null;
+  listingCount: number | null;
+  typeSummary: string | null;
+  /** Later copies of this deal (re-blasts, reminders, forwards) folded into this row */
+  repeatCount: number;
+  lastRepeatAt: string | null;
+  /** Dealbook listings / newsletter highlights — only on single-email responses, like bodyText */
+  digest?: { items?: DigestItem[]; highlights?: string[] } | null;
 }
 
 const arr = (s: string | null): string[] => {
@@ -52,10 +61,19 @@ export const emailListSelect = {
   isDeal: true, flagReason: true, extractedTitle: true, brokerFirm: true, sector: true, subVertical: true, geography: true,
   revenue: true, ebitda: true, cashFlow: true, askingPrice: true, fitScore: true, fitRationale: true,
   status: true, promotedDealId: true, actedBy: true, actedAt: true,
+  emailType: true, listingCount: true, typeSummary: true, repeatCount: true, lastRepeatAt: true,
 } satisfies Prisma.EmailDealSelect;
 type EmailListRow = Prisma.EmailDealGetPayload<{ select: typeof emailListSelect }>;
 
-export function toEmailDTO(e: EmailListRow & { bodyText?: string | null }): EmailDealDTO {
+const digestOf = (s: string | null): EmailDealDTO["digest"] => {
+  try {
+    return s ? (JSON.parse(s) as EmailDealDTO["digest"]) : null;
+  } catch {
+    return null;
+  }
+};
+
+export function toEmailDTO(e: EmailListRow & { bodyText?: string | null; digestJson?: string | null }): EmailDealDTO {
   return {
     id: e.id, subject: e.subject, senderName: e.senderName, senderEmail: e.senderEmail, receivedAt: e.receivedAt.toISOString(),
     snippet: e.snippet, ...(e.bodyText !== undefined ? { bodyText: e.bodyText } : {}), attachments: arr(e.attachments), isDeal: e.isDeal, flagReason: e.flagReason,
@@ -63,11 +81,14 @@ export function toEmailDTO(e: EmailListRow & { bodyText?: string | null }): Emai
     revenue: e.revenue, ebitda: e.ebitda, cashFlow: e.cashFlow, askingPrice: e.askingPrice,
     fitScore: (e.fitScore as EmailDealDTO["fitScore"]) ?? "Low Fit", fitRationale: arr(e.fitRationale),
     status: (e.status as EmailDealDTO["status"]) ?? "New", promotedDealId: e.promotedDealId, actedBy: e.actedBy, actedAt: e.actedAt?.toISOString() ?? null,
+    emailType: (e.emailType as EmailType | null) ?? null, listingCount: e.listingCount, typeSummary: e.typeSummary,
+    repeatCount: e.repeatCount, lastRepeatAt: e.lastRepeatAt?.toISOString() ?? null,
+    ...(e.digestJson !== undefined ? { digest: digestOf(e.digestJson) } : {}),
   };
 }
 
 /** Sidebar badge: new relevant (Strong / Partial Fit) deal emails not yet promoted or dismissed. */
-export const newRelevantCount = () => prisma.emailDeal.count({ where: { status: "New", isDeal: true, fitScore: { in: ["Strong Fit", "Partial Fit"] } } }).catch(() => 0);
+export const newRelevantCount = () => prisma.emailDeal.count({ where: { status: "New", isDeal: true, duplicateOfId: null, fitScore: { in: ["Strong Fit", "Partial Fit"] } } }).catch(() => 0);
 
 /** The label shown in the pipeline's Source column. */
 export const emailSourceLabel = (e: Pick<EmailDeal, "brokerFirm" | "senderName" | "senderEmail">) =>
@@ -139,10 +160,11 @@ export interface EmailDealflowData {
  */
 export async function loadEmailDealflow(): Promise<EmailDealflowData> {
   const [important, other, totalScanned, nonDealsTotal, status] = await Promise.all([
-    prisma.emailDeal.findMany({ where: { OR: [{ isDeal: true }, { status: { not: "New" } }] }, select: emailListSelect, orderBy: { receivedAt: "desc" }, take: 5000 }),
-    prisma.emailDeal.findMany({ where: { isDeal: false, status: "New" }, select: emailListSelect, orderBy: { receivedAt: "desc" }, take: NON_DEAL_PAGE }),
-    prisma.emailDeal.count(),
-    prisma.emailDeal.count({ where: { isDeal: false, status: "New" } }),
+    // re-sent copies (duplicateOfId) are folded into their original's "Re-sent" badge, never listed on their own
+    prisma.emailDeal.findMany({ where: { duplicateOfId: null, OR: [{ isDeal: true }, { status: { not: "New" } }] }, select: emailListSelect, orderBy: { receivedAt: "desc" }, take: 5000 }),
+    prisma.emailDeal.findMany({ where: { duplicateOfId: null, isDeal: false, status: "New" }, select: emailListSelect, orderBy: { receivedAt: "desc" }, take: NON_DEAL_PAGE }),
+    prisma.emailDeal.count({ where: { duplicateOfId: null } }),
+    prisma.emailDeal.count({ where: { duplicateOfId: null, isDeal: false, status: "New" } }),
     getScanStatus(),
   ]);
   const deals = [...important, ...other].sort((a, b) => +b.receivedAt - +a.receivedAt).map(toEmailDTO);
@@ -152,7 +174,7 @@ export async function loadEmailDealflow(): Promise<EmailDealflowData> {
 /** The next page of non-deal emails received before `before` (keyset pagination on the receivedAt index). */
 export async function loadMoreNonDeals(before: Date): Promise<EmailDealDTO[]> {
   const rows = await prisma.emailDeal.findMany({
-    where: { isDeal: false, status: "New", receivedAt: { lt: before } },
+    where: { duplicateOfId: null, isDeal: false, status: "New", receivedAt: { lt: before } },
     select: emailListSelect,
     orderBy: { receivedAt: "desc" },
     take: NON_DEAL_PAGE,
@@ -162,6 +184,6 @@ export async function loadMoreNonDeals(before: Date): Promise<EmailDealDTO[]> {
 
 /** One email with its full body — for the preview drawer. */
 export async function getEmailDTO(id: string): Promise<EmailDealDTO | null> {
-  const e = await prisma.emailDeal.findUnique({ where: { id }, select: { ...emailListSelect, bodyText: true } });
+  const e = await prisma.emailDeal.findUnique({ where: { id }, select: { ...emailListSelect, bodyText: true, digestJson: true } });
   return e ? toEmailDTO(e) : null;
 }

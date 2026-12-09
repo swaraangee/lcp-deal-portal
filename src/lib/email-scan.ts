@@ -22,7 +22,7 @@ import { analyzeEmail, bestBodyText, cleanBody } from "./email-analyze";
 import { CORE_STATES } from "./criteria";
 import { cappedJson, clampText, LIMITS } from "./limits";
 import { dedupeKey } from "./deals";
-import { fingerprintTombstone, isTombstoned, messageTombstone } from "./cim-tracker";
+import { emailFingerprintTombstone, fingerprintTombstone, isTombstoned, messageTombstone } from "./cim-tracker";
 
 const STATUS_KEY = "emailScan.status";
 const CURSOR_KEY = "emailScan.cursor";
@@ -284,12 +284,20 @@ async function processMessage(
   }
 
   const p = a.parsed;
-  // Already added to the CIM Tracker (same Message-ID, or the same deal re-sent): keep the record, but dismissed.
-  // Same fingerprint inputs as promoteEmailDeal builds for the pipeline deal.
-  const fp = a.isDeal
+  const received = new Date(m.internalDate ?? env?.date ?? Date.now());
+  const bulk = a.emailType === "BULK_DEALBOOK";
+  // Already added to the CIM Tracker (same Message-ID, the same deal re-sent, or the same email content): keep the
+  // record, but dismissed. Same fingerprint inputs as promoteEmailDeal builds for the pipeline deal.
+  const fp = a.isDeal && !bulk
     ? dedupeKey({ brokerFirm: a.brokerFirm, revenue: p.revenue, ebitda: p.ebitda, cashFlow: p.cashFlow, askingPrice: p.askingPrice, city: p.city, locationText: p.locationText ?? a.geography, title: a.title?.slice(0, LIMITS.title) || subject.slice(0, 500) || "(no subject)" })
     : null;
-  const inCimTracker = a.isDeal && (await isTombstoned([messageTombstone(messageId), fingerprintTombstone(fp)]).catch(() => false));
+  const inCimTracker = a.isDeal && (await isTombstoned([messageTombstone(messageId), fingerprintTombstone(fp), emailFingerprintTombstone(a.fingerprint)]).catch(() => false));
+  // Re-blast / reminder / forward of a deal already on file (new Message-ID, same content): fold it into that row
+  const original = a.isDeal && a.fingerprint && !inCimTracker
+    ? await prisma.emailDeal.findFirst({ where: { dealFingerprint: a.fingerprint, duplicateOfId: null }, orderBy: { receivedAt: "asc" }, select: { id: true, receivedAt: true, lastRepeatAt: true } })
+    : null;
+  const flag = inCimTracker ? `Already added to the CIM Tracker — ${a.flagReason}` : original ? `Re-sent copy of an email already on file — ${a.flagReason}` : a.flagReason;
+  const keepDetail = a.isDeal && !original;
   const created = await prisma.emailDeal
     .create({
       data: {
@@ -297,26 +305,33 @@ async function processMessage(
         subject: subject.slice(0, 500) || "(no subject)",
         senderName: senderName?.slice(0, 200) ?? null,
         senderEmail,
-        receivedAt: new Date(m.internalDate ?? env?.date ?? Date.now()),
+        receivedAt: received,
         snippet: clampText(text.replace(/\s+/g, " "), LIMITS.snippet),
-        // plain text only (HTML is converted, attachments are never stored) — non-deal mail keeps headers + snippet only
-        bodyText: a.isDeal ? clampText(text, LIMITS.bodyText) : null,
+        // plain text only (HTML is converted, attachments are never stored) — non-deal mail and re-sent copies keep headers + snippet only
+        bodyText: keepDetail ? clampText(text, LIMITS.bodyText) : null,
         attachments: attachments.length ? JSON.stringify(attachments.slice(0, 20)) : null,
         isDeal: a.isDeal,
-        flagReason: (inCimTracker ? `Already added to the CIM Tracker — ${a.flagReason}` : a.flagReason).slice(0, 500),
+        flagReason: flag.slice(0, 500),
         extractedTitle: a.title?.slice(0, LIMITS.title) ?? null,
         brokerFirm: a.brokerFirm,
-        sector: a.isDeal ? p.sector : null,
-        subVertical: a.isDeal ? p.subVertical : null,
+        sector: a.isDeal && !bulk ? p.sector : null,
+        subVertical: a.isDeal && !bulk ? p.subVertical : null,
         geography: a.isDeal ? a.geography : null,
-        revenue: a.isDeal ? p.revenue : null,
-        ebitda: a.isDeal ? p.ebitda : null,
-        cashFlow: a.isDeal ? p.cashFlow : null,
-        askingPrice: a.isDeal ? p.askingPrice : null,
+        // a dealbook's figures belong to its listings (digestJson), not to one row's columns
+        revenue: a.isDeal && !bulk ? p.revenue : null,
+        ebitda: a.isDeal && !bulk ? p.ebitda : null,
+        cashFlow: a.isDeal && !bulk ? p.cashFlow : null,
+        askingPrice: a.isDeal && !bulk ? p.askingPrice : null,
         fitScore: a.fitScore,
         fitRationale: a.isDeal ? JSON.stringify(a.reasons) : null,
-        parsedJson: a.isDeal ? cappedJson({ ...p }) : null,
-        status: inCimTracker ? "Dismissed" : "New",
+        parsedJson: keepDetail ? cappedJson({ ...p }) : null,
+        emailType: a.emailType,
+        listingCount: a.listingCount,
+        typeSummary: a.typeSummary?.slice(0, 200) ?? null,
+        digestJson: a.emailType === "BULK_DEALBOOK" && keepDetail ? cappedJson({ items: a.items }, LIMITS.digestJson) : a.emailType === "NEWSLETTER" ? JSON.stringify({ highlights: a.highlights }) : null,
+        dealFingerprint: a.fingerprint,
+        duplicateOfId: original?.id ?? null,
+        status: inCimTracker || original ? "Dismissed" : "New",
         mailbox: mailboxKey,
       },
     })
@@ -324,6 +339,10 @@ async function processMessage(
       if (e.code === "P2002") return null; // imported a moment ago by a concurrent run
       throw e;
     });
+  if (created && original) {
+    const latest = original.lastRepeatAt && original.lastRepeatAt > received ? original.lastRepeatAt : received;
+    await prisma.emailDeal.update({ where: { id: original.id }, data: { repeatCount: { increment: 1 }, lastRepeatAt: latest } });
+  }
   if (!created) return null;
-  return { isDeal: a.isDeal, relevant: a.isDeal && a.fitScore !== "Low Fit" && !inCimTracker };
+  return { isDeal: a.isDeal && !original, relevant: a.isDeal && a.fitScore !== "Low Fit" && !inCimTracker && !original };
 }

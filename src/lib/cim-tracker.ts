@@ -12,6 +12,9 @@ export const messageTombstone = (messageId: string) => `msg|${messageId}`;
 /** Tombstone key for a deal fingerprint (dedupeKey: broker + rounded financials + place). */
 export const fingerprintTombstone = (fp: string | null | undefined) => (fp ? `fp|${fp}` : null);
 
+/** Tombstone key for an email's deal content fingerprint (EmailDeal.dealFingerprint) — catches re-blasts with a new Message-ID. */
+export const emailFingerprintTombstone = (fp: string | null | undefined) => (fp ? `efp|${fp}` : null);
+
 /** True when any of the keys was tombstoned (and the tombstone hasn't expired yet). */
 export async function isTombstoned(keys: (string | null | undefined)[]): Promise<boolean> {
   const list = keys.filter((k): k is string => Boolean(k));
@@ -26,13 +29,17 @@ export async function discardToCimTracker(id: string): Promise<{ title: string; 
     select: { id: true, title: true, origin: true, sourceId: true, listingKey: true, listingUrl: true, brokerListingId: true, dedupeKey: true },
   });
   if (!d) return null;
-  const emails = await prisma.emailDeal.findMany({ where: { promotedDealId: id }, select: { id: true, messageId: true } });
+  const emails = await prisma.emailDeal.findMany({ where: { promotedDealId: id }, select: { id: true, messageId: true, dealFingerprint: true } });
 
   const keys = new Set<string>(tombstoneKeys(d.sourceId, { listingKey: d.listingKey ?? canonicalListingUrl(d.listingUrl), brokerListingId: d.brokerListingId }));
   // Website Deals dedupe on listing URL / broker id; every other channel (email, import, manual) also on the fingerprint
   const fp = d.origin === WEBSITE_ORIGIN ? null : fingerprintTombstone(d.dedupeKey);
   if (fp) keys.add(fp);
-  for (const e of emails) keys.add(messageTombstone(e.messageId));
+  for (const e of emails) {
+    keys.add(messageTombstone(e.messageId));
+    const efp = emailFingerprintTombstone(e.dealFingerprint);
+    if (efp) keys.add(efp);
+  }
 
   const now = new Date();
   await prisma.$transaction([

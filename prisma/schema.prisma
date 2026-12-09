@@ -216,9 +216,28 @@ model EmailDeal {
   actedBy        String? /// who promoted / dismissed it
   actedAt        DateTime?
   mailbox        String?
+  /// INDIVIDUAL (one company) | BULK_DEALBOOK (multi-listing blast / dealbook) | NEWSLETTER; null = other non-deal mail
+  emailType      String?
+  /// Dealbooks: number of listings in the blast
+  listingCount   Int?
+  /// One line for the list: a dealbook's sectors, a newsletter's topic
+  typeSummary    String?
+  /// JSON — dealbooks: { items: [{ title, revenue, ebitda, cashFlow, askingPrice, location, sector }] };
+  /// newsletters: { highlights: string[] }. Loaded with the body, not in list payloads.
+  digestJson     String?
+  /// Normalized headline + sender domain + rounded financial anchor — catches re-blasts, reminders and forwards
+  /// of the same deal that carry a new Message-ID.
+  dealFingerprint String?
+  /// Later copies of this deal (same fingerprint) folded into this row, and when the latest one arrived
+  repeatCount    Int       @default(0)
+  lastRepeatAt   DateTime?
+  /// Set on a copy: the row it was folded into. Copies are kept (so their Message-ID is never re-imported) but hidden.
+  duplicateOfId  String?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
+  @@index([dealFingerprint])
+  @@index([duplicateOfId])
   @@index([status, isDeal, fitScore])
   @@index([receivedAt])
   @@index([status, receivedAt])

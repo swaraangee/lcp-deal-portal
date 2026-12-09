@@ -3,7 +3,7 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowUpRight, Check, ChevronDown, Eye, Inbox, Lock, Mail, MailX, MapPin, Paperclip, RefreshCw, RotateCcw, Search, SlidersHorizontal, Undo2, X } from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, Eye, Inbox, Layers, Newspaper, Repeat2, Lock, Mail, MailX, MapPin, Paperclip, RefreshCw, RotateCcw, Search, SlidersHorizontal, Undo2, X } from "lucide-react";
 import type { EmailDealDTO, EmailDealflowData } from "@/lib/email-deals";
 import type { ScanStatus } from "@/lib/email-scan";
 import { cx, fmtDate, fmtDateTime, fmtMoney } from "@/lib/format";
@@ -13,6 +13,7 @@ import { EMAIL_BADGE_EVENT } from "@/components/Sidebar";
 type View = "relevant" | "all" | "Promoted" | "Dismissed";
 type FitView = "all" | "priority" | "strong" | "low";
 type Received = "all" | "7" | "30" | "90";
+type TypeView = "all" | "INDIVIDUAL" | "BULK_DEALBOOK" | "NEWSLETTER";
 const isRelevant = (e: EmailDealDTO) => e.isDeal && e.fitScore !== "Low Fit";
 /** Same vocabulary as the Deal Pipeline: a deal email outside the mandate reads "Out of Box". */
 const fitLabel = (e: EmailDealDTO) => (e.fitScore === "Low Fit" ? "Out of Box" : e.fitScore);
@@ -59,6 +60,7 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
   const [brokers, setBrokers] = useState<string[]>([]);
   const [sectors, setSectors] = useState<string[]>([]);
   const [hasAttachment, setHasAttachment] = useState(false);
+  const [etype, setEtype] = useState<TypeView>("all");
   const [notPromoted, setNotPromoted] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [filtersSettled, setFiltersSettled] = useState(false); // reveal finished → let dropdowns overflow the panel
@@ -85,10 +87,10 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
     });
   };
 
-  const filterCount = [fit !== "all", received !== "all", brokers.length > 0, sectors.length > 0, hasAttachment, notPromoted].filter(Boolean).length;
+  const filterCount = [etype !== "all", fit !== "all", received !== "all", brokers.length > 0, sectors.length > 0, hasAttachment, notPromoted].filter(Boolean).length;
   const anyFilter = filterCount > 0 || dq.trim() !== "";
   const resetFilters = () => {
-    setFit("all"); setReceived("all"); setBrokers([]); setSectors([]); setHasAttachment(false); setNotPromoted(false); setQ("");
+    setEtype("all"); setFit("all"); setReceived("all"); setBrokers([]); setSectors([]); setHasAttachment(false); setNotPromoted(false); setQ("");
   };
   const brokerOptions = useMemo(() => optionsFrom(items, brokerOf), [items]);
   const sectorOptions = useMemo(() => optionsFrom(items, sectorOf), [items]);
@@ -103,6 +105,17 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
     [items],
   );
 
+  const typeCounts = useMemo(() => {
+    const n = { INDIVIDUAL: 0, BULK_DEALBOOK: 0, NEWSLETTER: 0 };
+    for (const e of items) if (e.emailType) n[e.emailType]++;
+    return n;
+  }, [items]);
+  /** Newsletters are never "Relevant Fits" — picking that type widens the view so the filter isn't empty. */
+  const pickType = (t: TypeView) => {
+    setEtype(t);
+    if (t === "NEWSLETTER" && view === "relevant") setView("all");
+  };
+
   /** Whether an email belongs in the current view + filters + search. */
   const matches = useMemo(() => {
     const needle = dq.trim().toLowerCase();
@@ -111,6 +124,7 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
     const sectorSet = new Set(sectors);
     return (e: EmailDealDTO) => {
       if (view === "relevant" && !(e.status === "New" && isRelevant(e))) return false;
+      if (etype !== "all" && e.emailType !== etype) return false;
       if ((view === "Promoted" || view === "Dismissed") && e.status !== view) return false;
       if (fit === "priority" && !isRelevant(e)) return false;
       if (fit === "strong" && !(e.isDeal && e.fitScore === "Strong Fit")) return false;
@@ -121,12 +135,12 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
       if (hasAttachment && e.attachments.length === 0) return false;
       if (notPromoted && e.status === "Promoted") return false;
       if (!needle) return true;
-      return [e.subject, e.extractedTitle, e.senderName, e.senderEmail, e.brokerFirm, e.geography, e.sector, e.subVertical].some((v) => v?.toLowerCase().includes(needle));
+      return [e.subject, e.extractedTitle, e.senderName, e.senderEmail, e.brokerFirm, e.geography, e.sector, e.subVertical, e.typeSummary].some((v) => v?.toLowerCase().includes(needle));
     };
-  }, [view, dq, fit, received, brokers, sectors, hasAttachment, notPromoted]);
+  }, [view, etype, dq, fit, received, brokers, sectors, hasAttachment, notPromoted]);
   const shown = useMemo(() => items.filter(matches), [items, matches]);
   // Re-key the list on view / filter changes (not search keystrokes) so the quick card stagger replays
-  const listKey = [view, fit, received, brokers.join("|"), sectors.join("|"), hasAttachment, notPromoted].join("~");
+  const listKey = [view, etype, fit, received, brokers.join("|"), sectors.join("|"), hasAttachment, notPromoted].join("~");
   useEffect(() => setRenderLimit(RENDER_STEP), [listKey, dq]);
   const visible = shown.length > renderLimit ? shown.slice(0, renderLimit) : shown;
 
@@ -344,6 +358,21 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
         >
           <div className={cx("min-h-0", !(filtersOpen && filtersSettled) && "overflow-hidden")} inert={!filtersOpen}>
             <div className="mt-3 grid gap-x-3 gap-y-2.5 rounded-lg border border-line bg-alabaster/60 p-3 md:grid-cols-[92px_minmax(0,1fr)] md:items-center">
+              <FilterLabel>Email type</FilterLabel>
+              <div className="flex flex-wrap items-center gap-2">
+                <Segmented<TypeView>
+                  value={etype}
+                  onChange={pickType}
+                  options={[
+                    ["all", "All Types"],
+                    ["INDIVIDUAL", <>Individual Deals <span className="num ml-1 text-faint">{typeCounts.INDIVIDUAL}</span></>],
+                    ["BULK_DEALBOOK", <>Dealbooks &amp; Bulk <span className="num ml-1 text-faint">{typeCounts.BULK_DEALBOOK}</span></>],
+                    ["NEWSLETTER", <>Newsletters <span className="num ml-1 text-faint">{typeCounts.NEWSLETTER}</span></>],
+                  ]}
+                  className="max-w-full overflow-x-auto"
+                />
+              </div>
+              <span className="h-px bg-line md:col-span-2" aria-hidden />
               <FilterLabel>Mandate fit</FilterLabel>
               <div className="flex flex-wrap items-center gap-2">
                 <Segmented<FitView>
@@ -504,8 +533,10 @@ function EmailCard({ e, i, busy, leaving, onOpen, onPromote, onDismiss, onRestor
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             {e.isDeal && <FitBadge fit={fitLabel(e)} />}
+            <TypeBadge e={e} />
+            <RepeatBadge e={e} />
             <StatusTag e={e} />
-            {e.sector && e.sector !== "Other" && <span className="text-[11.5px] text-muted">{e.subVertical ?? e.sector}</span>}
+            {e.emailType === "INDIVIDUAL" && e.sector && e.sector !== "Other" && <span className="text-[11.5px] text-muted">{e.subVertical ?? e.sector}</span>}
           </div>
           <h3 className={cx("mt-1.5 text-[14.5px] font-medium leading-snug", muted ? "text-ink-2" : "text-ink")}>{e.extractedTitle ?? e.subject}</h3>
           <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[12px] text-muted">
@@ -514,7 +545,14 @@ function EmailCard({ e, i, busy, leaving, onOpen, onPromote, onDismiss, onRestor
             <span className="num">· {fmtDateTime(e.receivedAt)}</span>
             {e.attachments.length > 0 && <span className="inline-flex items-center gap-0.5"><Paperclip size={11} />{e.attachments.length}</span>}
           </div>
-          {e.isDeal ? (
+          {e.emailType === "BULK_DEALBOOK" ? (
+            <p className="mt-2 text-[12px] text-ink-2">
+              <span className="num font-medium">{e.listingCount ? `${e.listingCount} listings` : "Multiple listings"}</span>
+              {e.typeSummary && <span className="text-muted"> · {e.typeSummary}</span>}
+            </p>
+          ) : e.emailType === "NEWSLETTER" ? (
+            e.typeSummary && <p className="mt-1.5 line-clamp-2 text-[12px] italic text-muted">{e.typeSummary}</p>
+          ) : e.isDeal ? (
             <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
               <Money label="Revenue" v={e.revenue} />
               <Money label="EBITDA" v={e.ebitda} />
@@ -531,6 +569,40 @@ function EmailCard({ e, i, busy, leaving, onOpen, onPromote, onDismiss, onRestor
         </div>
       </div>
     </article>
+  );
+}
+
+/** Individual Deal / Dealbook · N / Newsletter */
+function TypeBadge({ e }: { e: EmailDealDTO }) {
+  if (e.emailType === "BULK_DEALBOOK")
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-accent-line bg-accent-soft px-1.5 py-px text-[10.5px] font-medium leading-4 text-accent-deep" title="Multi-listing blast — open for the itemized listings">
+        <Layers size={10} /> Dealbook{e.listingCount ? ` · ${e.listingCount}` : ""}
+      </span>
+    );
+  if (e.emailType === "NEWSLETTER")
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-line bg-line-2 px-1.5 py-px text-[10.5px] font-medium leading-4 text-muted">
+        <Newspaper size={10} /> Newsletter
+      </span>
+    );
+  return null;
+}
+
+/** "Re-sent ×2 · Dec 07" — later copies of the same deal folded into this row. */
+function RepeatBadge({ e }: { e: EmailDealDTO }) {
+  if (!e.repeatCount) return null;
+  const when = e.lastRepeatAt ? fmtDate(e.lastRepeatAt).replace(/, \d{4}$/, "") : null;
+  const later = e.lastRepeatAt != null && e.lastRepeatAt > e.receivedAt;
+  return (
+    <span
+      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-line px-1.5 py-px text-[10.5px] font-medium leading-4 text-ink-2"
+      title={`${e.repeatCount + 1} emails about this deal (reminders, re-blasts or forwards) — shown once`}
+    >
+      <Repeat2 size={10} /> {later ? "Re-sent" : "Also sent"}
+      {e.repeatCount > 1 ? ` ×${e.repeatCount}` : ""}
+      {when ? ` · ${when}` : ""}
+    </span>
   );
 }
 
@@ -565,12 +637,14 @@ function EmailRow({ e, i, selected, busy, leaving, onOpen, onPromote, onDismiss,
         <div className="num mt-0.5 whitespace-nowrap text-[11px] text-faint">{new Date(e.receivedAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</div>
       </td>
       <td className="px-3 py-3 align-middle">
-        {e.isDeal ? <FitBadge fit={fitLabel(e)} /> : <span className="inline-flex whitespace-nowrap rounded-full border border-dashed border-line px-2 py-px text-[11px] text-faint" title={e.flagReason ?? undefined}>Non-deal</span>}
+        {e.isDeal ? <FitBadge fit={fitLabel(e)} /> : <span className="inline-flex whitespace-nowrap rounded-full border border-dashed border-line px-2 py-px text-[11px] text-faint" title={e.flagReason ?? undefined}>{e.emailType === "NEWSLETTER" ? "Newsletter" : "Non-deal"}</span>}
       </td>
       <td className="max-w-0 px-3 py-3 align-middle">
         <div className={cx("line-clamp-2 text-[13.5px] font-medium leading-snug", muted ? "text-ink-2" : "text-ink")} title={e.subject}>{title}</div>
         <div className="mt-1 flex min-w-0 items-center gap-1.5">
-          {sector ? (
+          <TypeBadge e={e} />
+          <RepeatBadge e={e} />
+          {e.emailType === "BULK_DEALBOOK" || e.emailType === "NEWSLETTER" ? null : sector ? (
             <span className="inline-flex max-w-full items-center truncate rounded border border-line bg-alabaster px-1.5 py-px text-[10.5px] font-medium leading-4 text-ink-2" title={sector}>{sector}</span>
           ) : (
             !e.isDeal && e.snippet && <span className="truncate text-[11.5px] text-faint">{e.snippet}</span>
@@ -585,9 +659,23 @@ function EmailRow({ e, i, selected, busy, leaving, onOpen, onPromote, onDismiss,
         <div className="truncate text-[12.5px] font-medium text-ink-2" title={who}>{who}</div>
         {whoSub && <div className="mt-0.5 truncate text-[11px] text-faint" title={e.senderEmail ?? undefined}>{whoSub}</div>}
       </td>
-      <MoneyCell v={e.revenue} />
-      <MoneyCell v={ebitdaFromCashFlow ? e.cashFlow : e.ebitda} sub={ebitdaFromCashFlow ? "cash flow" : undefined} />
-      <MoneyCell v={e.askingPrice} />
+      {e.emailType === "BULK_DEALBOOK" ? (
+        // a dealbook's figures belong to its listings (in the drawer) — not one row's Revenue / EBITDA / Asking
+        <td colSpan={3} className="max-w-0 px-3 py-3 text-right align-middle">
+          <div className="num text-[13px] font-medium text-ink">{e.listingCount ? `${e.listingCount} listings` : "Multiple listings"}</div>
+          <div className="mt-0.5 truncate text-[10.5px] text-faint" title={e.typeSummary ?? undefined}>{e.typeSummary ?? "Open for the itemized list"}</div>
+        </td>
+      ) : e.emailType === "NEWSLETTER" ? (
+        <td colSpan={3} className="max-w-0 px-3 py-3 text-right align-middle">
+          <div className="truncate text-[11.5px] italic text-muted" title={e.typeSummary ?? undefined}>{e.typeSummary ?? "Market update"}</div>
+        </td>
+      ) : (
+        <>
+          <MoneyCell v={e.revenue} />
+          <MoneyCell v={ebitdaFromCashFlow ? e.cashFlow : e.ebitda} sub={ebitdaFromCashFlow ? "cash flow" : undefined} />
+          <MoneyCell v={e.askingPrice} />
+        </>
+      )}
       <td className="px-3 py-3 align-middle" onClick={(ev) => ev.stopPropagation()}>
         <div className="flex items-center justify-end gap-1.5">
           {e.status === "Promoted" ? (
@@ -649,17 +737,19 @@ function Preview({ e, busy, onClose, onPromote, onDismiss, onRestore }: { e: Ema
   const [closing, setClosing] = useState(false);
   const close = useCallback(() => { setClosing(true); setTimeout(onClose, 260); }, [onClose]);
   // The list payload leaves bodies out — fetch this one's full text when the drawer opens.
-  const [body, setBody] = useState<{ id: string; text: string | null } | null>(e.bodyText !== undefined ? { id: e.id, text: e.bodyText } : null);
+  type Detail = { id: string; text: string | null; digest: EmailDealDTO["digest"] };
+  const [body, setBody] = useState<Detail | null>(e.bodyText !== undefined ? { id: e.id, text: e.bodyText, digest: e.digest ?? null } : null);
   useEffect(() => {
-    if (e.bodyText !== undefined) { setBody({ id: e.id, text: e.bodyText }); return; }
+    if (e.bodyText !== undefined && e.digest !== undefined) { setBody({ id: e.id, text: e.bodyText, digest: e.digest }); return; }
     let live = true;
     fetch(`/api/email-deals/${e.id}`)
       .then((r) => (r.ok ? (r.json() as Promise<EmailDealDTO>) : null))
-      .then((full) => live && setBody({ id: e.id, text: full?.bodyText ?? null }))
-      .catch(() => live && setBody({ id: e.id, text: null }));
+      .then((full) => live && setBody({ id: e.id, text: full?.bodyText ?? null, digest: full?.digest ?? null }))
+      .catch(() => live && setBody({ id: e.id, text: null, digest: null }));
     return () => { live = false; };
-  }, [e.id, e.bodyText]);
+  }, [e.id, e.bodyText, e.digest]);
   const bodyText = body?.id === e.id ? body.text : undefined;
+  const digest = body?.id === e.id ? body.digest : null;
   useEffect(() => {
     const k = (ev: KeyboardEvent) => ev.key === "Escape" && close();
     document.addEventListener("keydown", k);
@@ -687,6 +777,8 @@ function Preview({ e, busy, onClose, onPromote, onDismiss, onRestore }: { e: Ema
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 {e.isDeal && <FitBadge fit={fitLabel(e)} size="md" />}
+                <TypeBadge e={e} />
+                <RepeatBadge e={e} />
                 <StatusTag e={e} />
               </div>
               <h2 className="mt-2 font-serif text-[21px] font-medium leading-tight text-ink">{e.extractedTitle ?? e.subject}</h2>
@@ -697,7 +789,56 @@ function Preview({ e, busy, onClose, onPromote, onDismiss, onRestore }: { e: Ema
         </div>
 
         <div className="scroll-thin flex-1 overflow-y-auto px-5 py-5 md:px-7">
-          {e.isDeal && (
+          {e.emailType === "BULK_DEALBOOK" && (
+            <section className="mb-5">
+              <h3 className="mb-1.5 flex items-baseline justify-between text-[10.5px] font-semibold uppercase tracking-[0.12em] text-accent-deep">
+                <span>{e.listingCount ? `${e.listingCount} listings in this dealbook` : "Listings in this dealbook"}</span>
+                {e.typeSummary && <span className="font-medium normal-case tracking-normal text-faint">{e.typeSummary}</span>}
+              </h3>
+              {digest?.items?.length ? (
+                <div className="scroll-thin overflow-x-auto rounded-lg border border-line">
+                  <table className="w-full min-w-[520px] border-collapse text-left text-[12px]">
+                    <thead>
+                      <tr className="border-b border-line bg-alabaster text-[10px] font-semibold uppercase tracking-[0.08em] text-muted">
+                        <th className="px-3 py-2 font-semibold">Listing</th>
+                        <th className="w-[84px] px-3 py-2 text-right font-semibold">Revenue</th>
+                        <th className="w-[84px] px-3 py-2 text-right font-semibold">EBITDA / CF</th>
+                        <th className="w-[84px] px-3 py-2 text-right font-semibold">Asking</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {digest.items.map((it, k) => (
+                        <tr key={k} className="border-b border-line-2 align-top last:border-b-0">
+                          <td className="px-3 py-2">
+                            <div className="font-medium leading-snug text-ink">{it.title}</div>
+                            {(it.location || it.sector) && <div className="mt-0.5 text-[11px] text-faint">{[it.sector, it.location].filter(Boolean).join(" · ")}</div>}
+                          </td>
+                          <td className={cx("num px-3 py-2 text-right", it.revenue == null && "text-faint")}>{it.revenue == null ? "—" : fmtMoney(it.revenue)}</td>
+                          <td className={cx("num px-3 py-2 text-right", it.ebitda == null && it.cashFlow == null && "text-faint")}>
+                            {it.ebitda != null ? fmtMoney(it.ebitda) : it.cashFlow != null ? <>{fmtMoney(it.cashFlow)} <span className="text-[10px] text-faint">CF</span></> : "—"}
+                          </td>
+                          <td className={cx("num px-3 py-2 text-right", it.askingPrice == null && "text-faint")}>{it.askingPrice == null ? "—" : fmtMoney(it.askingPrice)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="text-[12px] text-faint">{bodyText === undefined ? "Loading listings…" : "The listings couldn't be itemized automatically — see the email below."}</p>
+              )}
+            </section>
+          )}
+
+          {e.emailType === "NEWSLETTER" && (digest?.highlights?.length ?? 0) > 0 && (
+            <section className="mb-5">
+              <h3 className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-accent-deep">Highlights</h3>
+              <ul className="space-y-1 text-[12.5px] text-ink-2">
+                {digest!.highlights!.map((h) => <li key={h} className="flex gap-2"><span className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-accent" />{h}</li>)}
+              </ul>
+            </section>
+          )}
+
+          {e.isDeal && e.emailType !== "BULK_DEALBOOK" && (
             <section className="mb-5 grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-3">
               {facts.map(([k, v]) => (
                 <div key={k} className="bg-surface px-3.5 py-2.5">

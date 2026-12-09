@@ -45,7 +45,7 @@ const LABELS: Record<"revenue" | "ebitda" | "cashFlow" | "askingPrice", string[]
     String.raw`\bsde\b`,
     String.raw`discretionary\s+earnings`,
     String.raw`owner'?s?\s+(?:benefit|earnings|cash\s*flow)`,
-    String.raw`profit\*?`,
+    String.raw`\bprofits?\b\*?`,
     String.raw`net\s+income`,
     String.raw`\bincome`,
     String.raw`\bnet\b`,
@@ -59,32 +59,161 @@ const LABELS: Record<"revenue" | "ebitda" | "cashFlow" | "askingPrice", string[]
   ],
 };
 
-function findLabeledMoney(text: string, labels: string[], exclude?: RegExp): number | null {
-  for (const label of labels) {
-    const rx = new RegExp(`${label}[^$\\d]{0,28}?${MONEY}`, "gi");
-    let mt: RegExpExecArray | null;
-    while ((mt = rx.exec(text))) {
-      const pre = text.slice(Math.max(0, mt.index - 14), mt.index).toLowerCase();
-      if (exclude && exclude.test(pre + mt[0].toLowerCase())) continue;
-      if (/range|down\s*payment|\bmin\b|\bmax\b/.test(mt[0].toLowerCase())) continue;
-      const v = parseMoney(mt[1]);
-      if (v != null && v >= 1000) return v;
-    }
-  }
-  return null;
-}
-
 /** Splits glued scraped text like "Revenue: $7.024mAdj EBITDA" → "Revenue: $7.024m Adj EBITDA". */
 export function deglue(text: string): string {
   return text.replace(/\u00a0/g, " ").replace(/([a-z%)*])([A-Z])/g, "$1 $2");
 }
 
+type FinField = "revenue" | "ebitda" | "cashFlow" | "askingPrice";
+const FIN_FIELDS: FinField[] = ["ebitda", "revenue", "cashFlow", "askingPrice"];
+/** Text right before a label that disqualifies it ("EBITDA … revenue", "sales price", "net sales" …). */
+const LABEL_EXCLUDE: Partial<Record<FinField, RegExp>> = {
+  revenue: /ebitda|per sale|sales price/,
+  cashFlow: /ebitda|net revenue|net sales|gross profit/,
+  askingPrice: /price range|down payment/,
+};
+/**
+ * Labels written AFTER the figure ("$4.3M EBITDA", "$2.1M in Sales", "$10M-Gross", stacked "$24.7M / ASKING").
+ * Deliberately narrower than LABELS: only words that unambiguously name the figure in front of them.
+ */
+const TRAILING: Record<FinField, string> = {
+  ebitda: String.raw`ebitda|ebita`,
+  revenue: String.raw`revenues?|(?:gross\s+|annual\s+|total\s+)?sales|gross(?:\s+revenue)?|top[- ]line|collections`,
+  cashFlow: String.raw`cash\s*flow|sde\b|seller'?s?\s+discretionary|discretionary\s+earnings|owner'?s?\s+(?:benefit|earnings)|net\s+income|profits?\b`,
+  askingPrice: String.raw`asking(?:\s+price)?|list(?:ed)?\s+price|purchase\s+price|price\b`,
+};
+const TRAIL_PREFIX = String.raw`^\+?\s*(?:[-–]\s*)?(?:in\s+|of\s+)?(?:annual(?:ized)?\s+|adj(?:usted)?\.?\s*|ttm\s+|trailing\s+|total\s+|normalized\s+|recast\s+)*`;
+// "Cash Flow:" / "Sales Revenue:" — a label ending in a colon introduces the NEXT figure, never a trailing one
+const TRAILING_RX = Object.fromEntries(FIN_FIELDS.map((f) => [f, new RegExp(`${TRAIL_PREFIX}(?:${TRAILING[f]})(?![^\\n$\\d]{0,24}[:=])`, "i")])) as Record<FinField, RegExp>;
+/** "$33M Roofing Company" — a size headline is revenue by convention. */
+const SIZE_HEADLINE = /^\+?\s+(?:[A-Za-z&'\/-]+\s+){0,4}?(?:company|business|firm|contractor|provider|agency|practice|platform|distributor|manufacturer|dealership|operator|brand|group)\b/i;
+const MONEY_RX = new RegExp(MONEY, "gi");
+const MONEY_HEAD = new RegExp(`^${MONEY}`, "i");
+const LEAD_RX = Object.fromEntries(FIN_FIELDS.map((f) => [f, LABELS[f].map((l) => new RegExp(`(${l})([^$\\d]{0,28}?)[~≈]?$`, "i"))])) as Record<FinField, RegExp[]>;
+
+/** weak: the label sits a few lines up with other words between ("Price Reduction\nINQUIRE\n$2.7M") */
+type Lead = { field: FinField; rank: number; colon: boolean; sep: boolean; weak: boolean };
+interface Figure {
+  value: number;
+  index: number;
+  lead: Lead | null;
+  trail: FinField | null;
+  /** The trailing label is itself followed by a "$" figure — a row header ("$3.5M / EBITDA / $0.7M …"), not this figure's label. */
+  trailHeads: boolean;
+}
+
+/** Closest label written before the figure (the "Label: $value" reading), with its rank in LABELS. */
+function leadingLabel(before: string): Lead | null {
+  let best: (Lead & { gap: number }) | null = null;
+  for (const field of FIN_FIELDS) {
+    for (let rank = 0; rank < LEAD_RX[field].length; rank++) {
+      const mt = LEAD_RX[field][rank].exec(before);
+      if (!mt) continue;
+      const window = before.slice(Math.max(0, mt.index - 14)).toLowerCase();
+      if (LABEL_EXCLUDE[field]?.test(window)) continue;
+      if (/range|down\s*payment|\bmin\b|\bmax\b/.test(mt[0].toLowerCase())) continue;
+      // buyer criteria in prose ("EBITDA up to $25 million", "revenue over $5M") — but "Revenue: Under $100K" is a listing bucket
+      if (!/[:=]/.test(mt[2]) && /up\s+to|\bover\b|\bunder\b|at\s+least|more\s+than|less\s+than|\bexceed/.test(mt[2].toLowerCase())) continue;
+      const gap = mt[2].length;
+      const weak = mt[2].includes("\n") && !/^[\s:=\-–]*(?:(?:under|over|approx\.?|approximately|about|est\.?|estimated|ttm|annual)\s*)?$/i.test(mt[2]);
+      if (!best || gap < best.gap || (gap === best.gap && rank < best.rank)) best = { field, rank, colon: /[:=]/.test(mt[2]), sep: /[,;|•·]|\band\b/i.test(mt[2]), weak, gap };
+    }
+  }
+  return best && { field: best.field, rank: best.rank, colon: best.colon, sep: best.sep, weak: best.weak };
+}
+
+function trailingLabel(after: string): { field: FinField; heads: boolean } | null {
+  for (const field of FIN_FIELDS) {
+    const mt = TRAILING_RX[field].exec(after);
+    if (mt) return { field, heads: /^[^\n$]{0,4}\n?\s{0,4}[~≈]?\$/.test(after.slice(mt[0].length)) };
+  }
+  return null;
+}
+
+/**
+ * Revenue / EBITDA / cash flow / asking price from free text. Reads both "Revenue: $5M" and the value-first
+ * layouts broker emails use ("$4.3M EBITDA", "$2.1M in Sales", stacked "$24.7M / ASKING / $4.3M / ADJ. EBITDA").
+ * A figure with a label on BOTH sides ("Revenue $5M EBITDA $1M") is read the way its unambiguous neighbours are,
+ * and a "Label:" colon always wins. A label that already names the figure before it is never re-used for the
+ * figure after it — the bug that turned "$4.3M EBITDA … $33M REVENUE" into EBITDA $33M / Asking $4.3M.
+ */
 export function extractFinancials(text: string) {
   const flat = deglue(text);
-  const ebitda = findLabeledMoney(flat, LABELS.ebitda);
-  const revenue = findLabeledMoney(flat, LABELS.revenue, /ebitda|per sale|sales price/);
-  const cashFlow = findLabeledMoney(flat, LABELS.cashFlow, /ebitda|net revenue|net sales/);
-  let askingPrice = findLabeledMoney(flat, LABELS.askingPrice, /price range|down payment/);
+  const figures: Figure[] = [];
+  MONEY_RX.lastIndex = 0;
+  let mt: RegExpExecArray | null;
+  while ((mt = MONEY_RX.exec(flat))) {
+    const value = parseMoney(mt[1]);
+    if (value == null || value < 1000) continue;
+    const end = mt.index + mt[0].length;
+    const trail = trailingLabel(flat.slice(end, end + 48));
+    figures.push({ value, index: mt.index, lead: leadingLabel(flat.slice(Math.max(0, mt.index - 60), mt.index)), trail: trail?.field ?? null, trailHeads: trail?.heads ?? false });
+  }
+
+  // A label sitting between two figures ("$11M / Revenue / $7.2M") belongs to exactly one of them. Figures linked
+  // by such shared labels form a run that is read in ONE direction, decided at its ends: a run that opens with a
+  // label ("Asking / $11M / Revenue / $7.2M") is label-first; one that closes with a label and has none in front
+  // ("$24.7M / ASKING / $4.3M / EBITDA / $33M / REVENUE") is value-first. A "Label:" colon is always label-first.
+  const pick: Partial<Record<FinField, { value: number; rank: number; index: number }>> = {};
+  const offer = (field: FinField, value: number, rank: number, index: number) => {
+    const cur = pick[field];
+    if (!cur || rank < cur.rank || (rank === cur.rank && index < cur.index)) pick[field] = { value, rank, index };
+  };
+  const shared = (a: Figure | undefined, b: Figure | undefined) => Boolean(a?.trail && b?.lead && !b.lead.colon && a.trail === b.lead.field && b.index - a.index < 90);
+  type Reading = "lead" | "trail" | "none";
+  const reading = new Map<Figure, Reading>();
+  const ambiguous: Figure[] = [];
+  let valueFirstRuns = 0;
+  let labelFirstRuns = 0;
+  for (let i = 0; i < figures.length; ) {
+    let j = i;
+    while (shared(figures[j], figures[j + 1])) j++;
+    const run = figures.slice(i, j + 1);
+    const first = run[0];
+    const last = run[run.length - 1];
+    if (run.length === 1) {
+      const f = first;
+      const trailOk = Boolean(f.trail) && !f.trailHeads;
+      // "…$11–12M revenue, $3M EBITDA": a lead label cut off by a comma / bullet belongs to the phrase before
+      if (f.lead && trailOk && !f.lead.colon && !f.lead.sep && !f.lead.weak) ambiguous.push(f); // "CASH FLOW\n$1M\nGROSS SALES"
+      reading.set(f, f.lead && (f.lead.colon || !(trailOk && (f.lead.sep || f.lead.weak))) ? "lead" : trailOk ? "trail" : "none");
+    } else {
+      // value-first ("$895K ASKING $391K CASH FLOW …") unless the first figure has its own label in front (a weak
+      // label a few lines up doesn't count) or just ends a row of figures ("Revenue $0.3M $1.3M $3.4M EBITDA $0.1M")
+      const prev = figures[i - 1];
+      const rowTail = Boolean(prev && /^\$\s?[\d.,]+\s*(?:mm|m|million|k|b|bn)?[\s|/·•]*$/i.test(flat.slice(prev.index, first.index)));
+      const valueFirst = (!first.lead || first.lead.weak) && !rowTail && (Boolean(last.trail) || run.length >= 3);
+      if (valueFirst) valueFirstRuns++;
+      else labelFirstRuns++;
+      run.forEach((f, k) => {
+        if (f.lead?.colon) reading.set(f, "lead");
+        else if (valueFirst) reading.set(f, "trail");
+        else reading.set(f, f.lead && (k > 0 || first.lead) ? "lead" : "none");
+      });
+    }
+    i = j + 1;
+  }
+  // a figure labelled on both sides follows the layout the rest of the text uses
+  if (valueFirstRuns > labelFirstRuns) for (const f of ambiguous) reading.set(f, "trail");
+  for (const f of figures) {
+    const r = reading.get(f);
+    // "…FY2026 revenue and $1.91M of adj. EBITDA": a label cut off by "and" / a comma is a guess — any clean label wins
+    if (r === "lead" && f.lead) offer(f.lead.field, f.value, f.lead.rank + (f.lead.sep && !f.lead.colon ? 1 : 0), f.index);
+    else if (r === "trail" && f.trail) offer(f.trail, f.value, 0.5, f.index); // "Label: $x" outranks "$x Label"
+  }
+
+  // "$33M Roofing Company" and no revenue stated anywhere: the headline size is revenue
+  if (!pick.revenue) {
+    const head = figures.find((f) => reading.get(f) === "none" && f.value >= 1_000_000 && SIZE_HEADLINE.test(flat.slice(f.index).replace(MONEY_HEAD, "")));
+    if (head) pick.revenue = { value: head.value, rank: 9, index: head.index };
+  }
+
+  const revenue = pick.revenue?.value ?? null;
+  const ebitda = pick.ebitda?.value ?? null;
+  const cashFlow = pick.cashFlow?.value ?? null;
+  let askingPrice = pick.askingPrice?.value ?? null;
+  // A bare "price" that only repeats the EBITDA / cash flow is a mis-read, not an asking price
+  if (askingPrice != null && (pick.askingPrice?.rank ?? 0) > 0 && (askingPrice === ebitda || askingPrice === cashFlow)) askingPrice = null;
   // Listing cards often show a lone, unlabeled price ("$450,000") — treat it as the asking price
   if (askingPrice == null && revenue == null && ebitda == null && cashFlow == null) {
     const all = flat.match(/\$\s?\d[\d,]*(?:\.\d+)?\s*(?:mm|m|million|k)?\b/gi) ?? [];

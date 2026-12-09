@@ -9,6 +9,7 @@ export const LIMITS = {
   bodyText: 12_000, // EmailDeal.bodyText
   snippet: 300,
   parsedJson: 8_000,
+  digestJson: 8_000, // EmailDeal.digestJson: a dealbook's itemized listings
   newTitlesPerSource: 50, // RefreshLog.details
 } as const;
 
