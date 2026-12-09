@@ -174,7 +174,7 @@ export function Toggle({ on, onChange, children }: { on: boolean; onChange: (v: 
 
 export function PageHeader({ title, subtitle, right }: { title: string; subtitle?: React.ReactNode; right?: React.ReactNode }) {
   return (
-    <header className="flex flex-col gap-3 border-b border-line bg-surface px-4 pb-4 pt-5 md:flex-row md:items-end md:justify-between md:gap-4 md:px-8 md:pt-6">
+    <header className="reveal-head flex flex-col gap-3 border-b border-line bg-surface px-4 pb-4 pt-5 md:flex-row md:items-end md:justify-between md:gap-4 md:px-8 md:pt-6">
       <div className="min-w-0">
         <h1 className="font-serif text-[23px] font-medium leading-tight tracking-tight text-ink md:text-[27px]">{title}</h1>
         {subtitle && <div className="mt-1 text-[12px] leading-[1.5] text-muted">{subtitle}</div>}

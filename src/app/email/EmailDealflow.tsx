@@ -175,7 +175,8 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
         </label>
       </div>
 
-      <div className="flex-1 space-y-2.5 px-4 py-5 md:px-8 md:py-6">
+      {/* keyed by view so switching tabs re-plays the quick card stagger */}
+      <div key={view} className="flex-1 space-y-2.5 px-4 py-5 md:px-8 md:py-6">
         {shown.map((e, i) => (
           <EmailCard key={e.id} e={e} i={i} busy={busy.has(e.id)} leaving={leaving.has(e.id)} onOpen={() => setOpenId(e.id)} onPromote={() => promote(e)} onDismiss={() => setEmailStatus(e, "Dismissed")} onRestore={() => setEmailStatus(e, "New")} />
         ))}

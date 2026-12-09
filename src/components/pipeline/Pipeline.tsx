@@ -446,7 +446,8 @@ export function Pipeline(props: {
       {/* ── Deals ── */}
       <div className="flex-1 px-4 py-5 md:px-8 md:py-6">
         {/* Mobile: cards */}
-        <div className="space-y-3 md:hidden">
+        {/* keyed by view: switching Active / Moved / fit view re-plays the quick row stagger */}
+        <div key={`m|${cimView}|${fitView}`} className="space-y-3 md:hidden">
           {sorted.map((d, i) => (
             <DealCard key={d.id} i={i} d={d} drive={drive(d)} customOrigin={origin.isCustom} leaving={leaving.has(d.id)} onOpen={() => setOpenId(d.id)} onStatus={(s) => setStatus(d, s)} onMoved={(v) => setMoved(d, v)} />
           ))}
@@ -469,7 +470,7 @@ export function Pipeline(props: {
                 <Th {...sortProps("status", 1)} className="w-[150px]">Status</Th>
               </tr>
             </thead>
-            <tbody>
+            <tbody key={`t|${cimView}|${fitView}`}>
               {sorted.map((d, i) => (
                 <DealRow key={d.id} i={i} d={d} drive={drive(d)} customOrigin={origin.isCustom} selected={d.id === openId} leaving={leaving.has(d.id)} onOpen={() => setOpenId(d.id)} onStatus={(s) => setStatus(d, s)} onMoved={(v) => setMoved(d, v)} />
               ))}

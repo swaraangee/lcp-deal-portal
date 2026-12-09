@@ -77,7 +77,7 @@ export function Sidebar({ user, activeSources, newEmailDeals }: { user: string; 
   return (
     <>
       {/* ── Mobile top bar ── */}
-      <header className="sticky top-0 z-40 flex h-14 items-center justify-between border-b border-line bg-surface/90 px-4 backdrop-blur md:hidden">
+      <header className="reveal-side sticky top-0 z-40 flex h-14 items-center justify-between border-b border-line bg-surface/90 px-4 backdrop-blur md:hidden">
         <Link href="/" className="flex items-center gap-2.5">
           <LogoMark />
           <Wordmark />
@@ -113,7 +113,7 @@ export function Sidebar({ user, activeSources, newEmailDeals }: { user: string; 
       {/* ── Desktop sidebar / icon rail ── */}
       <aside
         className={cx(
-          "sticky top-0 hidden h-screen shrink-0 flex-col border-r border-line bg-surface/95 backdrop-blur transition-[width] duration-300 ease-spring md:flex",
+          "reveal-side sticky top-0 hidden h-screen shrink-0 flex-col border-r border-line bg-surface/95 backdrop-blur transition-[width] duration-300 ease-spring md:flex",
           collapsed ? "w-[68px] overflow-visible" : "w-[264px] overflow-hidden",
         )}
       >

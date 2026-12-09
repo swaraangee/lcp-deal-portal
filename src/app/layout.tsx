@@ -3,6 +3,7 @@ import { Inter, Newsreader } from "next/font/google";
 import { Sidebar } from "@/components/Sidebar";
 import { Toaster } from "@/components/ui";
 import { themeScript } from "@/components/Theme";
+import { RevealCurtain, revealScript } from "@/components/Reveal";
 import { currentUser } from "@/lib/session";
 import { activeSourceCount } from "@/lib/mandate";
 import { newRelevantCount } from "@/lib/email-deals";
@@ -23,6 +24,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       <head>
         {/* sets the light / dark class before first paint — no theme flicker */}
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+        {/* decides, before paint, whether this load plays the login intro or the post-login workspace reveal */}
+        <script dangerouslySetInnerHTML={{ __html: revealScript }} />
       </head>
       <body className="bg-alabaster font-sans text-[13px] leading-5 text-ink">
         <div className="flex min-h-screen flex-col md:flex-row">
@@ -30,6 +33,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           <main className="min-w-0 flex-1">{children}</main>
         </div>
         <Toaster />
+        <RevealCurtain />
       </body>
     </html>
   );

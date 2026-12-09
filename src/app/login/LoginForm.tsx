@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Loader2, Lock, ShieldAlert } from "lucide-react";
+import { LOGIN_REVEAL_KEY } from "@/components/Reveal";
 
 export function LoginForm({ next }: { next: string }) {
   const [email, setEmail] = useState("");
@@ -30,6 +31,7 @@ export function LoginForm({ next }: { next: string }) {
     }
     try {
       localStorage.setItem("lcp.email", body.email);
+      sessionStorage.setItem(LOGIN_REVEAL_KEY, "1"); // play the workspace reveal on the next (portal) load
     } catch {
       /* ignore */
     }
@@ -39,11 +41,11 @@ export function LoginForm({ next }: { next: string }) {
   const input = "h-10 w-full rounded-md border border-line bg-surface px-3 text-[13px] outline-none transition-colors placeholder:text-faint focus:border-accent";
   return (
     <form onSubmit={submit} className="mt-5 space-y-3.5">
-      <label className="block">
+      <label className="intro block" style={{ "--i": 4 } as React.CSSProperties}>
         <span className="mb-1 block text-[11px] text-muted">Work email</span>
         <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" placeholder="you@legacycp1.com" required className={input} />
       </label>
-      <label className="block">
+      <label className="intro block" style={{ "--i": 5 } as React.CSSProperties}>
         <span className="mb-1 block text-[11px] text-muted">Team password</span>
         <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required className={input} />
       </label>
@@ -56,7 +58,8 @@ export function LoginForm({ next }: { next: string }) {
       <button
         type="submit"
         disabled={busy || !email.trim() || !password}
-        className="press flex h-10 w-full items-center justify-center gap-2 rounded-md border border-accent bg-accent text-[13px] font-medium text-on-accent transition-colors hover:bg-accent-deep disabled:opacity-60"
+        style={{ "--i": 6 } as React.CSSProperties}
+        className="intro press flex h-10 w-full items-center justify-center gap-2 rounded-md border border-accent bg-accent text-[13px] font-medium text-on-accent transition-colors hover:bg-accent-deep disabled:opacity-60"
       >
         {busy ? <Loader2 size={14} className="animate-spin" /> : <Lock size={14} />} Sign in
       </button>
