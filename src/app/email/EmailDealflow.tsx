@@ -4,11 +4,12 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } f
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArrowDown, ArrowUp, ArrowUpRight, ExternalLink, Check, ChevronDown, Eye, Inbox, Layers, Newspaper, Repeat2, Lock, Mail, MailX, MapPin, Paperclip, RefreshCw, RotateCcw, Search, SlidersHorizontal, Undo2, X } from "lucide-react";
+import type { Taxonomy } from "@/lib/criteria";
 import type { EmailDealDTO, EmailDealflowData } from "@/lib/email-deals";
 import type { ScanStatus } from "@/lib/email-scan";
 import { cx, fmtDate, fmtDateTime, fmtMoney } from "@/lib/format";
 import { Button, FitBadge, MultiSelect, PageHeader, Segmented, Toggle, toast, type Option } from "@/components/ui";
-import { DateRangeInputs, excludeOptions, isExcluded, SavedSearches, stateOfLocation, type SavedView } from "@/components/SearchTools";
+import { DateRangeInputs, isExcluded, sectorFilterOptions, SectorModeFilter, SavedSearches, stateOfLocation, type SavedView } from "@/components/SearchTools";
 import { searchLinks } from "@/lib/marketplaces";
 import { EMAIL_BADGE_EVENT } from "@/components/Sidebar";
 
@@ -43,7 +44,7 @@ function optionsFrom(items: EmailDealDTO[], key: (e: EmailDealDTO) => string | n
   return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([value, count]) => ({ value, label: value, count }));
 }
 
-export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
+export function EmailDealflow({ initial, taxonomy }: { initial: EmailDealflowData; taxonomy: Taxonomy }) {
   const router = useRouter();
   const { mailbox } = initial;
   const [items, setItems] = useState(initial.deals);
@@ -70,6 +71,7 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [exclude, setExclude] = useState<string[]>([]);
+  const [include, setInclude] = useState<string[]>([]);
   const [ebMin, setEbMin] = useState<number | null>(null);
   const [ebMax, setEbMax] = useState<number | null>(null);
   const [geoStates, setGeoStates] = useState<string[]>([]);
@@ -99,14 +101,14 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
     });
   };
 
-  const filterCount = [exclude.length > 0, ebMin != null || ebMax != null, geoStates.length > 0, from !== "" || to !== "", etype !== "all", fit !== "all", received !== "all", brokers.length > 0, sectors.length > 0, hasAttachment, notPromoted].filter(Boolean).length;
+  const filterCount = [exclude.length > 0, include.length > 0, ebMin != null || ebMax != null, geoStates.length > 0, from !== "" || to !== "", etype !== "all", fit !== "all", received !== "all", brokers.length > 0, sectors.length > 0, hasAttachment, notPromoted].filter(Boolean).length;
   const anyFilter = filterCount > 0 || dq.trim() !== "";
   const resetFilters = () => {
-    setEtype("all"); setFit("all"); setReceived("all"); setFrom(""); setTo(""); setExclude([]); setEbMin(null); setEbMax(null); setGeoStates([]); setBrokers([]); setSectors([]); setHasAttachment(false); setNotPromoted(false); setQ("");
+    setEtype("all"); setFit("all"); setReceived("all"); setFrom(""); setTo(""); setExclude([]); setInclude([]); setEbMin(null); setEbMax(null); setGeoStates([]); setBrokers([]); setSectors([]); setHasAttachment(false); setNotPromoted(false); setQ("");
   };
   const brokerOptions = useMemo(() => optionsFrom(items, brokerOf), [items]);
   const sectorOptions = useMemo(() => optionsFrom(items, sectorOf), [items]);
-  const excludeOpts = useMemo(() => excludeOptions(items.map((e) => e.sector ?? "")), [items]);
+  const excludeOpts = useMemo(() => sectorFilterOptions(taxonomy.sectors.flatMap((s) => [s.name, ...s.segments.map((g) => g.name)]), items.map((e) => e.sector ?? "")), [items, taxonomy]);
 
   const counts = useMemo(
     () => ({
@@ -145,6 +147,7 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
       if (fit === "strong" && !(e.isDeal && e.fitScore === "Strong Fit")) return false;
       if (fit === "partial" && !(e.isDeal && e.fitScore === "Partial Fit")) return false;
       if (exclude.length && isExcluded(exclude, { sector: e.sector, subVertical: e.subVertical, title: e.extractedTitle ?? e.subject })) return false;
+      if (include.length && !isExcluded(include, { sector: e.sector, subVertical: e.subVertical, title: e.extractedTitle ?? e.subject })) return false;
       const eb = e.ebitda ?? e.cashFlow;
       if (ebMin != null && !(eb != null && eb >= ebMin)) return false;
       if (ebMax != null && !(eb != null && eb <= ebMax)) return false;
@@ -160,7 +163,7 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
       if (!needle) return true;
       return [e.subject, e.extractedTitle, e.senderName, e.senderEmail, e.brokerFirm, e.geography, e.sector, e.subVertical, e.typeSummary].some((v) => v?.toLowerCase().includes(needle));
     };
-  }, [view, etype, dq, fit, received, brokers, sectors, hasAttachment, notPromoted, exclude, ebMin, ebMax, geoStates, from, to]);
+  }, [view, etype, dq, fit, received, brokers, sectors, hasAttachment, notPromoted, exclude, include, ebMin, ebMax, geoStates, from, to]);
   const shown = useMemo(() => {
     const val = (e: EmailDealDTO): number | null => {
       switch (sort.key) {
@@ -186,7 +189,7 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
     setView("all"); setEtype("all"); setFiltersOpen(true); setFiltersSettled(true);
   };
   // Re-key the list on view / filter changes (not search keystrokes) so the quick card stagger replays
-  const listKey = [sort.key, sort.dir, exclude.join("|"), ebMin, ebMax, geoStates.join("|"), from, to, view, etype, fit, received, brokers.join("|"), sectors.join("|"), hasAttachment, notPromoted].join("~");
+  const listKey = [sort.key, sort.dir, exclude.join("|"), include.join("|"), ebMin, ebMax, geoStates.join("|"), from, to, view, etype, fit, received, brokers.join("|"), sectors.join("|"), hasAttachment, notPromoted].join("~");
   useEffect(() => setRenderLimit(RENDER_STEP), [listKey, dq]);
   const visible = shown.length > renderLimit ? shown.slice(0, renderLimit) : shown;
 
@@ -392,7 +395,7 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
             ]}
             className="max-w-full overflow-x-auto [&_button]:px-2 sm:[&_button]:px-2.5"
           />
-          <MultiSelect label="Exclude Sectors" countBadge options={excludeOpts} value={exclude} onChange={setExclude} width={320} />
+          <SectorModeFilter options={excludeOpts} include={include} exclude={exclude} setInclude={setInclude} setExclude={setExclude} />
           <div className="ml-auto flex shrink-0 items-center gap-2">
             {anyFilter ? (
               <button type="button" onClick={resetFilters} className="fade-in px-1 text-[12px] font-medium text-muted underline-offset-2 transition-colors hover:text-ink hover:underline">

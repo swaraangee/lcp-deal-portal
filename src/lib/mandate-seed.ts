@@ -6,6 +6,8 @@
  * matches no space ("day care" ≈ "daycare"); a trailing * matches any ending ("landscap*"); (a|b) and ? work as
  * in regex. Wrap in /…/ for a raw regular expression.
  */
+import { INCLUDED_SECTOR_PILLARS } from "./constants/sectors";
+
 export type FitWeight = "Strong Fit" | "Partial Fit";
 
 export interface SeedSegment {
@@ -14,6 +16,8 @@ export interface SeedSegment {
 }
 export interface SeedSector {
   name: string;
+  /** keywords attached straight to the sector (no segment) */
+  keywords?: string[];
   segments: SeedSegment[];
 }
 
@@ -79,42 +83,5 @@ export const SEED_TAXONOMY: SeedSector[] = [
   },
 ];
 
-/** B2B pillars added in the 2026 v2 mandate (merged into existing databases by ensureConfig, never overwriting edits). */
-export const SEED_TAXONOMY_V2: SeedSector[] = [
-  {
-    name: "Home Services",
-    segments: [
-      { name: "General & Commercial Contractors", keywords: ["general contract*", "commercial contract*", "construction", "paving", "septic"] },
-      { name: "HVAC", keywords: ["refrigeration"] },
-      { name: "Elevator & Fire Protection", keywords: ["elevator (maintenance|service)", "fire protection", "sprinkler"] },
-      { name: "Remediation & Environmental", keywords: ["remediation", "restoration", "environmental services"] },
-      { name: "Specialty Trade Contractors", keywords: ["electrical contractor", "plumbing contractor", "mechanical contractor"] },
-      { name: "Facility & Property Services", keywords: ["security", "waste management", "recycling", "pest control", "parking management"] },
-    ],
-  },
-  {
-    name: "Transportation & Logistics",
-    segments: [
-      { name: "Student & Passenger Transportation", keywords: ["school bus", "student transportation", "bus company", "shuttle"] },
-      { name: "Fleet & Medical Transport", keywords: ["fleet", "medical transport", "nemt"] },
-      { name: "Trucking", keywords: ["logistics", "warehousing"] },
-    ],
-  },
-  {
-    name: "Healthcare",
-    segments: [
-      { name: "Home Care", keywords: ["home health"] },
-      { name: "Medical Practices", keywords: ["b2b medical", "medical services", "medical supply"] },
-      { name: "Medical Labs", keywords: ["dental lab", "medical lab"] },
-      { name: "Physical Therapy", keywords: ["rehab"] },
-      { name: "Medical Waste", keywords: ["medical waste"] },
-    ],
-  },
-  {
-    name: "Professional Services",
-    segments: [
-      { name: "B2B Outsourced Services", keywords: ["peo", "hr services", "it services", "managed services"] },
-      { name: "Industrial & Manufacturing Services", keywords: ["commercial printing", "packaging", "machine shop", "contract manufacturing", "equipment rental", "calibration", "testing (and|&) inspection"] },
-    ],
-  },
-];
+/** The 5 B2B pillars (src/lib/constants/sectors.ts) as sectors whose keywords attach directly to the sector. */
+export const SEED_TAXONOMY_V2: SeedSector[] = INCLUDED_SECTOR_PILLARS.map((p) => ({ name: p.name, segments: [], keywords: p.keywords.map((k) => (/^[A-Z0-9]+$/.test(k) ? k.toLowerCase() : k)) }));

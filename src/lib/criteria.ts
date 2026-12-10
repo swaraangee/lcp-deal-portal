@@ -1,3 +1,4 @@
+import { EXCLUDED_SECTOR_CATEGORIES } from "./constants/sectors";
 import { SEED_TAXONOMY, SEED_TAXONOMY_V2, type FitWeight } from "./mandate-seed";
 
 /**
@@ -145,7 +146,9 @@ export function keywordPattern(raw: string): RegExp {
 /** Built-in 2026 taxonomy (base + B2B v2 pillars, merged by sector → segment → keyword) as rules — the MandateRule seed. */
 export function seedRules(): (MandateRuleLite & { position: number })[] {
   const merged = new Map<string, Map<string, string[]>>();
+  const sectorKw = new Map<string, string[]>();
   for (const s of [...SEED_TAXONOMY, ...SEED_TAXONOMY_V2]) {
+    if (s.keywords?.length) sectorKw.set(s.name, [...new Set([...(sectorKw.get(s.name) ?? []), ...s.keywords])]);
     const segs = merged.get(s.name) ?? new Map<string, string[]>();
     for (const seg of s.segments) segs.set(seg.name, [...new Set([...(segs.get(seg.name) ?? []), ...seg.keywords])]);
     merged.set(s.name, segs);
@@ -154,6 +157,7 @@ export function seedRules(): (MandateRuleLite & { position: number })[] {
   let pos = 0;
   for (const [sector, segs] of merged) {
     out.push({ category: "Sector", value: sector, parent: null, fitWeight: "Strong Fit", active: true, position: pos++ });
+    for (const k of sectorKw.get(sector) ?? []) out.push({ category: "Keyword", value: k, parent: sector, fitWeight: "Strong Fit", active: true, position: pos++ });
     for (const [seg, kws] of segs) {
       out.push({ category: "Industry Segment", value: seg, parent: sector, fitWeight: "Strong Fit", active: true, position: pos++ });
       for (const k of kws) out.push({ category: "Keyword", value: k, parent: seg, fitWeight: "Strong Fit", active: true, position: pos++ });
@@ -227,16 +231,7 @@ export function sectorWeightFor(sector?: string | null, subVertical?: string | n
 }
 
 /** The 8 hard sector exclusions ("Out of Box") — the only business models excluded outright. */
-const EXCLUSION_KEYWORDS: [string, string[]][] = [
-  ["Retail & Consumer Storefronts", ["retail", "boutique", "convenience store", "liquor store", "grocery", "supermarket", "auto dealership", "gas station"]],
-  ["Food, Beverage & Hospitality", ["restaurant", "bar", "cafe", "bakery", "catering", "food truck", "hotel", "motel", "nightclub", "event venue"]],
-  ["Cannabis, Vice & Restricted Goods", ["cannabis", "dispensary", "vape", "smoke shop", "gambling", "adult entertainment", "firearms"]],
-  ["Oil, Gas & Upstream Energy", ["oil and gas", "drilling", "mining", "upstream energy", "commodities trading"]],
-  ["Pure E-Commerce & Digital Consumer", ["dropshipping", "Amazon FBA", "D2C consumer", "affiliate blog", "mobile gaming"]],
-  ["Personal & Consumer Lifestyle Services", ["hair salon", "nail salon", "barbershop", "spa", "gym", "fitness studio", "dry cleaner", "laundromat", "pet grooming"]],
-  ["Real Estate & Property-Only", ["real estate", "land development", "passive self-storage", "property-only"]],
-  ["Speculative & Pre-Revenue", ["pre-revenue", "startup", "clinical biotech", "crypto", "blockchain", "nonprofit"]],
-];
+const EXCLUSION_KEYWORDS: [string, string[]][] = EXCLUDED_SECTOR_CATEGORIES.map((c) => [c.name, c.keywords]);
 const kwRegex = (k: string) => new RegExp(`\\b${k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/[ -]/g, "[ -]?")}(s|es)?\\b`, "ig");
 export const EXCLUSION_CATEGORIES = EXCLUSION_KEYWORDS.map(([label]) => label);
 const EXCLUDED: { label: string; patterns: RegExp[]; extra?: RegExp }[] = EXCLUSION_KEYWORDS.map(([label, ks]) => ({

@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, Plus, RefreshCcw, Search, X } from "lucide-react";
 import { cx } from "@/lib/format";
+import { EXCLUDED_SECTOR_CATEGORIES, INCLUDED_SECTOR_PILLARS } from "@/lib/constants/sectors";
 import { Button, PageHeader, toast } from "@/components/ui";
 
 export interface RuleDTO {
@@ -32,6 +33,7 @@ export function MandateManager({ initial, badges }: { initial: RuleDTO[]; badges
   const [rescoring, setRescoring] = useState(false);
   const [result, setResult] = useState<RescoreResult | null>(null);
   const [q, setQ] = useState("");
+  const [mode, setMode] = useState<"include" | "exclude">("include");
 
   const sectors = rules.filter((r) => r.category === "Sector");
   const segments = rules.filter((r) => r.category === "Industry Segment");
@@ -146,7 +148,34 @@ export function MandateManager({ initial, badges }: { initial: RuleDTO[]; badges
 
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
           {/* Target Sectors */}
-          <Card i={0} title="Target Sectors" hint="A deal must land in an active sector to pass the sector pillar. Partial Fit caps it at a Partial Fit badge.">
+          <section className="rounded-xl border border-line bg-surface p-4 md:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-serif text-[19px] font-medium text-ink">Industry registry</h2>
+              <p className="mt-0.5 text-[12px] text-muted">One shared list drives deal scoring and the Include / Exclude sector filters on Deal Pipeline and Email Dealflow.</p>
+            </div>
+            <span className="inline-flex overflow-hidden rounded-md border border-line text-[12px]">
+              {(["include", "exclude"] as const).map((m) => (
+                <button key={m} onClick={() => setMode(m)} className={cx("px-3 py-1.5 font-medium", mode === m ? "bg-accent text-on-accent" : "bg-surface text-ink-2 hover:bg-line-2")}>Mode: {m === "include" ? "Include" : "Exclude"}</button>
+              ))}
+            </span>
+          </div>
+          <div className="mt-3 grid gap-3 md:grid-cols-2">
+            {(mode === "include" ? INCLUDED_SECTOR_PILLARS : EXCLUDED_SECTOR_CATEGORIES).map((g) => (
+              <div key={g.name} className="rounded-lg border border-line-2 p-3">
+                <div className="text-[12.5px] font-medium text-ink">{g.name}</div>
+                <div className="mt-1 text-[11.5px] leading-[1.6] text-muted">{g.keywords.join(" · ")}</div>
+              </div>
+            ))}
+            {mode === "include" && sectors.filter((r) => !INCLUDED_SECTOR_PILLARS.some((p) => eq(p.name, r.value))).map((r) => (
+              <div key={r.id} className="rounded-lg border border-dashed border-line p-3">
+                <div className="text-[12.5px] font-medium text-ink">{r.value} <span className="font-normal text-faint">· custom / legacy sector</span></div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <Card i={0} title="Target Sectors" hint="A deal must land in an active sector to pass the sector pillar. Partial Fit caps it at a Partial Fit badge.">
             <div className="flex flex-wrap gap-2">
               {sectors.map((s) => (
                 <Pill key={s.id} r={s} large onToggle={() => patch(s, { active: !s.active })} onWeight={(w) => patch(s, { fitWeight: w })} onRemove={() => remove(s)} />

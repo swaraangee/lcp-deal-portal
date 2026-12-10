@@ -5,7 +5,7 @@ import { tierFromFitTier, typeFromCategory } from "./sources";
 
 const SOURCES_V2_FLAG = "sources.directory.v2";
 const MANDATE_FLAG = "mandate.seeded.v1";
-const MANDATE_V2_FLAG = "mandate.seeded.v2";
+const MANDATE_V2_FLAG = "mandate.seeded.v3";
 let ensured = false;
 
 /**
@@ -27,7 +27,7 @@ export async function ensureConfig(): Promise<void> {
     const k = (r: { category: string; value: string; parent: string | null }) => `${r.category}|${r.value.trim().toLowerCase()}|${(r.parent ?? "").trim().toLowerCase()}`;
     const seen = new Set(have.map(k));
     let pos = have.reduce((m, r) => Math.max(m, r.position), 0) + 1;
-    const fresh = seedRules().filter((r) => !seen.has(k(r))).map((r) => ({ ...r, position: pos++, createdBy: "system (2026 v2 B2B)" }));
+    const fresh = seedRules().filter((r) => !seen.has(k(r))).map((r) => ({ ...r, position: pos++, createdBy: "system (2026 B2B pillars)" }));
     if (fresh.length) await prisma.mandateRule.createMany({ data: fresh });
   });
   const b = await once(SOURCES_V2_FLAG, async () => {

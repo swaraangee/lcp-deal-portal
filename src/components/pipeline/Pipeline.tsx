@@ -9,7 +9,7 @@ import { Button, FitBadge, MultiSelect, PageHeader, Segmented, Toggle, toast, us
 import { DealDrawer } from "./DealDrawer";
 import { QuickImport } from "./QuickImport";
 import { RefreshButton } from "./RefreshButton";
-import { DateRangeInputs, excludeOptions, isExcluded, SavedSearches, type SavedView } from "../SearchTools";
+import { DateRangeInputs, isExcluded, sectorFilterOptions, SectorModeFilter, SavedSearches, type SavedView } from "../SearchTools";
 import { OriginControl, useOrigin, type DriveView } from "./Origin";
 
 export interface SourceLite {
@@ -85,6 +85,7 @@ export function Pipeline(props: {
   const [tStates, setTStates] = useState(false);
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "date", dir: -1 }); // Newest first
   const [exclude, setExclude] = useState<string[]>([]);
+  const [include, setInclude] = useState<string[]>([]);
   const [ebMin, setEbMin] = useState<number | null>(null);
   const [ebMax, setEbMax] = useState<number | null>(null);
   const [geoStates, setGeoStates] = useState<string[]>([]);
@@ -166,6 +167,7 @@ export function Pipeline(props: {
       if (fitView === "strong" && d.fitBadge !== "Strong Fit") return false;
       if (fitView === "partial" && d.fitBadge !== "Partial Fit") return false;
       if (exclude.length && isExcluded(exclude, d)) return false;
+      if (include.length && !isExcluded(include, d)) return false;
       if (ebMin != null && !(d.ebitda != null && d.ebitda >= ebMin)) return false;
       if (ebMax != null && !(d.ebitda != null && d.ebitda <= ebMax)) return false;
       if (geoStates.length && !geoStates.includes(d.state ?? "")) return false;
@@ -189,7 +191,7 @@ export function Pipeline(props: {
       }
       return true;
     });
-  }, [dateFiltered, dq, fitView, exclude, ebMin, ebMax, geoStates, firms, sectors, srcSel, statuses, tEbitda, tMargin, t60, tRadius, tOutside, tStates, hideSpoken, listingSel, drive]);
+  }, [dateFiltered, dq, fitView, exclude, include, ebMin, ebMax, geoStates, firms, sectors, srcSel, statuses, tEbitda, tMargin, t60, tRadius, tOutside, tStates, hideSpoken, listingSel, drive]);
 
   const sorted = useMemo(() => {
     const val = (d: DealDTO): number | string | null => {
@@ -217,7 +219,7 @@ export function Pipeline(props: {
   }, [filtered, sort, drive]);
 
   // back to the first batch whenever the result set changes shape (not on background reloads)
-  useEffect(() => setRenderLimit(RENDER_STEP), [dq, date, from, to, firms, sectors, srcSel, statuses, fitView, tEbitda, tMargin, t60, tRadius, tOutside, tStates, hideSpoken, listingSel, sort, exclude, ebMin, ebMax, geoStates]);
+  useEffect(() => setRenderLimit(RENDER_STEP), [dq, date, from, to, firms, sectors, srcSel, statuses, fitView, tEbitda, tMargin, t60, tRadius, tOutside, tStates, hideSpoken, listingSel, sort, exclude, include, ebMin, ebMax, geoStates]);
   const visibleRows = sorted.length > renderLimit ? sorted.slice(0, renderLimit) : sorted;
 
   const stats = useMemo(() => {
@@ -233,13 +235,13 @@ export function Pipeline(props: {
     };
   }, [sorted, leaving, dateFiltered, fitView, drive]);
 
-  const searchExtras = exclude.length + (ebMin != null || ebMax != null ? 1 : 0) + (geoStates.length ? 1 : 0);
+  const searchExtras = exclude.length + include.length + (ebMin != null || ebMax != null ? 1 : 0) + (geoStates.length ? 1 : 0);
   const criteriaCount = [tEbitda, tMargin, t60, tRadius, tOutside, tStates].filter(Boolean).length;
   const secondaryCount = (date !== "all" ? 1 : 0) + firms.length + sectors.length + srcSel.length + statuses.length + listingSel.length + criteriaCount + (fitView !== "priority" ? 1 : 0) + (hideSpoken ? 0 : 1) + searchExtras;
   const anyFilter = q || secondaryCount > 0;
   const clearAll = () => {
     setQ(""); setDate("all"); setFrom(""); setTo(""); setFirms([]); setSectors([]); setSrcSel([]); setStatuses([]);
-    setTEbitda(false); setTMargin(false); setT60(false); setTRadius(false); setTOutside(false); setTStates(false); setHideSpoken(true); setListingSel([]); setFitView("priority"); setExclude([]); setEbMin(null); setEbMax(null); setGeoStates([]);
+    setTEbitda(false); setTMargin(false); setT60(false); setTRadius(false); setTOutside(false); setTStates(false); setHideSpoken(true); setListingSel([]); setFitView("priority"); setExclude([]); setInclude([]); setEbMin(null); setEbMax(null); setGeoStates([]);
   };
 
   useEffect(() => {
@@ -323,7 +325,7 @@ export function Pipeline(props: {
     setFrom(v.from); setTo(v.to); setDate(v.from || v.to ? "custom" : "all");
     setFiltersOpen(true); setFiltersSettled(true);
   };
-  const excludeOpts = useMemo(() => excludeOptions([...props.taxonomy.sectors.map((s) => s.name), ...deals.map((d) => d.sector ?? "")]), [props.taxonomy, deals]);
+  const excludeOpts = useMemo(() => sectorFilterOptions(props.taxonomy.sectors.flatMap((s) => [s.name, ...s.segments.map((g) => g.name)]), deals.map((d) => d.sector ?? "")), [props.taxonomy, deals]);
   const open = deals.find((d) => d.id === openId) ?? null;
   const headerSort = (key: SortKey, defDir: 1 | -1 = -1) => () => setSort((s) => (s.key === key ? { key, dir: (s.dir * -1) as 1 | -1 } : { key, dir: defDir }));
   const sortProps = (key: SortKey, defDir: 1 | -1 = -1) => ({ onClick: headerSort(key, defDir), active: sort.key === key, dir: sort.dir });
@@ -383,7 +385,7 @@ export function Pipeline(props: {
               </button>
             )}
           </div>
-          <MultiSelect label="Exclude Sectors" countBadge options={excludeOpts} value={exclude} onChange={setExclude} width={320} />
+          <SectorModeFilter options={excludeOpts} include={include} exclude={exclude} setInclude={setInclude} setExclude={setExclude} />
           <div className="ml-auto flex shrink-0 items-center gap-2">
             {anyFilter ? (
               <button onClick={clearAll} className="fade-in px-1 text-[12px] font-medium text-muted underline-offset-2 transition-colors hover:text-ink hover:underline">

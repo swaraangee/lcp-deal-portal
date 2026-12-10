@@ -2,9 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { Bookmark, Plus, X } from "lucide-react";
-import { EXCLUSION_CATEGORIES, textInExclusion } from "@/lib/criteria";
+import { textInExclusion } from "@/lib/criteria";
+import { EXCLUDED_SECTOR_CATEGORIES, INCLUDED_SECTOR_PILLARS } from "@/lib/constants/sectors";
 import { cx } from "@/lib/format";
-import { toast, type Option } from "./ui";
+import { MultiSelect, toast, type Option } from "./ui";
 
 /** Filters a saved search can restore. Both Deal Pipeline and Email Dealflow understand this shape. */
 export interface SavedView {
@@ -25,23 +26,64 @@ export const STARTER_VIEWS: { name: string; view: SavedView }[] = [
   { name: "Niche B2B / Partial Fit", view: { ...EMPTY_VIEW, fit: "partial", ebitdaMin: 700_000 } },
 ];
 
-/** Exclude-Sectors options: the 8 hard-exclusion categories + the sectors found in the data. */
-export function excludeOptions(dbSectors: string[]): Option[] {
+/**
+ * Sector filter options — the same complete list in Include and Exclude mode: the 5 included B2B pillars, the 8 hard
+ * exclusions (both from lib/constants/sectors.ts) and every Mandate / data sector (incl. custom industries added on the Mandate page).
+ */
+export function sectorFilterOptions(mandateSectors: string[], dataSectors: string[]): Option[] {
+  const known = new Set([...INCLUDED_SECTOR_PILLARS, ...EXCLUDED_SECTOR_CATEGORIES].map((g) => g.name));
+  const others = [...new Set([...mandateSectors, ...dataSectors])].filter((s) => s && s !== "Other" && !known.has(s)).sort();
   return [
-    ...EXCLUSION_CATEGORIES.map((c) => ({ value: `X:${c}`, label: c, group: "Hard exclusions" })),
-    ...[...new Set(dbSectors)].filter((s) => s && s !== "Other").sort().map((s) => ({ value: `S:${s}`, label: s, group: "Sectors" })),
+    ...INCLUDED_SECTOR_PILLARS.map((g) => ({ value: `P:${g.name}`, label: g.name, group: "Included B2B pillars" })),
+    ...EXCLUDED_SECTOR_CATEGORIES.map((g) => ({ value: `X:${g.name}`, label: g.name, group: "Hard exclusions" })),
+    ...others.map((s) => ({ value: `S:${s}`, label: s, group: "Mandate & data sectors" })),
   ];
 }
+export const excludeOptions = (dbSectors: string[]) => sectorFilterOptions([], dbSectors);
 
-/** True when a row falls in any selected exclusion (category label / sector / sub-vertical, or exclusion keywords in its title). */
-export function isExcluded(exclude: string[], row: { sector?: string | null; subVertical?: string | null; title?: string | null }): boolean {
-  for (const x of exclude) {
+const groupByName = new Map([...INCLUDED_SECTOR_PILLARS, ...EXCLUDED_SECTOR_CATEGORIES].map((g) => [g.name, g]));
+/** True when a row falls in any selected pillar / exclusion category / sector (by classification, or keywords in its title). */
+export function isExcluded(values: string[], row: { sector?: string | null; subVertical?: string | null; title?: string | null }): boolean {
+  for (const x of values) {
     const v = x.slice(2);
     if (x.startsWith("S:")) {
-      if (row.sector === v) return true;
+      if (row.sector === v || row.subVertical === v) return true;
+    } else if (x.startsWith("P:")) {
+      const g = groupByName.get(v);
+      if (row.sector === v || (g && row.title && g.keywords.some((k) => keywordRegex(k).test(row.title!)))) return true;
     } else if (row.subVertical === v || (row.title && textInExclusion(v, row.title))) return true;
   }
   return false;
+}
+export const matchesSectorSelection = isExcluded;
+const rxCache = new Map<string, RegExp>();
+function keywordRegex(k: string) {
+  let r = rxCache.get(k);
+  if (!r) rxCache.set(k, (r = new RegExp(`\\b${k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "[ -]?")}\\b`, "i")));
+  return r;
+}
+
+/** Mode: Include | Exclude selector over one shared option list. */
+export function SectorModeFilter({ options, include, exclude, setInclude, setExclude }: { options: Option[]; include: string[]; exclude: string[]; setInclude: (v: string[]) => void; setExclude: (v: string[]) => void }) {
+  const [mode, setMode] = useState<"exclude" | "include">("exclude");
+  return (
+    <div className="flex items-center gap-1.5">
+      <button
+        type="button"
+        onClick={() => setMode((m) => (m === "exclude" ? "include" : "exclude"))}
+        title="Switch between hiding and requiring the selected industries"
+        className="press h-8 whitespace-nowrap rounded-md border border-line bg-surface px-2 text-[12px] font-medium text-ink-2 hover:border-line-strong hover:text-ink"
+      >
+        Mode: {mode === "exclude" ? "Exclude" : "Include"}
+        {(mode === "exclude" ? include.length : exclude.length) > 0 && <span className="ml-1 text-faint">· {mode === "exclude" ? include.length : exclude.length} {mode === "exclude" ? "included" : "excluded"}</span>}
+      </button>
+      {mode === "exclude" ? (
+        <MultiSelect key="x" label="Exclude Sectors" countBadge options={options} value={exclude} onChange={setExclude} width={340} />
+      ) : (
+        <MultiSelect key="i" label="Include Sectors" countBadge options={options} value={include} onChange={setInclude} width={340} />
+      )}
+    </div>
+  );
 }
 
 /** Two-letter state at the end of a "City, ST" location. */
