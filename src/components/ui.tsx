@@ -88,7 +88,7 @@ export interface Option {
   count?: number;
 }
 
-export function MultiSelect({ label, options, value, onChange, searchable = true, width = 260 }: { label: string; options: Option[]; value: string[]; onChange: (v: string[]) => void; searchable?: boolean; width?: number }) {
+export function MultiSelect({ label, options, value, onChange, searchable = true, width = 260, countBadge = false }: { countBadge?: boolean; label: string; options: Option[]; value: string[]; onChange: (v: string[]) => void; searchable?: boolean; width?: number }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const ref = useClickOutside<HTMLDivElement>(open, () => setOpen(false));
@@ -104,8 +104,14 @@ export function MultiSelect({ label, options, value, onChange, searchable = true
         onClick={() => setOpen((o) => !o)}
         className={cx("flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[12px] transition-colors", value.length ? "border-accent-line bg-accent-soft text-ink" : "border-line bg-surface text-ink-2 hover:border-line-strong")}
       >
-        <span className="text-muted">{label}:</span>
-        <span className="max-w-[140px] truncate font-medium">{summary}</span>
+        {countBadge ? (
+          <span className="font-medium">{label}{value.length ? ` (${value.length})` : ""}</span>
+        ) : (
+          <>
+            <span className="text-muted">{label}:</span>
+            <span className="max-w-[140px] truncate font-medium">{summary}</span>
+          </>
+        )}
         {value.length > 0 ? (
           <X
             size={12}

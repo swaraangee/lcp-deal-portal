@@ -392,6 +392,7 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
             ]}
             className="max-w-full overflow-x-auto [&_button]:px-2 sm:[&_button]:px-2.5"
           />
+          <MultiSelect label="Exclude Sectors" countBadge options={excludeOpts} value={exclude} onChange={setExclude} width={320} />
           <div className="ml-auto flex shrink-0 items-center gap-2">
             {anyFilter ? (
               <button type="button" onClick={resetFilters} className="fade-in px-1 text-[12px] font-medium text-muted underline-offset-2 transition-colors hover:text-ink hover:underline">
@@ -473,7 +474,6 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
                   className="max-w-full overflow-x-auto"
                 />
                 <DateRangeInputs from={from} to={to} setFrom={setFrom} setTo={setTo} onReset={() => { setFrom(""); setTo(""); }} />
-                <MultiSelect label="Exclude Sectors" options={excludeOpts} value={exclude} onChange={setExclude} width={320} />
                 <SavedSearches storageKey="lcp.email.savedSearches" current={currentView} onApply={applyView} />
                 {(ebMin != null || ebMax != null || geoStates.length > 0) && (
                   <button onClick={() => { setEbMin(null); setEbMax(null); setGeoStates([]); }} className="flex h-8 items-center gap-1 rounded-md border border-accent-line bg-accent-soft px-2 text-[12px] text-ink" title="Clear saved-search EBITDA / state filters">

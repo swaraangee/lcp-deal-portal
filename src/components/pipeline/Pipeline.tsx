@@ -383,6 +383,7 @@ export function Pipeline(props: {
               </button>
             )}
           </div>
+          <MultiSelect label="Exclude Sectors" countBadge options={excludeOpts} value={exclude} onChange={setExclude} width={320} />
           <div className="ml-auto flex shrink-0 items-center gap-2">
             {anyFilter ? (
               <button onClick={clearAll} className="fade-in px-1 text-[12px] font-medium text-muted underline-offset-2 transition-colors hover:text-ink hover:underline">
@@ -431,7 +432,6 @@ export function Pipeline(props: {
                 />
                 <MultiSelect label="Broker Firm" options={firmOptions} value={firms} onChange={setFirms} width={300} />
                 <MultiSelect label="Sector" options={sectorOptions} value={sectors} onChange={setSectors} width={300} />
-                <MultiSelect label="Exclude Sectors" options={excludeOpts} value={exclude} onChange={setExclude} width={320} />
                 <MultiSelect label="Source" options={sourceOptions} value={srcSel} onChange={setSrcSel} width={300} />
                 <MultiSelect label="Status" options={statusOptions} value={statuses} onChange={setStatuses} searchable={false} width={220} />
                 <MultiSelect label="Listing" options={listingOptions} value={listingSel} onChange={setListingSel} searchable={false} width={230} />
