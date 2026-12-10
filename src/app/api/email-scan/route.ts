@@ -6,11 +6,22 @@ import { emailGate } from "@/lib/email-access-server";
 import { EMAIL_NOT_CONFIGURED } from "@/lib/email-access";
 
 export const dynamic = "force-dynamic";
-// Each scan is time-boxed to ~35 s (EMAIL_SCAN_BUDGET_MS); 60 s is only the hard ceiling.
-export const maxDuration = 60;
+// Each invocation handles up to 100 emails inside a ~240 s budget (EMAIL_SCAN_BUDGET_MS); 300 s is the hard ceiling.
+export const maxDuration = 300;
 
-/** Cron hops per day: each hop works another ~35 s of backlog, so a large history clears overnight. */
-const MAX_HOPS = 25;
+/** Chained batches per cron run (100 emails each). */
+const MAX_HOPS = 5;
+
+/** Status plus the summary fields the Scan Full Inbox runner reads. */
+const scanResult = (s: Awaited<ReturnType<typeof scanInbox>>) => ({
+  ...s,
+  processedCount: s.processed,
+  dealsAdded: s.newDeals,
+  duplicatesSkipped: (s.duplicates ?? 0) + (s.skipped ?? 0),
+  hasMore: Boolean(s.hasMore),
+  cursor: s.lastUid,
+  estimatedTotal: s.totalInMailbox,
+});
 
 const cronOk = (req: Request) => {
   const secret = process.env.CRON_SECRET;
@@ -28,14 +39,14 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const hop = Number(url.searchParams.get("hop") ?? 0);
   const status = await scanInbox("cron");
-  if (status.ok && status.remaining > 0 && status.processed > 0 && hop < MAX_HOPS) {
+  if (status.ok && status.hasMore && status.processed > 0 && hop < MAX_HOPS - 1) {
     const next = new URL(url);
     next.searchParams.set("hop", String(hop + 1));
     after(async () => {
       await fetch(next, { headers: { authorization: `Bearer ${secret}` } }).catch(() => undefined);
     });
   }
-  return NextResponse.json({ hop, ...status });
+  return NextResponse.json({ hop, ...scanResult(status) });
 }
 
 /**
@@ -50,5 +61,5 @@ export async function POST(req: Request) {
     if (gate === "locked") return NextResponse.json({ error: "Email Dealflow is locked — enter the inbox passcode." }, { status: 401 });
   }
   const status = await scanInbox("manual");
-  return NextResponse.json(status, { status: status.ok ? 200 : status.error?.startsWith("A scan is already") ? 409 : 502 });
+  return NextResponse.json(scanResult(status), { status: status.ok ? 200 : status.error?.startsWith("A scan is already") ? 409 : 502 });
 }

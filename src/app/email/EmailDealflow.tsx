@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArrowDown, ArrowUp, ArrowUpRight, ExternalLink, Check, ChevronDown, Eye, Inbox, Layers, Newspaper, Repeat2, Lock, Mail, MailX, MapPin, Paperclip, RefreshCw, RotateCcw, Search, SlidersHorizontal, Undo2, X } from "lucide-react";
@@ -228,28 +228,47 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
     setTimeout(() => { upsert(row); mark(setLeaving, row.id, false); }, 380);
   };
 
+  const stopRef = useRef(false);
+  const [run, setRun] = useState<{ scanned: number; deals: number; remaining: number | null; total: number; batches: number; stopping: boolean; note?: string } | null>(null);
+
+  /** Scan Full Inbox: runs 100-email batches back to back until nothing is left (or Stop). The cursor lives in the DB. */
   const scan = async () => {
+    stopRef.current = false;
     setScanning(true);
+    const acc = { scanned: 0, deals: 0, remaining: null as number | null, total: status?.totalInMailbox ?? 0, batches: 0, stopping: false };
+    setRun({ ...acc });
+    let error: string | null = null;
+    let hasMore = true;
+    let idle = 0;
     try {
-      const res = await fetch("/api/email-scan", { method: "POST" });
-      const s = (await res.json()) as ScanStatus & { error?: string };
-      if (s.at && res.status !== 409) setStatus(s);
-      if (!res.ok || !s.ok) { toast(s.error ?? "Scan failed", { tone: "error", ms: 6000 }); return; }
-      const list = (await fetch("/api/email-deals").then((r) => r.json())) as EmailDealflowData;
-      setItems(list.deals);
-      setMeta({ totalScanned: list.totalScanned, nonDealsShown: list.nonDealsShown, nonDealsTotal: list.nonDealsTotal });
+      while (hasMore && !stopRef.current) {
+        const res = await fetch("/api/email-scan", { method: "POST" });
+        const s = (await res.json().catch(() => ({ ok: false, error: `Scan failed (${res.status})` }))) as ScanStatus & { error?: string; hasMore?: boolean; processedCount?: number; dealsAdded?: number; estimatedTotal?: number };
+        if (res.status === 409) { await new Promise((r) => setTimeout(r, 5000)); if (++idle > 12) { error = s.error ?? "Another scan is running"; break; } continue; }
+        if (s.at) setStatus(s);
+        if (!res.ok || !s.ok) { error = s.error ?? "Scan failed"; break; }
+        acc.scanned += s.processedCount ?? s.processed;
+        acc.deals += s.dealsAdded ?? s.newDeals;
+        acc.remaining = s.remaining;
+        acc.total = s.estimatedTotal ?? s.totalInMailbox;
+        acc.batches++;
+        hasMore = Boolean(s.hasMore) && (s.processedCount ?? s.processed) > 0;
+        const list = (await fetch("/api/email-deals").then((r) => r.json())) as EmailDealflowData;
+        setItems(list.deals);
+        setMeta({ totalScanned: list.totalScanned, nonDealsShown: list.nonDealsShown, nonDealsTotal: list.nonDealsTotal });
+        setRun({ ...acc, stopping: stopRef.current });
+      }
       const n = (v: number) => v.toLocaleString("en-US");
-      const found = `${n(s.processed)} email${s.processed === 1 ? "" : "s"} processed · ${n(s.relevant)} relevant deal${s.relevant === 1 ? "" : "s"}`;
-      toast(
-        s.remaining > 0 ? `${found} · ${n(s.remaining)} left in backlog — click Scan again to continue` : s.processed ? `${found} · inbox fully synced` : "Inbox is up to date — no new emails",
-        { tone: "success", ms: s.remaining > 0 ? 6500 : 4500 },
-      );
+      if (error) toast(error, { tone: "error", ms: 6000 });
+      else toast(stopRef.current && hasMore ? `Paused — ${n(acc.scanned)} scanned, ${n(acc.deals)} deals. Click Scan Full Inbox to resume.` : acc.scanned ? `Inbox fully synced — ${n(acc.scanned)} scanned, ${n(acc.deals)} deals extracted` : "Inbox is up to date — no new emails", { tone: "success", ms: 5000 });
     } catch {
       toast("Couldn't reach the server", { tone: "error" });
     } finally {
       setScanning(false);
+      setRun(null);
     }
   };
+  const stopScan = () => { stopRef.current = true; setRun((r) => (r ? { ...r, stopping: true } : r)); };
 
   const promote = async (e: EmailDealDTO, force = false): Promise<void> => {
     mark(setBusy, e.id, true);
@@ -330,10 +349,15 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
             <Button onClick={lock} disabled={locking} className="h-9 justify-center px-3 text-[12.5px]" title="Re-lock the acquisitions inbox on this browser">
               <Lock size={13} /> Lock Inbox
             </Button>
-            <Button variant="primary" onClick={scan} disabled={scanning} className="h-9 flex-1 justify-center px-4 text-[12.5px]">
-              <RefreshCw size={14} className={cx(scanning && "animate-spin [animation-duration:1.2s]")} />
-              {scanning ? "Scanning inbox…" : backlog > 0 ? `Continue Scan · ${backlog.toLocaleString("en-US")} left` : "Scan Inbox Now"}
-            </Button>
+            {scanning ? (
+              <Button onClick={stopScan} disabled={run?.stopping} className="h-9 flex-1 justify-center px-4 text-[12.5px]">
+                <X size={14} /> {run?.stopping ? "Stopping after this batch…" : "Stop"}
+              </Button>
+            ) : (
+              <Button variant="primary" onClick={scan} className="h-9 flex-1 justify-center px-4 text-[12.5px]">
+                <RefreshCw size={14} /> Scan Full Inbox{backlog > 0 ? ` · ${backlog.toLocaleString("en-US")} left` : ""}
+              </Button>
+            )}
             </div>
             {status?.ok && status.totalInMailbox > 0 && backlog > 0 && (
               <div className="h-1 w-full overflow-hidden rounded-full bg-line md:w-[220px]" title={`${progress}% of the mailbox scanned`}>
@@ -469,6 +493,21 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
           </div>
         </div>
       </div>
+
+      {run && (
+        <div className="border-b border-accent-line bg-accent-soft px-4 py-2.5 text-[12.5px] text-ink md:px-8" role="status" aria-live="polite">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <RefreshCw size={13} className="animate-spin text-accent-deep" />
+            <span className="font-medium">Scanning full inbox{run.stopping ? " — stopping…" : "…"}</span>
+            <span className="num">{run.scanned.toLocaleString("en-US")} emails scanned</span>
+            <span className="num">{run.deals.toLocaleString("en-US")} deals extracted</span>
+            <span className="num text-muted">{run.remaining == null ? "starting…" : run.remaining > 0 ? `${run.remaining.toLocaleString("en-US")} remaining` : "finishing up"}</span>
+          </div>
+          {run.total > 0 && run.remaining != null && (
+            <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-line"><div className="h-full rounded-full bg-accent transition-[width] duration-500" style={{ width: `${Math.min(100, Math.max(1, Math.round(((run.total - run.remaining) / run.total) * 100)))}%` }} /></div>
+          )}
+        </div>
+      )}
 
       {/* keyed by view + filters so switching tabs or filters re-plays the quick row stagger */}
       <div key={listKey} className="flex-1 space-y-3 px-4 py-5 md:px-8 md:py-6">

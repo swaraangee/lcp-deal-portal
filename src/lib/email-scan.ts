@@ -18,7 +18,7 @@ import { prisma } from "./db";
 import { loadMandate } from "./mandate";
 import { computeDrive } from "./geo";
 import { domainOf, platformName } from "./sources";
-import { analyzeEmail, bestBodyText, cleanBody } from "./email-analyze";
+import { INTERNAL_DOMAINS, analyzeEmail, bestBodyText, cleanBody } from "./email-analyze";
 import { CORE_STATES } from "./criteria";
 import { cappedJson, clampText, LIMITS } from "./limits";
 import { dedupeKey } from "./deals";
@@ -28,13 +28,24 @@ const STATUS_KEY = "emailScan.status";
 const CURSOR_KEY = "emailScan.cursor";
 const LOCK_KEY = "emailScan.lock";
 /** Whole request (connect → logout) stays under this. */
-const REQUEST_BUDGET_MS = Number(process.env.EMAIL_SCAN_BUDGET_MS ?? 35_000);
+const REQUEST_BUDGET_MS = Number(process.env.EMAIL_SCAN_BUDGET_MS ?? 240_000);
 /** Stop starting new work this long before the budget ends (final DB writes + logout). */
 const RESERVE_MS = 5_000;
-const BATCH = 20; // messages per IMAP FETCH
+const BATCH = 25; // messages per IMAP FETCH
+/** Messages handled per invocation (the cursor in AppMeta resumes exactly where this stops). */
+const MAX_PER_RUN = 100;
 /** Only the first part of each message is downloaded — headers + text body; attachments are listed, not fetched. */
 const SOURCE_SLICE = 384 * 1024;
 const DRIVE_TIMEOUT_MS = 5_000;
+
+/** Header-only pre-filter: internal mail, calendar traffic and bounces never reach body / attachment parsing. */
+const CALENDAR_SUBJECT = /^\s*(?:(?:re|fw|fwd)\s*:\s*)*(?:(?:updated )?invitation|accepted|declined|tentatively accepted|tentative|canceled|cancelled|meeting (?:request|canceled|cancelled))\b\s*:/i;
+const NOISE_SENDER = /^(?:calendar-notification|mailer-daemon|postmaster|no-?reply@(?:accounts|calendar)\.)|@(?:calendar|accounts)\.google\.com$/i;
+export function headerSkip(senderEmail: string | null, subject: string): boolean {
+  const dom = senderEmail?.split("@")[1] ?? "";
+  if (dom && INTERNAL_DOMAINS.some((d) => dom === d || dom.endsWith(`.${d}`))) return true;
+  return CALENDAR_SUBJECT.test(subject) || NOISE_SENDER.test(senderEmail ?? "");
+}
 
 export interface ScanStatus {
   at: string; // when the scan ran
@@ -52,6 +63,10 @@ export interface ScanStatus {
   totalInMailbox: number;
   /** Highest UID processed — later runs only look above it (plus any backlog). */
   lastUid: number | null;
+  /** Skipped by the header pre-filter (internal / calendar / bounce) or already on file */
+  skipped?: number;
+  duplicates?: number;
+  hasMore?: boolean;
   error?: string;
 }
 
@@ -140,7 +155,7 @@ export async function scanInbox(trigger: "manual" | "cron"): Promise<ScanStatus>
   const prev = await getScanStatus();
   const status: ScanStatus = {
     at: new Date(started).toISOString(), ok: false, trigger, mailbox: cfg?.user ?? null, durationMs: 0,
-    processed: 0, newMessages: 0, newDeals: 0, relevant: 0,
+    processed: 0, skipped: 0, duplicates: 0, newMessages: 0, newDeals: 0, relevant: 0,
     remaining: prev?.remaining ?? 0, backlogRemaining: prev?.backlogRemaining ?? 0, totalInMailbox: prev?.totalInMailbox ?? 0, lastUid: prev?.lastUid ?? null,
   };
   if (!cfg) {
@@ -179,22 +194,30 @@ export async function scanInbox(trigger: "manual" | "cron"): Promise<ScanStatus>
 
       const idOf = (m: FetchMessageObject) => m.envelope?.messageId?.trim() || `${mailboxKey}:${uidValidity}:${m.uid}`;
       let qi = 0;
-      while (qi < queue.length && Date.now() < deadline - 2_000) {
-        const batch = queue.slice(qi, qi + BATCH);
-        const fetched = await client.fetchAll(
-          batch.map((b) => b.uid).join(","),
-          { uid: true, envelope: true, internalDate: true, size: true, bodyStructure: true, source: { maxLength: SOURCE_SLICE } },
-          { uid: true },
-        );
-        const byUid = new Map(fetched.map((m) => [m.uid, m]));
+      while (qi < queue.length && qi < MAX_PER_RUN && Date.now() < deadline - 2_000) {
+        const batch = queue.slice(qi, Math.min(qi + BATCH, MAX_PER_RUN));
+        // 1) headers only (envelope) — cheap; 2) bodies just for what survives the From / Subject pre-filter
+        const heads = await client.fetchAll(batch.map((b) => b.uid).join(","), { uid: true, envelope: true }, { uid: true });
+        const headByUid = new Map(heads.map((m) => [m.uid, m]));
         const known = new Set(
-          (await prisma.emailDeal.findMany({ where: { messageId: { in: fetched.map(idOf) } }, select: { messageId: true } })).map((r) => r.messageId),
+          (await prisma.emailDeal.findMany({ where: { messageId: { in: heads.map(idOf) } }, select: { messageId: true } })).map((r) => r.messageId),
         );
+        const skipUid = new Set<number>();
+        for (const h of heads) {
+          const f = h.envelope?.from?.[0];
+          if (known.has(idOf(h))) { status.duplicates = (status.duplicates ?? 0) + 1; skipUid.add(h.uid); }
+          else if (headerSkip(f?.address?.toLowerCase() ?? null, h.envelope?.subject ?? "")) { status.skipped = (status.skipped ?? 0) + 1; skipUid.add(h.uid); }
+        }
+        const wanted = batch.filter((b) => headByUid.has(b.uid) && !skipUid.has(b.uid)).map((b) => b.uid);
+        const fetched = wanted.length
+          ? await client.fetchAll(wanted.join(","), { uid: true, envelope: true, internalDate: true, size: true, bodyStructure: true, source: { maxLength: SOURCE_SLICE } }, { uid: true })
+          : [];
+        const byUid = new Map(fetched.map((m) => [m.uid, m]));
 
         for (const item of batch) {
           if (Date.now() > deadline) break;
           const m = byUid.get(item.uid);
-          if (m && !known.has(idOf(m))) {
+          if (m) {
             const r = await processMessage(client, m, idOf(m), mailboxKey, knownFirms, deadline);
             if (r) {
               status.newMessages++;
@@ -214,6 +237,7 @@ export async function scanInbox(trigger: "manual" | "cron"): Promise<ScanStatus>
       const freshLeft = all.filter((u) => u > c.high).length;
       status.backlogRemaining = all.filter((u) => u < c.low).length;
       status.remaining = freshLeft + status.backlogRemaining;
+      status.hasMore = status.remaining > 0;
       status.lastUid = c.high || null;
     } finally {
       lock.release();
