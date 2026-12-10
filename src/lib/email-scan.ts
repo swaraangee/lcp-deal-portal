@@ -20,7 +20,7 @@ import { computeDrive } from "./geo";
 import { domainOf, platformName } from "./sources";
 import { INTERNAL_DOMAINS, analyzeEmail, bestBodyText, cleanBody } from "./email-analyze";
 import { CORE_STATES } from "./criteria";
-import { cappedJson, clampText, LIMITS } from "./limits";
+import { cappedJson, clampText, LIMITS, sanitizeDeep, sanitizeText } from "./limits";
 import { dedupeKey } from "./deals";
 import { emailFingerprintTombstone, fingerprintTombstone, isTombstoned, messageTombstone } from "./cim-tracker";
 
@@ -145,7 +145,7 @@ async function streamToString(stream: NodeJS.ReadableStream, max = 1_000_000): P
 }
 
 /** Control characters (mangled 8-bit headers, NULs) never belong in a stored subject or body. */
-const ctl = (s: string) => s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]+/g, " ").replace(/ {2,}/g, " ");
+const ctl = (s: string) => sanitizeText(s).replace(/ {2,}/g, " ");
 
 const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T | null> => Promise.race([p, new Promise<null>((r) => setTimeout(() => r(null), ms))]);
 
@@ -192,7 +192,7 @@ export async function scanInbox(trigger: "manual" | "cron"): Promise<ScanStatus>
       const queue: { uid: number; kind: "new" | "backlog" }[] = [...fresh.map((uid) => ({ uid, kind: "new" as const })), ...backlog.map((uid) => ({ uid, kind: "backlog" as const }))];
       status.totalInMailbox = all.length;
 
-      const idOf = (m: FetchMessageObject) => m.envelope?.messageId?.trim() || `${mailboxKey}:${uidValidity}:${m.uid}`;
+      const idOf = (m: FetchMessageObject) => sanitizeText(m.envelope?.messageId?.trim() || "") || `${mailboxKey}:${uidValidity}:${m.uid}`;
       let qi = 0;
       while (qi < queue.length && qi < MAX_PER_RUN && Date.now() < deadline - 2_000) {
         const batch = queue.slice(qi, Math.min(qi + BATCH, MAX_PER_RUN));
@@ -218,7 +218,10 @@ export async function scanInbox(trigger: "manual" | "cron"): Promise<ScanStatus>
           if (Date.now() > deadline) break;
           const m = byUid.get(item.uid);
           if (m) {
-            const r = await processMessage(client, m, idOf(m), mailboxKey, knownFirms, deadline);
+            const r = await processMessage(client, m, idOf(m), mailboxKey, knownFirms, deadline).catch((err) => {
+              console.warn(`email-scan: skipped UID ${item.uid}: ${String((err as Error).message ?? err).slice(0, 200)}`);
+              return null;
+            });
             if (r) {
               status.newMessages++;
               if (r.isDeal) status.newDeals++;
@@ -299,7 +302,8 @@ async function processMessage(
   senderName = senderName ? ctl(senderName).trim() : null;
   text = ctl(text);
 
-  const input = { subject, senderName, senderEmail, text, attachments };
+  senderEmail = senderEmail ? sanitizeText(senderEmail) : null;
+  const input = { subject, senderName, senderEmail, text, attachments: attachments.map(sanitizeText) };
   let a = analyzeEmail(input, { knownFirms });
   // Drive time decides the geography pillar (Strong Fit needs it) — only for in-footprint deals, time-boxed.
   if (a.isDeal && Date.now() + DRIVE_TIMEOUT_MS < deadline && (CORE_STATES as readonly string[]).includes(a.parsed.state ?? "")) {
@@ -307,6 +311,7 @@ async function processMessage(
     if (drive?.driveMinutes != null) a = analyzeEmail(input, { knownFirms, drive });
   }
 
+  a = sanitizeDeep(a); // parsed fields, digest items and rationale feed the JSON columns — clean them before stringifying
   const p = a.parsed;
   const received = new Date(m.internalDate ?? env?.date ?? Date.now());
   const bulk = a.emailType === "BULK_DEALBOOK";
@@ -322,9 +327,7 @@ async function processMessage(
     : null;
   const flag = inCimTracker ? `Already added to the CIM Tracker — ${a.flagReason}` : original ? `Re-sent copy of an email already on file — ${a.flagReason}` : a.flagReason;
   const keepDetail = a.isDeal && !original;
-  const created = await prisma.emailDeal
-    .create({
-      data: {
+  const rawData = {
         messageId,
         subject: subject.slice(0, 500) || "(no subject)",
         senderName: senderName?.slice(0, 200) ?? null,
@@ -357,11 +360,16 @@ async function processMessage(
         duplicateOfId: original?.id ?? null,
         status: inCimTracker || original ? "Dismissed" : "New",
         mailbox: mailboxKey,
-      },
-    })
+  };
+  // JSON columns are built from already-sanitized values (see `a` below); every plain string column is cleaned here
+  const JSON_COLS = new Set(["attachments", "fitRationale", "parsedJson", "digestJson"]);
+  const data = Object.fromEntries(Object.entries(rawData).map(([k, v]) => [k, typeof v === "string" && !JSON_COLS.has(k) ? sanitizeText(v) : v])) as typeof rawData;
+  const created = await prisma.emailDeal
+    .create({ data })
     .catch((e: { code?: string }) => {
       if (e.code === "P2002") return null; // imported a moment ago by a concurrent run
-      throw e;
+      console.warn(`email-scan: skipped one malformed email (${messageId.slice(0, 80)}): ${String((e as Error).message ?? e).slice(0, 200)}`);
+      return null;
     });
   if (created && original) {
     const latest = original.lastRepeatAt && original.lastRepeatAt > received ? original.lastRepeatAt : received;

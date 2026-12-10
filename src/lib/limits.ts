@@ -41,3 +41,21 @@ export function cappedJson(obj: Record<string, unknown>, max: number = LIMITS.pa
   }
   return json.length <= max ? json : "{}"; // only reachable with pathological input — never store truncated JSON
 }
+
+/** Makes a string safe for Prisma / Postgres: no NULs or control chars, no lone surrogates, no malformed \x / \u escapes or trailing backslashes. */
+export function sanitizeText(s: string): string {
+  return s
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, " ")
+    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "")
+    .replace(/\\x(?![0-9a-fA-F]{2})/g, "x")
+    .replace(/\\u(?![0-9a-fA-F]{4})/g, "u")
+    .replace(/\\+$/, "");
+}
+
+/** sanitizeText over every string in a (JSON-like) value — use before JSON.stringify so stored JSON stays valid. */
+export function sanitizeDeep<T>(v: T): T {
+  if (typeof v === "string") return sanitizeText(v) as T;
+  if (Array.isArray(v)) return v.map(sanitizeDeep) as T;
+  if (v && typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, sanitizeDeep(x)])) as T;
+  return v;
+}
