@@ -310,9 +310,10 @@ export function classifySector(text: string, title?: string | null): { sector: s
   // 2. An out-of-mandate business model in the title wins over incidental body words.
   if (exTitle) return out(exTitle);
   // 3. Body-only evidence: a strong core signal beats an exclusion; a single stray keyword does not.
-  if (core && best!.bodyHits >= 2) return core;
+  if (core && best!.bodyHits >= (title?.trim() ? 3 : 2)) return core; // titled listing: boilerplate needs 3 distinct keywords to override the title
   if (exBody) return out(exBody);
-  if (core) return core;
+  // A lone body-text keyword ("medical practice" in boilerplate) must not classify a titled listing ("Mfg. Of Tiny Houses")
+  if (core && !title?.trim()) return core;
   return { sector: null, subVertical: null, excluded: null, weight: null };
 }
 

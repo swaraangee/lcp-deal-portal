@@ -248,7 +248,7 @@ function pickTitle($: cheerio.CheerioAPI, card: Element): string | null {
   ];
   for (const c of cands) {
     const t = (typeof c === "string" ? c : $(c).text()).replace(/\s+/g, " ").trim();
-    if (t.length >= 8 && t.length <= 160 && !looksLikeLocation(t) && !JUNK_TITLE.test(t) && t.split(/\s+/).length >= 3 && !/^(view|more|learn|details|request|read|click|see|introduce|contact|teaser|pending|sold|under contract|call now|call us|featured|start your|any |hot listing|new listing|price reduced|save|share|favorite|\d+\s*(photos?|images?))\b/i.test(t) && !/^\$|^(annual |gross )?(revenue|sales|price|asking|cash flow|net cash|ebitda|sde|listing id|location)/i.test(t) && !/\$\s?\d/.test(t)) return t;
+    if (t.length >= 8 && t.length <= 160 && !NON_DEAL_TITLE.test(t) && !looksLikeLocation(t) && !JUNK_TITLE.test(t) && t.split(/\s+/).length >= 3 && !/^(view|more|learn|details|request|read|click|see|introduce|contact|teaser|pending|sold|under contract|call now|call us|featured|start your|any |hot listing|new listing|price reduced|save|share|favorite|\d+\s*(photos?|images?))\b/i.test(t) && !/^\$|^(annual |gross )?(revenue|sales|price|asking|cash flow|net cash|ebitda|sde|listing id|location)/i.test(t) && !/\$\s?\d/.test(t)) return t;
   }
   return null;
 }
@@ -333,6 +333,13 @@ function cleanTitle(t: string) {
 }
 
 /** Category tags, status badges and labels that cards sometimes put where a headline would be. */
+/**
+ * Never a deal headline: raw "Date Created: …" labels, bare phone numbers, and buy-side mandates / acquisition searches
+ * ("Client Seeking…", "Wanted:", "Complementary … contractor", "Acquisition criteria").
+ */
+export const NON_DEAL_TITLE = /^\s*date created\s*:|^\s*\d[\d\s().+-]{7,}\s*$|^\s*(client\s+seeking|seeking\s+(acquisitions?|to acquire)|buyers?\s+(looking|seeking)|buyer\s+looking\s+for|looking\s+to\s+acquire|wanted\s*:|acquisition\s+criteria|acquirer\s+seeking|complementary\b.{0,60}\b(contractor|company|business|firm)s?\b)/i;
+export const isNonDealTitle = (t?: string | null) => Boolean(t) && NON_DEAL_TITLE.test(t!);
+
 const JUNK_PREFIX = /^(call (now|us|today)|click|view (listing|details)|request (info|cim)|contact (us|broker))\b|^[A-Za-z*/ .]{2,30}:\s*(\$|-|\d)/i;
 export const JUNK_TITLE = /^(any business|business for sale|businesses for sale|featured( listing| deal)?|active|pending|sold|asking price|price|franchise opportunity|hot listing|new listing|call now|call us|start your|view (details|listing)|learn more|\w+( \/ \w+)?)$/i;
 
@@ -364,7 +371,7 @@ function headlineFromText(text: string, banned: Set<string> = new Set()): string
   for (const raw of text.split("\n")) {
     let l = raw.replace(/\s+/g, " ").trim();
     if (l.length > 160) l = cleanTitle(l); // glued card text → its headline
-    if (JUNK_PREFIX.test(l) || banned.has(l.toLowerCase())) continue;
+    if (JUNK_PREFIX.test(l) || NON_DEAL_TITLE.test(l) || banned.has(l.toLowerCase())) continue;
     const words = l.split(" ").length;
     if (l.length < 12 || l.length > 160 || words < 3) continue;
     if (JUNK_TITLE.test(l) || looksLikeLocation(l) || /^(revenue|sales|cash flow|ebitda|sde|price|asking|location|listing|industry|state|city|county)\b/i.test(l) || /^\$/.test(l)) continue;
@@ -408,11 +415,12 @@ export function extractListings(html: string, pageUrl: string, cfg: ScraperConfi
   const titleCounts = new Map<string, number>();
   for (const r of raw) if (r.title) titleCounts.set(r.title.trim().toLowerCase(), (titleCounts.get(r.title.trim().toLowerCase()) ?? 0) + 1);
   const repeated = new Set([...titleCounts].filter(([, n]) => n >= 2 && raw.length >= 3).map(([t]) => t));
+  for (const f of knownFirms) repeated.add(f.name.trim().toLowerCase()); // a brokerage name is never the deal title
 
   const out: ScrapedListing[] = [];
   const seen = new Set<string>();
   for (const r of raw) {
-    const fromCard = r.title && !repeated.has(r.title.trim().toLowerCase()) && !JUNK_TITLE.test(r.title.trim()) && !JUNK_PREFIX.test(r.title) && !looksLikeLocation(r.title) ? r.title : null;
+    const fromCard = r.title && !repeated.has(r.title.trim().toLowerCase()) && !JUNK_TITLE.test(r.title.trim()) && !JUNK_PREFIX.test(r.title) && !NON_DEAL_TITLE.test(r.title) && !looksLikeLocation(r.title) ? r.title : null;
     let title =
       (cfg.titleFromLink && r.url ? titleFromHref(r.url) : null) ??
       fromCard ??
@@ -423,6 +431,7 @@ export function extractListings(html: string, pageUrl: string, cfg: ScraperConfi
     // Closed deals are not opportunities
     if (/\b(sold|closed)\b\s*[!)]?\s*$|^\s*sold\b|[–\-|]\s*sold\b/i.test(title)) continue;
     title = cleanTitle(title);
+    if (NON_DEAL_TITLE.test(title) || /^\s*seeking\b/i.test(title)) continue; // buy-side search / date label / phone number — not a listing
     const parsed = parseListingText(r.text, { knownFirms, title });
     if (!parsed.state && cfg.defaultState) {
       parsed.state = cfg.defaultState;

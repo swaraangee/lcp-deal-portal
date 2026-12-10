@@ -332,7 +332,7 @@ export function Pipeline(props: {
   const driveLabel = origin.isCustom ? `Drive · ${origin.label}` : "Location · Drive";
 
   return (
-    <div className="flex min-h-screen flex-col">
+    <div className="flex min-h-screen flex-col pt-4 md:pt-5">
       <PageHeader
         title="Deal Pipeline"
         subtitle={
@@ -492,8 +492,8 @@ export function Pipeline(props: {
           <table className="w-full min-w-[1040px] table-fixed border-collapse text-left">
             <thead>
               <tr className="border-b border-line bg-alabaster text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted">
-                <Th {...sortProps("date")} className="w-[104px]">Date Added{sort.key === "date" && <span className="ml-0.5 normal-case tracking-normal text-faint">{sort.dir === -1 ? "Newest" : "Oldest"}</span>}</Th>
-                <Th {...sortProps("fit", 1)} className="w-[112px]">Fit</Th>
+                <Th {...sortProps("date")} title={sort.key === "date" ? (sort.dir === -1 ? "Newest first — click for oldest first" : "Oldest first — click for newest first") : "Sort by date added"} className="w-[124px] min-w-[105px] whitespace-nowrap pr-5">Date Added</Th>
+                <Th {...sortProps("fit", 1)} title="Sort by fit" className="w-[112px] min-w-[95px] whitespace-nowrap pl-4">Fit</Th>
                 <Th {...sortProps("deal", 1)}>Deal &amp; Sector</Th>
                 <Th {...sortProps("drive", 1)} className="w-[150px]">Location &amp; Drive</Th>
                 <Th {...sortProps("broker", 1)} className="w-[150px]">Broker / Source</Th>
@@ -614,11 +614,11 @@ function Empty({ hidden, fitView, onReset }: { hidden: number; fitView: FitView;
   );
 }
 
-function Th({ children, onClick, active, dir, right, className }: { children?: React.ReactNode; onClick?: () => void; active?: boolean; dir?: 1 | -1; right?: boolean; className?: string }) {
+function Th({ children, onClick, active, dir, right, className, title }: { title?: string; children?: React.ReactNode; onClick?: () => void; active?: boolean; dir?: 1 | -1; right?: boolean; className?: string }) {
   return (
     <th className={cx("whitespace-nowrap px-3 py-3 font-semibold", right && "text-right", className)}>
       {onClick ? (
-        <button onClick={onClick} className={cx("inline-flex items-center gap-1 uppercase tracking-[0.08em] transition-colors hover:text-ink", right && "flex-row-reverse", active && "text-ink")}>
+        <button onClick={onClick} title={title} className={cx("inline-flex items-center gap-1 whitespace-nowrap uppercase tracking-[0.08em] transition-colors hover:text-ink", right && "flex-row-reverse", active && "text-ink")}>
           {children}
           {active ? dir === 1 ? <ArrowUp size={11} /> : <ArrowDown size={11} /> : <span className="w-[11px]" aria-hidden />}
         </button>

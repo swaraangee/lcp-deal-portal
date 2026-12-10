@@ -3,10 +3,10 @@ import { prisma } from "./db";
 import { classifySector, scoreDeal } from "./criteria";
 import { prepareDeal } from "./deals";
 import { LIMITS } from "./limits";
-import { findWebsiteDuplicate, purgeStaleWebsiteDeals, WEBSITE_ORIGIN, websiteIdentity } from "./website-deals";
+import { findWebsiteDuplicate, purgeJunkWebsiteDeals, purgeStaleWebsiteDeals, WEBSITE_ORIGIN, websiteIdentity } from "./website-deals";
 import { summarize } from "./parse";
 import { robotsAllows } from "./robots";
-import { extractDetail, extractListingLinks, extractListings, listingFromDetailPage, loadPage, SCRAPERS, ScrapeContext, type ScrapedListing, type ScraperConfig } from "./scrapers";
+import { isNonDealTitle, extractDetail, extractListingLinks, extractListings, listingFromDetailPage, loadPage, SCRAPERS, ScrapeContext, type ScrapedListing, type ScraperConfig } from "./scrapers";
 import { domainOf, platformName } from "./sources";
 import { ensureConfig, loadMandate } from "./mandate";
 import type { SourceRunResult } from "./types";
@@ -61,6 +61,7 @@ export async function snapshot(logId: string, busy = false): Promise<RefreshSnap
 export async function startRefresh(trigger = "manual"): Promise<{ logId: string; resumed: boolean; purged?: number }> {
   const running = await prisma.refreshLog.findFirst({ where: { status: "running", updatedAt: { gt: new Date(Date.now() - STALE_MS) } }, orderBy: { startedAt: "desc" } });
   if (running) return { logId: running.id, resumed: true };
+  await purgeJunkWebsiteDeals().catch((e: unknown) => console.error("Junk listing cleanup failed", e));
   const purged = await purgeStaleWebsiteDeals()
     .then((r) => r.purged)
     .catch((e: unknown) => {
@@ -167,7 +168,8 @@ async function runSource(
     return r;
   }
   try {
-    const listings = await collectListings(ctx, cfg, urls, knownFirms, r);
+    // Global Buyer-Mandate / Non-Deal rejection filter: buy-side searches, date labels and phone numbers are never saved
+    const listings = (await collectListings(ctx, cfg, urls, knownFirms, r)).filter((l) => !isNonDealTitle(l.title));
     r.listingsFound = listings.length;
     let detailBudget = cfg.maxDetails ?? 12;
     for (const l of listings) {
