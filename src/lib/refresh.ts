@@ -7,7 +7,7 @@ import { findWebsiteDuplicate, purgeJunkWebsiteDeals, purgeStaleWebsiteDeals, WE
 import { summarize } from "./parse";
 import { robotsAllows } from "./robots";
 import { fetchLinkedText, locationFromDocs } from "./extractors/location-deep";
-import { isNonDealTitle, extractDetail, extractListingLinks, extractListings, listingFromDetailPage, loadPage, SCRAPERS, ScrapeContext, type ScrapedListing, type ScraperConfig } from "./scrapers";
+import { isNonDealListing, extractDetail, extractListingLinks, extractListings, listingFromDetailPage, loadPage, SCRAPERS, ScrapeContext, type ScrapedListing, type ScraperConfig } from "./scrapers";
 import { domainOf, platformName } from "./sources";
 import { ensureConfig, loadMandate } from "./mandate";
 import type { SourceRunResult } from "./types";
@@ -170,7 +170,7 @@ async function runSource(
   }
   try {
     // Global Buyer-Mandate / Non-Deal rejection filter: buy-side searches, date labels and phone numbers are never saved
-    const listings = (await collectListings(ctx, cfg, urls, knownFirms, r)).filter((l) => !isNonDealTitle(l.title));
+    const listings = (await collectListings(ctx, cfg, urls, knownFirms, r)).filter((l) => !isNonDealListing(l));
     r.listingsFound = listings.length;
     let detailBudget = cfg.maxDetails ?? 12;
     for (const l of listings) {

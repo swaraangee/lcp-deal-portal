@@ -5,7 +5,7 @@
  * and email promotion never matches website rows (see promoteEmailDeal).
  */
 import type { Prisma } from "@prisma/client";
-import { isNonDealTitle } from "./scrapers";
+import { isNonDealListing } from "./scrapers";
 import { prisma } from "./db";
 import { dedupeKey } from "./deals";
 
@@ -172,16 +172,20 @@ export async function purgeStaleWebsiteDeals(now = new Date()): Promise<{ purged
  */
 export async function purgeJunkWebsiteDeals(): Promise<number> {
   const rows = await prisma.deal.findMany({
-    where: { origin: WEBSITE_ORIGIN, ...untouched, OR: [{ title: { startsWith: "Date Created", mode: "insensitive" } }, { title: { contains: "Seeking", mode: "insensitive" } }, { title: { startsWith: "Client", mode: "insensitive" } }, { title: { startsWith: "Wanted", mode: "insensitive" } }, { title: { startsWith: "Buyer", mode: "insensitive" } }, { title: { startsWith: "Acquisition", mode: "insensitive" } }, { title: { startsWith: "Complementary", mode: "insensitive" } }, { title: { startsWith: "(" } }, ...Array.from({ length: 10 }, (_, i) => ({ title: { startsWith: String(i) } }))] },
-    select: { id: true, title: true, sourceId: true, listingKey: true, brokerListingId: true },
-    take: 2000,
+    where: { origin: WEBSITE_ORIGIN, ...untouched },
+    select: { id: true, title: true, askingPrice: true, locationText: true, state: true, sourceId: true, listingKey: true, brokerListingId: true },
+    take: 20_000,
   });
-  const junk = rows.filter((d) => isNonDealTitle(d.title) || /^\s*seeking\b/i.test(d.title));
-  if (!junk.length) return 0;
-  const keys = junk.flatMap((d) => tombstoneKeys(d.sourceId, d));
-  const [, del] = await prisma.$transaction([
-    prisma.purgedListing.createMany({ data: keys.map((key) => ({ key, purgedAt: new Date() })), skipDuplicates: true }),
-    prisma.deal.deleteMany({ where: { id: { in: junk.map((d) => d.id) }, ...untouched } }),
-  ]);
-  return del.count;
+  const junk = rows.filter((d) => isNonDealListing(d));
+  let deleted = 0;
+  for (let i = 0; i < junk.length; i += 500) {
+    const chunk = junk.slice(i, i + 500);
+    const keys = chunk.flatMap((d) => tombstoneKeys(d.sourceId, d));
+    const [, del] = await prisma.$transaction([
+      prisma.purgedListing.createMany({ data: keys.map((key) => ({ key, purgedAt: new Date() })), skipDuplicates: true }),
+      prisma.deal.deleteMany({ where: { id: { in: chunk.map((d) => d.id) }, ...untouched } }),
+    ]);
+    deleted += del.count;
+  }
+  return deleted;
 }

@@ -337,8 +337,17 @@ function cleanTitle(t: string) {
  * Never a deal headline: raw "Date Created: …" labels, bare phone numbers, and buy-side mandates / acquisition searches
  * ("Client Seeking…", "Wanted:", "Complementary … contractor", "Acquisition criteria").
  */
-export const NON_DEAL_TITLE = /^\s*date created\s*:|^\s*\d[\d\s().+-]{7,}\s*$|^\s*(client\s+seeking|seeking\s+(acquisitions?|to acquire)|buyers?\s+(looking|seeking)|buyer\s+looking\s+for|looking\s+to\s+acquire|wanted\s*:|acquisition\s+criteria|acquirer\s+seeking|complementary\b.{0,60}\b(contractor|company|business|firm)s?\b)/i;
+/** Country / continent names only (not US regions like "Midwest"). */
+const NON_CORE_INTL = /\b(canada|europe|ireland|united kingdom|u\.?k\.?|england|scotland|wales|mexico|caribbean|greece|cyprus|turkey|israel|india|china|japan|australia|new zealand|germany|france|spain|italy|portugal|netherlands|switzerland|sweden|norway|poland|brazil|argentina|dubai|uae|south africa|nigeria|philippines|singapore|hong kong)\b/i;
+export const NON_DEAL_TITLE = /^\s*date created\s*:|^\s*\d[\d\s().+-]{7,}\s*$|^\s*(client\s+seeking|seeking\s+(acquisitions?|to acquire)|buyers?\s+(looking|seeking)|buyer\s+looking\s+for|looking\s+to\s+acquire|wanted\s*:|acquisition\s+criteria|invest\s+in\b|.{0,80}\b(realty\s+corporation|transaction\s+advisory)\b|acquirer\s+seeking|complementary\b.{0,60}\b(contractor|company|business|firm)s?\b)/i;
 export const isNonDealTitle = (t?: string | null) => Boolean(t) && NON_DEAL_TITLE.test(t!);
+/** Title-level junk, a "$1" placeholder asking price (minority / consumer pitch), or a non-US location — never a US acquisition target. */
+export function isNonDealListing(l: { title?: string | null; askingPrice?: number | null; locationText?: string | null; state?: string | null }): boolean {
+  if (isNonDealTitle(l.title) || /^\s*seeking\b/i.test(l.title ?? "")) return true;
+  if (l.askingPrice != null && l.askingPrice > 0 && l.askingPrice <= 1) return true;
+  if (!l.state && (NON_CORE_INTL.test(l.locationText ?? "") || NON_CORE_INTL.test((l.title ?? "").slice(0, 40)))) return true;
+  return false;
+}
 
 const JUNK_PREFIX = /^(call (now|us|today)|click|view (listing|details)|request (info|cim)|contact (us|broker))\b|^[A-Za-z*/ .]{2,30}:\s*(\$|-|\d)/i;
 export const JUNK_TITLE = /^(any business|business for sale|businesses for sale|featured( listing| deal)?|active|pending|sold|asking price|price|franchise opportunity|hot listing|new listing|call now|call us|start your|view (details|listing)|learn more|\w+( \/ \w+)?)$/i;

@@ -1,7 +1,8 @@
 /** Re-applies the current mandate (sectors · segments · keywords) and size / geography criteria to every deal. Server-only. */
 import { prisma } from "./db";
-import { activeTaxonomy, classifySector, detectListingStatus, scoreDeal } from "./criteria";
+import { NON_CORE_REGION, activeTaxonomy, classifySector, detectListingStatus, scoreDeal } from "./criteria";
 import { loadMandate } from "./mandate";
+import { purgeJunkWebsiteDeals } from "./website-deals";
 
 export interface RescoreResult {
   total: number;
@@ -43,7 +44,9 @@ export async function rescoreAll(opts: { dryRun?: boolean } = {}): Promise<Resco
       ({ sector, subVertical } = c);
       sectorWeight = c.weight;
     }
-    const s = scoreDeal({ ...d, sector, subVertical, sectorWeight });
+    // a non-US listing named only in its title ("Greece — …") still scores Out of Box
+    const titleRegion = !d.state && !d.locationText ? d.title.slice(0, 60).match(NON_CORE_REGION)?.[0] ?? null : null;
+    const s = scoreDeal({ ...d, locationText: d.locationText ?? titleRegion, sector, subVertical, sectorWeight });
     after[s.fitBadge] = (after[s.fitBadge] ?? 0) + 1;
     const fitReasons = JSON.stringify(s.reasons);
     // only auto-detect broker listing status for deals nobody has set by hand (still at the default)
@@ -62,4 +65,36 @@ export async function rescoreAll(opts: { dryRun?: boolean } = {}): Promise<Resco
   }
   if (!opts.dryRun) for (let i = 0; i < updates.length; i += 50) await prisma.$transaction(updates.slice(i, i + 50));
   return { total: deals.length, changed: updates.length, reclassified, before, after, samples };
+}
+
+export interface CleanupResult extends RescoreResult {
+  deleted: number;
+}
+
+/** One-time / on-demand: delete junk, buyer-mandate and non-US website deals nobody has worked, then re-classify + re-score everything left. */
+export async function cleanAndRescore(): Promise<CleanupResult> {
+  await loadMandate();
+  const deleted = await purgeJunkWebsiteDeals();
+  const { samples: _s, ...r } = await rescoreAll();
+  void _s;
+  return { ...r, deleted };
+}
+
+const CLEANUP_KEY = "cleanup.v2";
+/** Runs cleanAndRescore once per database after this version deploys (AppMeta flag doubles as a lock). */
+export async function runCleanupOnce(): Promise<void> {
+  const row = await prisma.appMeta.findUnique({ where: { key: CLEANUP_KEY } });
+  if (row) return;
+  try {
+    await prisma.appMeta.create({ data: { key: CLEANUP_KEY, value: "running" } });
+  } catch {
+    return; // another instance won the race
+  }
+  try {
+    const r = await cleanAndRescore();
+    await prisma.appMeta.update({ where: { key: CLEANUP_KEY }, data: { value: `done ${new Date().toISOString()} deleted=${r.deleted} changed=${r.changed}` } });
+  } catch (e) {
+    await prisma.appMeta.delete({ where: { key: CLEANUP_KEY } }).catch(() => undefined);
+    console.error("cleanup failed", e);
+  }
 }

@@ -80,13 +80,13 @@ export function MandateManager({ initial, badges }: { initial: RuleDTO[]; badges
   };
   const rescore = async () => {
     setRescoring(true);
-    const res = await fetch("/api/mandate/rescore", { method: "POST" });
+    const res = await fetch("/api/deals/cleanup", { method: "POST" });
     const body = await res.json().catch(() => ({}));
     setRescoring(false);
     if (!res.ok) return toast(body.error ?? "Re-score failed", { tone: "error" });
     setResult(body as RescoreResult);
     setDirty(false);
-    toast(`${body.total} deals re-scored · ${body.changed} updated`, { tone: "success" });
+    toast(`${body.deleted ?? 0} junk deals removed · ${body.total} re-scored · ${body.changed} updated`, { tone: "success" });
     router.refresh();
   };
 
@@ -120,7 +120,7 @@ export function MandateManager({ initial, badges }: { initial: RuleDTO[]; badges
         }
         right={
           <Button variant="primary" onClick={rescore} disabled={rescoring}>
-            {rescoring ? <Loader2 size={14} className="animate-spin" /> : <RefreshCcw size={14} />} {rescoring ? "Re-scoring…" : "Re-Score Existing Deals"}
+            {rescoring ? <Loader2 size={14} className="animate-spin" /> : <RefreshCcw size={14} />} {rescoring ? "Cleaning & re-scoring…" : "Re-score & Clean DB"}
           </Button>
         }
       />

@@ -278,7 +278,9 @@ export function stateFromName(name: string): string | undefined {
 
 /** Region phrases that place a listing clearly outside the Northeast footprint. */
 export const NON_CORE_REGION =
-  /\b(south ?east(ern)?( u\.?s\.?)?|south ?west(ern)?|mid-?west(ern)?|north ?west(ern)?|western u\.?s\.?|west coast|pacific|gulf coast|southern u\.?s\.?|sun ?belt|rocky mountain|great lakes|canada|europe|ireland|united kingdom|mexico|caribbean|puerto rico)\b/i;
+  /\b(south ?east(ern)?( u\.?s\.?)?|south ?west(ern)?|mid-?west(ern)?|north ?west(ern)?|western u\.?s\.?|west coast|pacific|gulf coast|southern u\.?s\.?|sun ?belt|rocky mountain|great lakes|canada|europe|ireland|united kingdom|u\.?k\.?|england|scotland|wales|mexico|caribbean|puerto rico|greece|cyprus|turkey|israel|india|china|japan|australia|new zealand|germany|france|spain|italy|portugal|netherlands|switzerland|sweden|norway|poland|brazil|argentina|dubai|uae|south africa|nigeria|philippines|singapore|hong kong|international)\b/i;
+/** Country / continent named in free text (title, summary) — a non-US listing is always Out of Box. */
+export const NON_US_TEXT = NON_CORE_REGION;
 
 /** Title matches count double so "Healthcare Staffing Agency" beats an incidental "recruiting" in the body. */
 export function classifySector(text: string, title?: string | null): { sector: string | null; subVertical: string | null; excluded: string | null; weight: FitWeight | null } {
