@@ -8,6 +8,8 @@ const PUBLIC = [/^\/login\/?$/, /^\/api\/auth\//, /^\/api\/cron\//, /^\/api\/ema
 export async function middleware(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
   if (PUBLIC.some((rx) => rx.test(pathname))) return NextResponse.next();
+  // /api/refresh: the route itself verifies the cron bearer token when one is sent
+  if (pathname === "/api/refresh" && req.headers.get("authorization")?.startsWith("Bearer ")) return NextResponse.next();
 
   const mode = authMode();
   const isApi = pathname.startsWith("/api/");

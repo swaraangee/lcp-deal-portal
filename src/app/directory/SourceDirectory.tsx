@@ -10,7 +10,7 @@ import { Button, MultiSelect, PageHeader, Segmented, toast, type Option } from "
 
 type StatusView = "all" | "active" | "paused";
 
-export function SourceDirectory({ initial, lastRefreshed }: { initial: DirectoryRow[]; lastRefreshed: string | null }) {
+export function SourceDirectory({ initial, lastRefreshed, feeds }: { initial: DirectoryRow[]; lastRefreshed: string | null; feeds: { name: string; lastAlert: string | null }[] }) {
   const router = useRouter();
   const [rows, setRows] = useState(initial);
   const [q, setQ] = useState("");
@@ -107,6 +107,18 @@ export function SourceDirectory({ initial, lastRefreshed }: { initial: Directory
       </div>
 
       <div className="flex-1 px-4 py-5 md:px-8 md:py-6">
+        <section className="mb-5 rounded-xl border border-line bg-surface p-4">
+          <h2 className="text-[13px] font-semibold text-ink">Marketplaces &amp; Broker Alerts (Via Email)</h2>
+          <p className="mt-0.5 text-[11.5px] text-muted">Deal alerts arrive in the acquisitions inbox — last alert received per feed.</p>
+          <div className="mt-3 grid gap-x-6 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-3">
+            {feeds.map((f) => (
+              <div key={f.name} className="flex items-baseline justify-between gap-3 border-b border-line-2 py-1 text-[12px]">
+                <span className="font-medium text-ink-2">{f.name}</span>
+                <span className={cx("num whitespace-nowrap", f.lastAlert ? "text-muted" : "text-faint")}>{f.lastAlert ? fmtDateTime(f.lastAlert) : "No alerts yet"}</span>
+              </div>
+            ))}
+          </div>
+        </section>
         {/* Phones: cards with the switch in reach */}
         <div className="space-y-2.5 md:hidden">
           {shown.map((r, i) => (
@@ -127,6 +139,7 @@ export function SourceDirectory({ initial, lastRefreshed }: { initial: Directory
                 <TierBadge tier={r.tier} />
                 <span>{r.type}</span>
                 <span className="num">· {r.lastCheckedAt ? `checked ${fmtDateTime(r.lastCheckedAt)}` : "not checked yet"}</span>
+                {r.failureReason && <span className="font-medium text-warn">· {r.failureReason}</span>}
                 {r.userAdded && (
                   <button onClick={() => remove(r)} className="ml-auto text-faint hover:text-neg" aria-label={`Remove ${r.name}`}>
                     <Trash2 size={13} />
@@ -181,6 +194,7 @@ export function SourceDirectory({ initial, lastRefreshed }: { initial: Directory
                         {r.lastScrapeOk ? <CheckCircle2 size={13} className="mt-px shrink-0 text-pos" /> : <AlertTriangle size={13} className="mt-px shrink-0 text-warn" />}
                         <div>
                           <div className="num whitespace-nowrap text-ink-2">{fmtDateTime(r.lastCheckedAt)}</div>
+                          {r.failureReason && <div className="mt-0.5 text-[11.5px] font-medium text-warn">{r.failureReason}</div>}
                           {r.lastScrapeNote && <div className="mt-0.5 line-clamp-1 max-w-[190px] text-[11px] text-faint">{r.lastScrapeNote}</div>}
                         </div>
                       </div>

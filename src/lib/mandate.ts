@@ -5,6 +5,7 @@ import { tierFromFitTier, typeFromCategory } from "./sources";
 
 const SOURCES_V2_FLAG = "sources.directory.v2";
 const MANDATE_FLAG = "mandate.seeded.v1";
+const MANDATE_V2_FLAG = "mandate.seeded.v2";
 let ensured = false;
 
 /**
@@ -20,6 +21,15 @@ export async function ensureConfig(): Promise<void> {
       await prisma.mandateRule.createMany({ data: seedRules().map((r) => ({ ...r, createdBy: "system (2026 criteria)" })) });
     }
   });
+  // v2 (B2B pillars): add the new seed rules missing from an existing table; never touches edited / paused rules
+  const a2 = await once(MANDATE_V2_FLAG, async () => {
+    const have = await prisma.mandateRule.findMany({ select: { category: true, value: true, parent: true, position: true } });
+    const k = (r: { category: string; value: string; parent: string | null }) => `${r.category}|${r.value.trim().toLowerCase()}|${(r.parent ?? "").trim().toLowerCase()}`;
+    const seen = new Set(have.map(k));
+    let pos = have.reduce((m, r) => Math.max(m, r.position), 0) + 1;
+    const fresh = seedRules().filter((r) => !seen.has(k(r))).map((r) => ({ ...r, position: pos++, createdBy: "system (2026 v2 B2B)" }));
+    if (fresh.length) await prisma.mandateRule.createMany({ data: fresh });
+  });
   const b = await once(SOURCES_V2_FLAG, async () => {
     const sources = await prisma.source.findMany({ select: { id: true, category: true, fitTier: true, scraperKey: true, lastScrapedAt: true } });
     await prisma.$transaction(
@@ -31,7 +41,7 @@ export async function ensureConfig(): Promise<void> {
       ),
     );
   });
-  ensured = a && b; // retried on the next call if another instance was still mid-setup
+  ensured = a && a2 && b; // retried on the next call if another instance was still mid-setup
 }
 
 /** Runs fn once per database: the AppMeta row doubles as a lock, so concurrent cold starts can't both run it. */

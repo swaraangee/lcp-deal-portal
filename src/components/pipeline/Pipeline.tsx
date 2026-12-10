@@ -9,6 +9,7 @@ import { Button, FitBadge, MultiSelect, PageHeader, Segmented, Toggle, toast, us
 import { DealDrawer } from "./DealDrawer";
 import { QuickImport } from "./QuickImport";
 import { RefreshButton } from "./RefreshButton";
+import { DateRangeInputs, excludeOptions, isExcluded, SavedSearches, type SavedView } from "../SearchTools";
 import { OriginControl, useOrigin, type DriveView } from "./Origin";
 
 export interface SourceLite {
@@ -30,7 +31,7 @@ export interface ContactLite {
 export const CIM_TRACKER_URL = "https://docs.google.com/spreadsheets/d/1mGSIG9G-25BnHN0QrFDqwrLgdAePKtvpYQv3moLk5ok/edit?usp=sharing";
 
 type DateRange = "today" | "7d" | "30d" | "quarter" | "all" | "custom";
-type FitView = "priority" | "strong" | "all" | "out";
+type FitView = "priority" | "strong" | "partial" | "all" | "out";
 type SortKey = "fit" | "date" | "deal" | "broker" | "revenue" | "ebitda" | "asking" | "drive" | "status";
 
 const FIT_RANK: Record<string, number> = { "Strong Fit": 0, "Partial Fit": 1, "Out of Box": 2 };
@@ -82,7 +83,11 @@ export function Pipeline(props: {
   const [hideSpoken, setHideSpoken] = useState(true);
   const [listingSel, setListingSel] = useState<string[]>([]);
   const [tStates, setTStates] = useState(false);
-  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "fit", dir: 1 });
+  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "date", dir: -1 }); // Newest first
+  const [exclude, setExclude] = useState<string[]>([]);
+  const [ebMin, setEbMin] = useState<number | null>(null);
+  const [ebMax, setEbMax] = useState<number | null>(null);
+  const [geoStates, setGeoStates] = useState<string[]>([]);
   const origin = useOrigin(deals);
   const drive = origin.driveFor;
 
@@ -159,6 +164,11 @@ export function Pipeline(props: {
     return dateFiltered.filter((d) => {
       if (fitView === "priority" && d.fitBadge === "Out of Box") return false;
       if (fitView === "strong" && d.fitBadge !== "Strong Fit") return false;
+      if (fitView === "partial" && d.fitBadge !== "Partial Fit") return false;
+      if (exclude.length && isExcluded(exclude, d)) return false;
+      if (ebMin != null && !(d.ebitda != null && d.ebitda >= ebMin)) return false;
+      if (ebMax != null && !(d.ebitda != null && d.ebitda <= ebMax)) return false;
+      if (geoStates.length && !geoStates.includes(d.state ?? "")) return false;
       if (fitView === "out" && d.fitBadge !== "Out of Box") return false;
       if (firms.length && !firms.includes(d.brokerFirm ?? "")) return false;
       if (sectors.length && !sectors.some((s) => (s.startsWith("S:") ? d.sector === s.slice(2) : d.subVertical === s.slice(2)))) return false;
@@ -179,7 +189,7 @@ export function Pipeline(props: {
       }
       return true;
     });
-  }, [dateFiltered, dq, fitView, firms, sectors, srcSel, statuses, tEbitda, tMargin, t60, tRadius, tOutside, tStates, hideSpoken, listingSel, drive]);
+  }, [dateFiltered, dq, fitView, exclude, ebMin, ebMax, geoStates, firms, sectors, srcSel, statuses, tEbitda, tMargin, t60, tRadius, tOutside, tStates, hideSpoken, listingSel, drive]);
 
   const sorted = useMemo(() => {
     const val = (d: DealDTO): number | string | null => {
@@ -207,7 +217,7 @@ export function Pipeline(props: {
   }, [filtered, sort, drive]);
 
   // back to the first batch whenever the result set changes shape (not on background reloads)
-  useEffect(() => setRenderLimit(RENDER_STEP), [dq, date, from, to, firms, sectors, srcSel, statuses, fitView, tEbitda, tMargin, t60, tRadius, tOutside, tStates, hideSpoken, listingSel, sort]);
+  useEffect(() => setRenderLimit(RENDER_STEP), [dq, date, from, to, firms, sectors, srcSel, statuses, fitView, tEbitda, tMargin, t60, tRadius, tOutside, tStates, hideSpoken, listingSel, sort, exclude, ebMin, ebMax, geoStates]);
   const visibleRows = sorted.length > renderLimit ? sorted.slice(0, renderLimit) : sorted;
 
   const stats = useMemo(() => {
@@ -223,12 +233,13 @@ export function Pipeline(props: {
     };
   }, [sorted, leaving, dateFiltered, fitView, drive]);
 
+  const searchExtras = exclude.length + (ebMin != null || ebMax != null ? 1 : 0) + (geoStates.length ? 1 : 0);
   const criteriaCount = [tEbitda, tMargin, t60, tRadius, tOutside, tStates].filter(Boolean).length;
-  const secondaryCount = (date !== "all" ? 1 : 0) + firms.length + sectors.length + srcSel.length + statuses.length + listingSel.length + criteriaCount + (fitView !== "priority" ? 1 : 0) + (hideSpoken ? 0 : 1);
+  const secondaryCount = (date !== "all" ? 1 : 0) + firms.length + sectors.length + srcSel.length + statuses.length + listingSel.length + criteriaCount + (fitView !== "priority" ? 1 : 0) + (hideSpoken ? 0 : 1) + searchExtras;
   const anyFilter = q || secondaryCount > 0;
   const clearAll = () => {
     setQ(""); setDate("all"); setFrom(""); setTo(""); setFirms([]); setSectors([]); setSrcSel([]); setStatuses([]);
-    setTEbitda(false); setTMargin(false); setT60(false); setTRadius(false); setTOutside(false); setTStates(false); setHideSpoken(true); setListingSel([]); setFitView("priority");
+    setTEbitda(false); setTMargin(false); setT60(false); setTRadius(false); setTOutside(false); setTStates(false); setHideSpoken(true); setListingSel([]); setFitView("priority"); setExclude([]); setEbMin(null); setEbMax(null); setGeoStates([]);
   };
 
   useEffect(() => {
@@ -306,6 +317,13 @@ export function Pipeline(props: {
     [patchDeal, addToCimTracker],
   );
 
+  const currentView: SavedView = { fit: fitView, ebitdaMin: ebMin, ebitdaMax: ebMax, states: geoStates, exclude, sectors, from, to };
+  const applyView = (v: SavedView) => {
+    setFitView(v.fit); setEbMin(v.ebitdaMin); setEbMax(v.ebitdaMax); setGeoStates(v.states); setExclude(v.exclude); setSectors(v.sectors);
+    setFrom(v.from); setTo(v.to); setDate(v.from || v.to ? "custom" : "all");
+    setFiltersOpen(true); setFiltersSettled(true);
+  };
+  const excludeOpts = useMemo(() => excludeOptions([...props.taxonomy.sectors.map((s) => s.name), ...deals.map((d) => d.sector ?? "")]), [props.taxonomy, deals]);
   const open = deals.find((d) => d.id === openId) ?? null;
   const headerSort = (key: SortKey, defDir: 1 | -1 = -1) => () => setSort((s) => (s.key === key ? { key, dir: (s.dir * -1) as 1 | -1 } : { key, dir: defDir }));
   const sortProps = (key: SortKey, defDir: 1 | -1 = -1) => ({ onClick: headerSort(key, defDir), active: sort.key === key, dir: sort.dir });
@@ -326,7 +344,7 @@ export function Pipeline(props: {
         right={
           <>
             <Button onClick={() => setImportOpen(true)}>
-              <ClipboardPaste size={14} /> Quick Import
+              <ClipboardPaste size={14} /> + Add Off-Market Deal
             </Button>
             <RefreshButton
               onDone={async (finishedAt) => {
@@ -404,8 +422,16 @@ export function Pipeline(props: {
               <FilterLabel>Refine</FilterLabel>
               <div className="flex flex-wrap items-center gap-2">
                 <DateFilter value={date} onChange={setDate} from={from} to={to} setFrom={setFrom} setTo={setTo} />
+                <DateRangeInputs
+                  from={from}
+                  to={to}
+                  setFrom={(v) => { setFrom(v); setDate("custom"); }}
+                  setTo={(v) => { setTo(v); setDate("custom"); }}
+                  onReset={() => { setFrom(""); setTo(""); setDate("all"); }}
+                />
                 <MultiSelect label="Broker Firm" options={firmOptions} value={firms} onChange={setFirms} width={300} />
                 <MultiSelect label="Sector" options={sectorOptions} value={sectors} onChange={setSectors} width={300} />
+                <MultiSelect label="Exclude Sectors" options={excludeOpts} value={exclude} onChange={setExclude} width={320} />
                 <MultiSelect label="Source" options={sourceOptions} value={srcSel} onChange={setSrcSel} width={300} />
                 <MultiSelect label="Status" options={statusOptions} value={statuses} onChange={setStatuses} searchable={false} width={220} />
                 <MultiSelect label="Listing" options={listingOptions} value={listingSel} onChange={setListingSel} searchable={false} width={230} />
@@ -420,6 +446,7 @@ export function Pipeline(props: {
                   options={[
                     ["priority", "Strong + Partial"],
                     ["strong", "Strong Fit"],
+                    ["partial", "Partial Fit"],
                     ["all", "All fits"],
                     ["out", "Out of Box"],
                   ]}
@@ -427,14 +454,20 @@ export function Pipeline(props: {
                 <CriteriaMenu
                   count={criteriaCount}
                   items={[
-                    ["Target EBITDA ($1M–$15M)", tEbitda, setTEbitda],
+                    ["Target EBITDA ($700K–$20M)", tEbitda, setTEbitda],
                     ["10%+ margin", tMargin, setTMargin],
                     [`Within 60 min of ${origin.isCustom ? origin.label : "Great Neck"}`, t60, setT60],
-                    ["Within 120 min / 60 mi", tRadius, setTRadius],
+                    ["Within 70 mi (Tier 1)", tRadius, setTRadius],
                     ["⚑ Outside radius only", tOutside, setTOutside],
-                    ["NY / NJ / CT / PA / MA only", tStates, setTStates],
+                    ["NY / NJ / CT / MA / RI / PA only", tStates, setTStates],
                   ]}
                 />
+                <SavedSearches storageKey="lcp.pipeline.savedSearches" current={currentView} onApply={applyView} />
+                {(ebMin != null || ebMax != null || geoStates.length > 0) && (
+                  <button onClick={() => { setEbMin(null); setEbMax(null); setGeoStates([]); }} className="flex h-8 items-center gap-1 rounded-md border border-accent-line bg-accent-soft px-2 text-[12px] text-ink" title="Clear saved-search EBITDA / state filters">
+                    {ebMin != null || ebMax != null ? `EBITDA ${ebMin != null ? fmtMoney(ebMin) : "…"}–${ebMax != null ? fmtMoney(ebMax) : "+"}` : ""}{geoStates.length ? ` · ${geoStates.join("/")}` : ""} <X size={12} />
+                  </button>
+                )}
                 <Toggle on={hideSpoken && !listingSel.length} onChange={(v) => { setHideSpoken(v); setListingSel([]); }}>Hide Under Contract</Toggle>
               </div>
             </div>
@@ -457,7 +490,7 @@ export function Pipeline(props: {
           <table className="w-full min-w-[1040px] table-fixed border-collapse text-left">
             <thead>
               <tr className="border-b border-line bg-alabaster text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted">
-                <Th {...sortProps("date")} className="w-[92px]">Date Added</Th>
+                <Th {...sortProps("date")} className="w-[104px]">Date Added{sort.key === "date" && <span className="ml-0.5 normal-case tracking-normal text-faint">{sort.dir === -1 ? "Newest" : "Oldest"}</span>}</Th>
                 <Th {...sortProps("fit", 1)} className="w-[112px]">Fit</Th>
                 <Th {...sortProps("deal", 1)}>Deal &amp; Sector</Th>
                 <Th {...sortProps("drive", 1)} className="w-[150px]">Location &amp; Drive</Th>
@@ -615,7 +648,7 @@ function Location({ d, drive, customOrigin }: { d: DealDTO; drive: DriveView; cu
     <span className="inline-flex min-w-0 items-center gap-1.5">
       <MapPin size={11} className="shrink-0 text-faint" />
       <span className="truncate text-ink-2">{[d.city, d.state].filter(Boolean).join(", ") || d.locationText || "Location undisclosed"}</span>
-      {outside && <span className="text-neg" title="Beyond 120 min / 60 mi of Great Neck — kept because financials meet the size mandate">⚑</span>}
+      {outside && <span className="text-neg" title="Beyond the 70-mile Tier 1 radius of Great Neck">⚑</span>}
       <DriveBadge minutes={drive.minutes} miles={drive.miles} method={drive.method} radiusAware={!customOrigin} inline />
     </span>
   );
@@ -713,7 +746,7 @@ function DealRow({ d, i, drive, customOrigin, selected, leaving, onOpen, onStatu
       <td className="max-w-0 px-3 py-3 align-middle">
         <div className="truncate text-[12.5px] text-ink-2" title={place ?? undefined}>
           {place || <span className="text-faint">Undisclosed</span>}
-          {outside && <span className="ml-1 text-neg" title="Beyond 120 min / 60 mi of Great Neck — kept because financials meet the size mandate">⚑</span>}
+          {outside && <span className="ml-1 text-neg" title="Beyond the 70-mile Tier 1 radius of Great Neck">⚑</span>}
         </div>
         <div className="mt-1">
           <DriveBadge minutes={drive.minutes} miles={drive.miles} method={drive.method} radiusAware={!customOrigin} inline />
@@ -820,7 +853,7 @@ export function DriveBadge({ minutes, miles, method, large, inline, radiusAware 
   if (minutes == null) return <span className="text-[12px] text-faint">—</span>;
   const outside = radiusAware && withinRadius(minutes, miles) === false;
   const tone = minutes <= 60 ? "border-accent bg-accent-soft text-accent-deep" : minutes <= 90 ? "border-line-strong bg-line-2 text-ink-2" : outside ? "border-neg-line bg-neg-soft text-neg" : "border-line text-ink-2";
-  const title = `${outside ? "Outside LCP radius (120 min / 60 mi). " : ""}${method === "estimate" ? "Straight-line estimate (routing unavailable)" : method === "google" ? "Google Maps (traffic-aware)" : "OSRM free-flow routing"}`;
+  const title = `${outside ? "Outside Tier 1 radius (70 mi). " : ""}${method === "estimate" ? "Straight-line estimate (routing unavailable)" : method === "google" ? "Google Maps (traffic-aware)" : "OSRM free-flow routing"}`;
   return (
     <div className={cx("inline-flex", inline ? "items-center gap-1.5" : "flex-col items-end")}>
       <span className={cx("num inline-flex items-center rounded border px-1.5 font-medium", large ? "py-0.5 text-[13px]" : "py-px text-[11.5px]", tone)} title={title}>

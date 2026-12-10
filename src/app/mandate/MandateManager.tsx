@@ -204,7 +204,7 @@ export function MandateManager({ initial, badges }: { initial: RuleDTO[]; badges
         <p className="px-1 text-[11px] leading-[1.6] text-faint">
           <span className="mr-3 inline-flex items-center gap-1"><Dot weight="Strong Fit" /> Strong Fit</span>
           <span className="mr-3 inline-flex items-center gap-1"><Dot weight="Partial Fit" /> Partial Fit — click a dot to switch</span>
-          Click a pill to pause / resume it. Size ($1M–$15M EBITDA, 10%+ margin) and geography (NY/NJ/CT/PA/MA, ≤120 min / 60 mi of Great Neck) rules are fixed in code.
+          Click a pill to pause / resume it. Size ($700K–$20M EBITDA, no revenue cap), EBITDA-tiered geography (Tier 1: NY/NJ/CT or ≤70 mi; Tier 2 above $1.5M adds MA/RI/PA, ≤200 mi) and the 8 hard sector exclusions are fixed in code.
         </p>
       </div>
     </div>

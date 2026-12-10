@@ -2,6 +2,7 @@
  * Email → deal signals. Pure (no I/O): decides whether a message is a deal teaser, extracts the listing
  * fields with the same parser as Quick Import, and scores it against the active mandate.
  */
+import { detectMarketplace, hasFinancialAlertTerms } from "./marketplaces";
 import { classifySector, scoreDeal, type ScoreResult } from "./criteria";
 import { extractFinancials, extractLocation, parseListingText, type KnownFirm, type ParsedListing } from "./parse";
 
@@ -275,7 +276,10 @@ export function analyzeEmail(e: EmailInput, opts: { knownFirms?: KnownFirm[]; dr
   // the sender's own count ("+ 7 More", "4 new businesses") wins over what could be itemized
   const listingCount = bulk ? subjectCount ?? (Math.max(items.length, listingRefs) || null) : null;
 
-  let score = (fin.length >= 2 ? 3 : fin.length) + Math.min(terms.length, 3) + (teaserFiles.length ? 2 : 0) + (parsed.sector && parsed.sector !== "Other" ? 1 : 0) - noise.length * 2 - (unsubscribe && !fin.length ? 1 : 0);
+  // recognised marketplace / broker alert feed, or the financial-keyword catch-all, each add deal signal
+  const feed = internal ? null : detectMarketplace(e);
+  const financialAlert = hasFinancialAlertTerms(`${subject}\n${body}`);
+  let score = (feed ? 2 : 0) + (financialAlert ? 1 : 0) + (fin.length >= 2 ? 3 : fin.length) + Math.min(terms.length, 3) + (teaserFiles.length ? 2 : 0) + (parsed.sector && parsed.sector !== "Other" ? 1 : 0) - noise.length * 2 - (unsubscribe && !fin.length ? 1 : 0);
   if (bulk && (items.length >= 2 || (listingCount ?? 0) >= 2)) score = Math.max(score, 3); // a listings blast is dealflow, even when it reads like a newsletter
   const hardSkip = HARD_SKIP.test(subject);
   const promo = noise.some((n) => n === "promotion" || n === "account / transactional");
@@ -290,6 +294,7 @@ export function analyzeEmail(e: EmailInput, opts: { knownFirms?: KnownFirm[]; dr
   else {
     if (emailType === "BULK_DEALBOOK") why.push(`dealbook — ${listingCount ?? "several"} listings`);
     if (fin.length && emailType !== "BULK_DEALBOOK") why.push(`financials: ${fin.map((k) => ({ revenue: "revenue", ebitda: "EBITDA", cashFlow: "cash flow", askingPrice: "asking price" })[k]).join(", ")}`);
+    if (feed) why.push(`${feed.name} alert`);
     if (terms.length) why.push(terms.slice(0, 3).join(", "));
     if (teaserFiles.length) why.push(`attachment: ${teaserFiles[0]}`);
     if (noise.length) why.push(noise.join(", "));
@@ -299,7 +304,7 @@ export function analyzeEmail(e: EmailInput, opts: { knownFirms?: KnownFirm[]; dr
   // ── broker / sender ──
   const senderDomain = domainOfEmail(e.senderEmail);
   const firmByDomain = senderDomain ? opts.knownFirms?.find((f) => f.domain && (senderDomain === f.domain || senderDomain.endsWith(`.${f.domain}`)))?.name : undefined;
-  const brokerFirm = parsed.brokerFirm ?? firmByDomain ?? null;
+  const brokerFirm = parsed.brokerFirm ?? firmByDomain ?? feed?.name ?? null;
 
   // ── fit: a dealbook scores as its best listing; anything else on the email's own figures ──
   const s: ScoreResult = scoreDeal({ ...parsed, driveMinutes: opts.drive?.driveMinutes ?? null, driveMiles: opts.drive?.driveMiles ?? null });

@@ -3,15 +3,20 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowUpRight, Check, ChevronDown, Eye, Inbox, Layers, Newspaper, Repeat2, Lock, Mail, MailX, MapPin, Paperclip, RefreshCw, RotateCcw, Search, SlidersHorizontal, Undo2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpRight, ExternalLink, Check, ChevronDown, Eye, Inbox, Layers, Newspaper, Repeat2, Lock, Mail, MailX, MapPin, Paperclip, RefreshCw, RotateCcw, Search, SlidersHorizontal, Undo2, X } from "lucide-react";
 import type { EmailDealDTO, EmailDealflowData } from "@/lib/email-deals";
 import type { ScanStatus } from "@/lib/email-scan";
 import { cx, fmtDate, fmtDateTime, fmtMoney } from "@/lib/format";
 import { Button, FitBadge, MultiSelect, PageHeader, Segmented, Toggle, toast, type Option } from "@/components/ui";
+import { DateRangeInputs, excludeOptions, isExcluded, SavedSearches, stateOfLocation, type SavedView } from "@/components/SearchTools";
+import { searchLinks } from "@/lib/marketplaces";
 import { EMAIL_BADGE_EVENT } from "@/components/Sidebar";
 
 type View = "relevant" | "all" | "Promoted" | "Dismissed";
-type FitView = "all" | "priority" | "strong" | "low";
+type FitView = "all" | "priority" | "strong" | "partial" | "low";
+type SortKey = "received" | "fit" | "revenue" | "ebitda" | "asking";
+const FIT_ORDER: Record<string, number> = { "Strong Fit": 0, "Partial Fit": 1, "Low Fit": 2 };
+const REVIEW_STATUSES = ["New", "Under Review", "NDA Requested", "Pass"] as const;
 type Received = "all" | "7" | "30" | "90";
 type TypeView = "all" | "INDIVIDUAL" | "BULK_DEALBOOK" | "NEWSLETTER";
 const isRelevant = (e: EmailDealDTO) => e.isDeal && e.fitScore !== "Low Fit";
@@ -61,6 +66,13 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
   const [sectors, setSectors] = useState<string[]>([]);
   const [hasAttachment, setHasAttachment] = useState(false);
   const [etype, setEtype] = useState<TypeView>("all");
+  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "received", dir: -1 }); // Newest first
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [exclude, setExclude] = useState<string[]>([]);
+  const [ebMin, setEbMin] = useState<number | null>(null);
+  const [ebMax, setEbMax] = useState<number | null>(null);
+  const [geoStates, setGeoStates] = useState<string[]>([]);
   const [notPromoted, setNotPromoted] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [filtersSettled, setFiltersSettled] = useState(false); // reveal finished → let dropdowns overflow the panel
@@ -87,13 +99,14 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
     });
   };
 
-  const filterCount = [etype !== "all", fit !== "all", received !== "all", brokers.length > 0, sectors.length > 0, hasAttachment, notPromoted].filter(Boolean).length;
+  const filterCount = [exclude.length > 0, ebMin != null || ebMax != null, geoStates.length > 0, from !== "" || to !== "", etype !== "all", fit !== "all", received !== "all", brokers.length > 0, sectors.length > 0, hasAttachment, notPromoted].filter(Boolean).length;
   const anyFilter = filterCount > 0 || dq.trim() !== "";
   const resetFilters = () => {
-    setEtype("all"); setFit("all"); setReceived("all"); setBrokers([]); setSectors([]); setHasAttachment(false); setNotPromoted(false); setQ("");
+    setEtype("all"); setFit("all"); setReceived("all"); setFrom(""); setTo(""); setExclude([]); setEbMin(null); setEbMax(null); setGeoStates([]); setBrokers([]); setSectors([]); setHasAttachment(false); setNotPromoted(false); setQ("");
   };
   const brokerOptions = useMemo(() => optionsFrom(items, brokerOf), [items]);
   const sectorOptions = useMemo(() => optionsFrom(items, sectorOf), [items]);
+  const excludeOpts = useMemo(() => excludeOptions(items.map((e) => e.sector ?? "")), [items]);
 
   const counts = useMemo(
     () => ({
@@ -120,6 +133,8 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
   const matches = useMemo(() => {
     const needle = dq.trim().toLowerCase();
     const since = received === "all" ? null : Date.now() - Number(received) * DAY;
+    const fromMs = from ? new Date(`${from}T00:00:00`).getTime() : null;
+    const toMs = to ? new Date(`${to}T23:59:59`).getTime() : null;
     const brokerSet = new Set(brokers);
     const sectorSet = new Set(sectors);
     return (e: EmailDealDTO) => {
@@ -128,6 +143,14 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
       if ((view === "Promoted" || view === "Dismissed") && e.status !== view) return false;
       if (fit === "priority" && !isRelevant(e)) return false;
       if (fit === "strong" && !(e.isDeal && e.fitScore === "Strong Fit")) return false;
+      if (fit === "partial" && !(e.isDeal && e.fitScore === "Partial Fit")) return false;
+      if (exclude.length && isExcluded(exclude, { sector: e.sector, subVertical: e.subVertical, title: e.extractedTitle ?? e.subject })) return false;
+      const eb = e.ebitda ?? e.cashFlow;
+      if (ebMin != null && !(eb != null && eb >= ebMin)) return false;
+      if (ebMax != null && !(eb != null && eb <= ebMax)) return false;
+      if (geoStates.length && !geoStates.includes(stateOfLocation(e.geography) ?? "")) return false;
+      if (fromMs != null && new Date(e.receivedAt).getTime() < fromMs) return false;
+      if (toMs != null && new Date(e.receivedAt).getTime() > toMs) return false;
       if (fit === "low" && !(e.isDeal && e.fitScore === "Low Fit")) return false;
       if (since != null && new Date(e.receivedAt).getTime() < since) return false;
       if (brokerSet.size && !brokerSet.has(brokerOf(e) ?? "")) return false;
@@ -137,10 +160,33 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
       if (!needle) return true;
       return [e.subject, e.extractedTitle, e.senderName, e.senderEmail, e.brokerFirm, e.geography, e.sector, e.subVertical, e.typeSummary].some((v) => v?.toLowerCase().includes(needle));
     };
-  }, [view, etype, dq, fit, received, brokers, sectors, hasAttachment, notPromoted]);
-  const shown = useMemo(() => items.filter(matches), [items, matches]);
+  }, [view, etype, dq, fit, received, brokers, sectors, hasAttachment, notPromoted, exclude, ebMin, ebMax, geoStates, from, to]);
+  const shown = useMemo(() => {
+    const val = (e: EmailDealDTO): number | null => {
+      switch (sort.key) {
+        case "fit": return e.isDeal ? (FIT_ORDER[e.fitScore] ?? 3) : null;
+        case "revenue": return e.revenue;
+        case "ebitda": return e.ebitda ?? e.cashFlow;
+        case "asking": return e.askingPrice;
+        default: return new Date(e.receivedAt).getTime();
+      }
+    };
+    return items.filter(matches).sort((a, b) => {
+      const va = val(a), vb = val(b);
+      if (va == null && vb == null) return +new Date(b.receivedAt) - +new Date(a.receivedAt);
+      if (va == null) return 1; // nulls at the bottom in either direction
+      if (vb == null) return -1;
+      return va === vb ? +new Date(b.receivedAt) - +new Date(a.receivedAt) : (va - vb) * sort.dir;
+    });
+  }, [items, matches, sort]);
+  const sortBy = (key: SortKey, defDir: 1 | -1 = -1) => setSort((s) => (s.key === key ? { key, dir: (s.dir * -1) as 1 | -1 } : { key, dir: defDir }));
+  const currentView: SavedView = { fit: fit === "low" ? "out" : fit, ebitdaMin: ebMin, ebitdaMax: ebMax, states: geoStates, exclude, sectors: [], from, to };
+  const applyView = (v: SavedView) => {
+    setFit(v.fit === "out" ? "low" : v.fit); setEbMin(v.ebitdaMin); setEbMax(v.ebitdaMax); setGeoStates(v.states); setExclude(v.exclude); setFrom(v.from); setTo(v.to);
+    setView("all"); setEtype("all"); setFiltersOpen(true); setFiltersSettled(true);
+  };
   // Re-key the list on view / filter changes (not search keystrokes) so the quick card stagger replays
-  const listKey = [view, etype, fit, received, brokers.join("|"), sectors.join("|"), hasAttachment, notPromoted].join("~");
+  const listKey = [sort.key, sort.dir, exclude.join("|"), ebMin, ebMax, geoStates.join("|"), from, to, view, etype, fit, received, brokers.join("|"), sectors.join("|"), hasAttachment, notPromoted].join("~");
   useEffect(() => setRenderLimit(RENDER_STEP), [listKey, dq]);
   const visible = shown.length > renderLimit ? shown.slice(0, renderLimit) : shown;
 
@@ -381,6 +427,7 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
                   options={[
                     ["priority", "Strong + Partial"],
                     ["strong", "Strong Only"],
+                    ["partial", "Partial Fit"],
                     ["all", "All"],
                     ["low", "Low Fit / Out of Box"],
                   ]}
@@ -401,6 +448,14 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
                   ]}
                   className="max-w-full overflow-x-auto"
                 />
+                <DateRangeInputs from={from} to={to} setFrom={setFrom} setTo={setTo} onReset={() => { setFrom(""); setTo(""); }} />
+                <MultiSelect label="Exclude Sectors" options={excludeOpts} value={exclude} onChange={setExclude} width={320} />
+                <SavedSearches storageKey="lcp.email.savedSearches" current={currentView} onApply={applyView} />
+                {(ebMin != null || ebMax != null || geoStates.length > 0) && (
+                  <button onClick={() => { setEbMin(null); setEbMax(null); setGeoStates([]); }} className="flex h-8 items-center gap-1 rounded-md border border-accent-line bg-accent-soft px-2 text-[12px] text-ink" title="Clear saved-search EBITDA / state filters">
+                    {ebMin != null || ebMax != null ? `EBITDA ${ebMin != null ? fmtMoney(ebMin) : "…"}–${ebMax != null ? fmtMoney(ebMax) : "+"}` : ""}{geoStates.length ? ` · ${geoStates.join("/")}` : ""} <X size={12} />
+                  </button>
+                )}
                 <MultiSelect label="Broker / Firm" options={brokerOptions} value={brokers} onChange={setBrokers} width={300} />
                 {sectorOptions.length > 0 && <MultiSelect label="Sector" options={sectorOptions} value={sectors} onChange={setSectors} width={280} />}
               </div>
@@ -431,13 +486,13 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
             <table className="w-full min-w-[1040px] table-fixed border-collapse text-left">
               <thead>
                 <tr className="border-b border-line bg-alabaster text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted">
-                  <th className="w-[92px] whitespace-nowrap px-3 py-3 font-semibold">Received</th>
-                  <th className="w-[112px] whitespace-nowrap px-3 py-3 font-semibold">Fit</th>
+                  <SortTh k="received" sort={sort} onSort={sortBy} className="w-[108px]">Received{sort.key === "received" && <span className="ml-0.5 normal-case tracking-normal text-faint">{sort.dir === -1 ? "Newest" : "Oldest"}</span>}</SortTh>
+                  <SortTh k="fit" def={1} sort={sort} onSort={sortBy} className="w-[112px]">Fit</SortTh>
                   <th className="px-3 py-3 font-semibold">Subject / Deal &amp; Sector</th>
                   <th className="w-[160px] whitespace-nowrap px-3 py-3 font-semibold">Broker / Sender</th>
-                  <th className="w-[88px] whitespace-nowrap px-3 py-3 text-right font-semibold">Revenue</th>
-                  <th className="w-[88px] whitespace-nowrap px-3 py-3 text-right font-semibold">EBITDA</th>
-                  <th className="w-[88px] whitespace-nowrap px-3 py-3 text-right font-semibold">Asking</th>
+                  <SortTh k="revenue" right sort={sort} onSort={sortBy} className="w-[88px]">Revenue</SortTh>
+                  <SortTh k="ebitda" right sort={sort} onSort={sortBy} className="w-[88px]">EBITDA</SortTh>
+                  <SortTh k="asking" right sort={sort} onSort={sortBy} className="w-[88px]">Asking</SortTh>
                   <th className="w-[200px] whitespace-nowrap px-3 py-3 text-right font-semibold">Actions</th>
                 </tr>
               </thead>
@@ -474,6 +529,7 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
           e={open}
           busy={busy.has(open.id)}
           onClose={() => setOpenId(null)}
+          onReview={(id, r) => setItems((xs) => xs.map((x) => (x.id === id ? { ...x, review: r } : x)))}
           onPromote={() => promote(open)}
           onDismiss={async () => { await setEmailStatus(open, "Dismissed"); setOpenId(null); }}
           onRestore={() => setEmailStatus(open, "New")}
@@ -481,6 +537,29 @@ export function EmailDealflow({ initial }: { initial: EmailDealflowData }) {
       )}
     </div>
   );
+}
+
+function SortTh({ k, def = -1, right, sort, onSort, className, children }: { k: SortKey; def?: 1 | -1; right?: boolean; sort: { key: SortKey; dir: 1 | -1 }; onSort: (k: SortKey, d?: 1 | -1) => void; className?: string; children: React.ReactNode }) {
+  const active = sort.key === k;
+  return (
+    <th className={cx("whitespace-nowrap px-3 py-3 font-semibold", right && "text-right", className)}>
+      <button onClick={() => onSort(k, def)} className={cx("inline-flex items-center gap-1 uppercase tracking-[0.08em] transition-colors hover:text-ink", right && "flex-row-reverse", active && "text-ink")}>
+        {children}
+        {active ? sort.dir === 1 ? <ArrowUp size={11} /> : <ArrowDown size={11} /> : <span className="w-[11px]" aria-hidden />}
+      </button>
+    </th>
+  );
+}
+
+/** "Also Listed On: BizBuySell" — a scraped public listing matches this deal (±5% revenue / EBITDA, same state & sector). */
+function AlsoListed({ e }: { e: EmailDealDTO }) {
+  if (!e.alsoListedOn?.length) return null;
+  return <span className="inline-flex shrink-0 items-center rounded border border-pos-line bg-pos-soft px-1.5 py-px text-[10.5px] font-medium leading-4 text-pos" title="A scraped public listing matches this deal">Also Listed On: {e.alsoListedOn.join(", ")}</span>;
+}
+function ReviewTag({ e }: { e: EmailDealDTO }) {
+  const st = e.review?.status;
+  if (!st || st === "New") return null;
+  return <span className={cx("inline-flex shrink-0 items-center rounded border px-1.5 py-px text-[10.5px] font-medium leading-4", st === "Pass" ? "border-line bg-line-2 text-muted" : "border-accent-line bg-accent-soft text-accent-deep")}>{st}</span>;
 }
 
 function Money({ label, v }: { label: string; v: number | null }) {
@@ -541,6 +620,8 @@ function EmailCard({ e, i, busy, leaving, onOpen, onPromote, onDismiss, onRestor
           <h3 className={cx("mt-1.5 text-[14.5px] font-medium leading-snug", muted ? "text-ink-2" : "text-ink")}>{e.extractedTitle ?? e.subject}</h3>
           <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[12px] text-muted">
             <span className="font-medium text-ink-2">{e.brokerFirm ?? e.senderName ?? e.senderEmail}</span>
+            <AlsoListed e={e} />
+            <ReviewTag e={e} />
             {e.brokerFirm && e.senderName && <span>· {e.senderName}</span>}
             <span className="num">· {fmtDateTime(e.receivedAt)}</span>
             {e.attachments.length > 0 && <span className="inline-flex items-center gap-0.5"><Paperclip size={11} />{e.attachments.length}</span>}
@@ -644,6 +725,8 @@ function EmailRow({ e, i, selected, busy, leaving, onOpen, onPromote, onDismiss,
         <div className="mt-1 flex min-w-0 items-center gap-1.5">
           <TypeBadge e={e} />
           <RepeatBadge e={e} />
+          <AlsoListed e={e} />
+          <ReviewTag e={e} />
           {e.emailType === "BULK_DEALBOOK" || e.emailType === "NEWSLETTER" ? null : sector ? (
             <span className="inline-flex max-w-full items-center truncate rounded border border-line bg-alabaster px-1.5 py-px text-[10.5px] font-medium leading-4 text-ink-2" title={sector}>{sector}</span>
           ) : (
@@ -733,7 +816,48 @@ function Empty({ view, connected, scanned, filtered }: { view: View; connected: 
   );
 }
 
-function Preview({ e, busy, onClose, onPromote, onDismiss, onRestore }: { e: EmailDealDTO; busy: boolean; onClose: () => void; onPromote: () => void; onDismiss: () => void; onRestore: () => void }) {
+function ReviewPanel({ e, onSaved }: { e: EmailDealDTO; onSaved: (id: string, r: NonNullable<EmailDealDTO["review"]>) => void }) {
+  const [status, setStatus] = useState(e.review?.status ?? "New");
+  const [notes, setNotes] = useState(e.review?.notes ?? "");
+  const [saving, setSaving] = useState(false);
+  const save = async (patch: { reviewStatus?: string; teamNotes?: string }) => {
+    setSaving(true);
+    const res = await fetch(`/api/email-deals/${e.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
+    setSaving(false);
+    if (!res.ok) { toast("Couldn't save", { tone: "error" }); return; }
+    onSaved(e.id, await res.json());
+    toast(patch.reviewStatus ? `Status → ${patch.reviewStatus}` : "Notes saved", { tone: "success", ms: 1800 });
+  };
+  return (
+    <section className="mb-5 rounded-lg border border-line bg-alabaster/60 p-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-[10.5px] font-semibold uppercase tracking-[0.12em] text-accent-deep">Team review</h3>
+        <select
+          value={status}
+          aria-label="Review status"
+          onChange={(ev) => { setStatus(ev.target.value); void save({ reviewStatus: ev.target.value }); }}
+          className="h-8 rounded-md border border-line bg-surface px-2 text-[12px] outline-none focus:border-accent"
+        >
+          {REVIEW_STATUSES.map((s) => <option key={s}>{s}</option>)}
+        </select>
+      </div>
+      <textarea
+        value={notes}
+        onChange={(ev) => setNotes(ev.target.value)}
+        onBlur={() => notes !== (e.review?.notes ?? "") && save({ teamNotes: notes })}
+        rows={3}
+        placeholder="Team notes — visible to everyone, saved when you click away"
+        className="mt-2.5 w-full resize-y rounded-md border border-line bg-surface px-2.5 py-2 text-[12.5px] outline-none focus:border-accent"
+      />
+      <div className="mt-1 flex items-center justify-between text-[11px] text-faint">
+        <span>{e.review?.by ? `Last edit by ${e.review.by}${e.review.at ? ` · ${fmtDateTime(e.review.at)}` : ""}` : "No notes yet"}</span>
+        {saving && <span className="inline-flex items-center gap-1"><RefreshCw size={10} className="animate-spin" /> Saving…</span>}
+      </div>
+    </section>
+  );
+}
+
+function Preview({ e, busy, onClose, onReview, onPromote, onDismiss, onRestore }: { e: EmailDealDTO; busy: boolean; onClose: () => void; onReview: (id: string, r: NonNullable<EmailDealDTO["review"]>) => void; onPromote: () => void; onDismiss: () => void; onRestore: () => void }) {
   const [closing, setClosing] = useState(false);
   const close = useCallback(() => { setClosing(true); setTimeout(onClose, 260); }, [onClose]);
   // The list payload leaves bodies out — fetch this one's full text when the drawer opens.
@@ -779,6 +903,7 @@ function Preview({ e, busy, onClose, onPromote, onDismiss, onRestore }: { e: Ema
                 {e.isDeal && <FitBadge fit={fitLabel(e)} size="md" />}
                 <TypeBadge e={e} />
                 <RepeatBadge e={e} />
+                <AlsoListed e={e} />
                 <StatusTag e={e} />
               </div>
               <h2 className="mt-2 font-serif text-[21px] font-medium leading-tight text-ink">{e.extractedTitle ?? e.subject}</h2>
@@ -846,6 +971,22 @@ function Preview({ e, busy, onClose, onPromote, onDismiss, onRestore }: { e: Ema
                   <div className={cx("num mt-0.5 text-[13.5px]", v ? "font-medium text-ink" : "text-faint")}>{v ?? "—"}</div>
                 </div>
               ))}
+            </section>
+          )}
+
+          {e.isDeal && (
+            <ReviewPanel e={e} onSaved={onReview} />
+          )}
+
+          {e.isDeal && e.emailType !== "BULK_DEALBOOK" && (
+            <section className="mb-5">
+              <h3 className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-accent-deep">Check other marketplaces</h3>
+              {e.alsoListedOn?.length ? <p className="mb-1.5 text-[12px] text-pos">Also listed on {e.alsoListedOn.join(", ")} (matched ±5% revenue / EBITDA, state, sector).</p> : null}
+              <div className="flex flex-wrap gap-1.5">
+                {searchLinks({ title: e.extractedTitle ?? e.subject, sector: e.sector, state: stateOfLocation(e.geography) }).map((l) => (
+                  <a key={l.label} href={l.href} target="_blank" rel="noreferrer" className="press inline-flex h-7 items-center gap-1 rounded-md border border-line bg-surface px-2 text-[11.5px] font-medium text-ink hover:bg-alabaster">{l.label} <ExternalLink size={11} /></a>
+                ))}
+              </div>
             </section>
           )}
 

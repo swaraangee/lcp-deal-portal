@@ -1,8 +1,8 @@
-import { SEED_TAXONOMY, type FitWeight } from "./mandate-seed";
+import { SEED_TAXONOMY, SEED_TAXONOMY_V2, type FitWeight } from "./mandate-seed";
 
 /**
  * LCP 2026 Investment Criteria (source: LCP_Investment_Criteria_2026.pdf)
- * Target EBITDA $1M–$15M · 10%+ EBITDA margin · NY / NJ / CT / PA / MA · 4 core sectors.
+ * Target EBITDA $700K–$20M (no revenue cap) · EBITDA-tiered geography · broad B2B taxonomy · 8 hard sector exclusions.
  * Pure functions — safe to import from client and server.
  */
 
@@ -12,19 +12,26 @@ export const HQ = {
   lng: -73.7372432,
 };
 
-export const EBITDA_MIN = 1_000_000;
-export const EBITDA_MAX = 15_000_000;
+export const EBITDA_MIN = 700_000;
+export const EBITDA_MAX = 20_000_000;
 export const MARGIN_TARGET = 0.1;
+/** Revenue stands in for undisclosed EBITDA — there is no upper revenue limit. */
 export const REVENUE_PROXY_MIN = 5_000_000;
-export const REVENUE_PROXY_MAX = 100_000_000;
 
-export const CORE_STATES = ["NY", "NJ", "CT", "PA", "MA"] as const;
-/** Proximity mandate: within 120 minutes' drive OR 60 road miles of 16 Old Mill Road, Great Neck. */
-export const MAX_DRIVE_MINUTES = 120;
-export const MAX_DRIVE_MILES = 60;
+/** Tier 1 ($700K–$1.5M EBITDA) is local; Tier 2 (>$1.5M–$20M) widens the Strong Fit footprint. */
+export const TIER1_MAX_EBITDA = 1_500_000;
+export const TIER1_STATES = ["NY", "NJ", "CT"] as const;
+export const TIER2_STATES = ["NY", "NJ", "CT", "MA", "RI", "PA"] as const;
+export const TIER1_MILES = 70;
+export const TIER2_MILES = 200;
+/** Every state either tier treats as in-footprint. */
+export const CORE_STATES = TIER2_STATES;
+export const MAX_DRIVE_MILES = TIER1_MILES;
+/** Within the Tier 1 radius (≤70 road miles of Great Neck); null when no distance is known. */
 export function withinRadius(driveMinutes?: number | null, driveMiles?: number | null): boolean | null {
-  if (driveMinutes == null && driveMiles == null) return null;
-  return (driveMinutes != null && driveMinutes <= MAX_DRIVE_MINUTES) || (driveMiles != null && driveMiles <= MAX_DRIVE_MILES);
+  if (driveMiles != null) return driveMiles <= TIER1_MILES;
+  if (driveMinutes != null) return driveMinutes <= 90;
+  return null;
 }
 export type CoreState = (typeof CORE_STATES)[number];
 
@@ -135,15 +142,21 @@ export function keywordPattern(raw: string): RegExp {
   return rx;
 }
 
-/** Built-in 2026 taxonomy as rules — the MandateRule seed. */
+/** Built-in 2026 taxonomy (base + B2B v2 pillars, merged by sector → segment → keyword) as rules — the MandateRule seed. */
 export function seedRules(): (MandateRuleLite & { position: number })[] {
+  const merged = new Map<string, Map<string, string[]>>();
+  for (const s of [...SEED_TAXONOMY, ...SEED_TAXONOMY_V2]) {
+    const segs = merged.get(s.name) ?? new Map<string, string[]>();
+    for (const seg of s.segments) segs.set(seg.name, [...new Set([...(segs.get(seg.name) ?? []), ...seg.keywords])]);
+    merged.set(s.name, segs);
+  }
   const out: (MandateRuleLite & { position: number })[] = [];
   let pos = 0;
-  for (const s of SEED_TAXONOMY) {
-    out.push({ category: "Sector", value: s.name, parent: null, fitWeight: "Strong Fit", active: true, position: pos++ });
-    for (const seg of s.segments) {
-      out.push({ category: "Industry Segment", value: seg.name, parent: s.name, fitWeight: "Strong Fit", active: true, position: pos++ });
-      for (const k of seg.keywords) out.push({ category: "Keyword", value: k, parent: seg.name, fitWeight: "Strong Fit", active: true, position: pos++ });
+  for (const [sector, segs] of merged) {
+    out.push({ category: "Sector", value: sector, parent: null, fitWeight: "Strong Fit", active: true, position: pos++ });
+    for (const [seg, kws] of segs) {
+      out.push({ category: "Industry Segment", value: seg, parent: sector, fitWeight: "Strong Fit", active: true, position: pos++ });
+      for (const k of kws) out.push({ category: "Keyword", value: k, parent: seg, fitWeight: "Strong Fit", active: true, position: pos++ });
     }
   }
   return out;
@@ -213,20 +226,35 @@ export function sectorWeightFor(sector?: string | null, subVertical?: string | n
   return weakest(sec.weight, seg?.weight, keywordWeight);
 }
 
-/** Explicitly out-of-mandate business models (hard disqualifiers when no core sector matches). */
-const EXCLUDED: { label: string; pattern: RegExp }[] = [
-  { label: "E-commerce / online", pattern: re("\\be-?commerce\\b|\\bamazon fba\\b|\\bonline (store|business|retail)\\b|\\bshopify\\b|\\bdropship") },
-  { label: "SaaS / software", pattern: re("\\bsaas\\b|\\bsoftware\\b|\\bmobile app\\b|\\bweb ?site\\b|\\bcontent site\\b|\\bmicro-?saas\\b") },
-  { label: "Restaurant / food service", pattern: re("\\brestaurant|\\bcafe\\b|\\bpizzeria|\\bpizza\\b|\\bdeli\\b|\\bbakery\\b|\\bfood truck\\b|\\bqsr\\b|\\bbar & grill\\b|\\bculinary\\b|\\bghost kitchen\\b|\\bcatering\\b") },
-  { label: "Retail", pattern: re("\\bretail(er)?\\b|\\bconvenience store\\b|\\bliquor store\\b|\\bboutique\\b|\\bgas station\\b|\\bjewelry\\b") },
-  { label: "Personal services / hospitality", pattern: re("\\bsalon\\b|\\bbarber|\\bdry ?clean|\\blaundromat\\b|\\bmotel\\b|\\bhotel\\b|\\bgym\\b|\\bfitness (studio|center)\\b|\\bcar wash\\b|\\bdistillery\\b|\\bbrewery\\b|\\bwinery\\b") },
-  { label: "Dental", pattern: re("\\bdental\\b|\\bdentist") },
-  { label: "Construction / non-core contracting", pattern: re("\\bgeneral contract(or|ing)|\\bconstruction\\b|\\brenovation|\\bsolar\\b|\\bengineering, procurement|\\bquarry|\\bexcavat|\\bpaving\\b") },
-  { label: "Manufacturing", pattern: re("\\bmanufactur") },
-  { label: "Real estate (not an operating business)", pattern: re("\\bfor lease\\b|\\bshopping (center|plaza)|\\bmulti[- ]tenant|\\bdevelopment opportunity|\\bacre (parcel|lot|development)|\\bland for sale|\\bcommercial (property|building) for sale|\\binvestment property") },
-  { label: "Consumer entertainment / leisure", pattern: re("\\bfamily entertainment|\\bamusement|\\barcade|\\btrampoline|\\bbowling|\\bgolf (club|course)|\\bescape room|\\bevent venue|\\bwedding venue") },
-  { label: "Addiction treatment / non-core healthcare", pattern: re("\\bdrug rehab|\\baddiction|\\bsubstance (abuse|use)") },
+/** The 8 hard sector exclusions ("Out of Box") — the only business models excluded outright. */
+const EXCLUSION_KEYWORDS: [string, string[]][] = [
+  ["Retail & Consumer Storefronts", ["retail", "boutique", "convenience store", "liquor store", "grocery", "supermarket", "auto dealership", "gas station"]],
+  ["Food, Beverage & Hospitality", ["restaurant", "bar", "cafe", "bakery", "catering", "food truck", "hotel", "motel", "nightclub", "event venue"]],
+  ["Cannabis, Vice & Restricted Goods", ["cannabis", "dispensary", "vape", "smoke shop", "gambling", "adult entertainment", "firearms"]],
+  ["Oil, Gas & Upstream Energy", ["oil and gas", "drilling", "mining", "upstream energy", "commodities trading"]],
+  ["Pure E-Commerce & Digital Consumer", ["dropshipping", "Amazon FBA", "D2C consumer", "affiliate blog", "mobile gaming"]],
+  ["Personal & Consumer Lifestyle Services", ["hair salon", "nail salon", "barbershop", "spa", "gym", "fitness studio", "dry cleaner", "laundromat", "pet grooming"]],
+  ["Real Estate & Property-Only", ["real estate", "land development", "passive self-storage", "property-only"]],
+  ["Speculative & Pre-Revenue", ["pre-revenue", "startup", "clinical biotech", "crypto", "blockchain", "nonprofit"]],
 ];
+const kwRegex = (k: string) => new RegExp(`\\b${k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/[ -]/g, "[ -]?")}(s|es)?\\b`, "ig");
+export const EXCLUSION_CATEGORIES = EXCLUSION_KEYWORDS.map(([label]) => label);
+const EXCLUDED: { label: string; patterns: RegExp[]; extra?: RegExp }[] = EXCLUSION_KEYWORDS.map(([label, ks]) => ({
+  label,
+  patterns: ks.map(kwRegex),
+  extra:
+    label === "Retail & Consumer Storefronts" ? re("\\bjewelry (store|shop)\\b|\\bcar wash\\b")
+    : label === "Food, Beverage & Hospitality" ? re("\\bpizzeria|\\bpizza (shop|restaurant)|\\bdeli\\b|\\bqsr\\b|\\bghost kitchen\\b|\\bbrewery\\b|\\bdistillery\\b|\\bwinery\\b|\\bwedding venue\\b")
+    : label === "Pure E-Commerce & Digital Consumer" ? re("\\be-?commerce (store|brand|business)\\b|\\bshopify (store|brand)\\b|\\bonline (store|retail)\\b")
+    : label === "Real Estate & Property-Only" ? re("\\bfor lease\\b|\\bshopping (center|plaza)|\\bmulti[- ]tenant|\\bdevelopment opportunity|\\bacre (parcel|lot|development)|\\bland for sale|\\bcommercial (property|building) for sale|\\binvestment property")
+    : undefined,
+}));
+/** Hits of one exclusion category in `text` (keyword occurrences, summed). */
+const exclusionHits = (e: (typeof EXCLUDED)[number], text: string) => e.patterns.reduce((n, p) => n + (text.match(p)?.length ?? 0), 0) + (e.extra && e.extra.test(text) ? 1 : 0);
+/** True when `text` hits the keywords of the named exclusion category. */
+export const textInExclusion = (label: string, text: string) => { const e = EXCLUDED.find((x) => x.label === label); return Boolean(e) && exclusionHits(e!, text) >= 1; };
+/** First excluded category whose keywords appear at least `min` times. */
+const excludedLabel = (text: string, min: number) => EXCLUDED.find((e) => exclusionHits(e, text) >= min)?.label ?? null;
 
 const STATE_NAMES: Record<string, string> = {
   Alabama: "AL", Alaska: "AK", Arizona: "AZ", Arkansas: "AR", California: "CA", Colorado: "CO", Connecticut: "CT", Delaware: "DE",
@@ -274,13 +302,14 @@ export function classifySector(text: string, title?: string | null): { sector: s
     const score = titleHits * 3 + bodyHits;
     if (score > 0 && (!best || score > best.titleHits * 3 + best.bodyHits)) best = { seg, titleHits, bodyHits, weight: weakest(seg.weight, strongHit ? "Strong Fit" : "Partial Fit") };
   }
-  const exTitle = title ? (EXCLUDED.find((e) => e.pattern.test(title))?.label ?? null) : null;
-  const exBody = EXCLUDED.find((e) => e.pattern.test(text))?.label ?? null;
+  const exTitle = title ? excludedLabel(title, 1) : null;
+  // body-only evidence needs two keyword hits — a stray "retail clients" or "bar" must not exclude a B2B operator
+  const exBody = excludedLabel(text, 2);
   const core = best ? { sector: best.seg.sector, subVertical: best.seg.sub, excluded: null, weight: best.weight } : null;
   const out = (label: string) => ({ sector: "Other", subVertical: label, excluded: label, weight: null });
 
   // 0. Property listings ("Warehouse Space for Lease") aren't operating businesses, whatever else they mention.
-  if (exTitle?.startsWith("Real estate")) return out(exTitle);
+  if (exTitle?.startsWith("Real Estate")) return out(exTitle);
   // 1. A core sub-vertical named in the title wins ("Commercial HVAC Contractor").
   if (core && best!.titleHits > 0) return core;
   // 2. An out-of-mandate business model in the title wins over incidental body words.
@@ -330,34 +359,34 @@ export function scoreDeal(d: ScoreInput): ScoreResult {
   const reasons: string[] = [];
   let hard = false;
 
-  // ── Size pillar ──────────────────────────────────────────────
+  // ── Size pillar: EBITDA $700K–$20M, no revenue cap ───────────────
   let sizeFit: Pillar = "unknown";
   const margin = ebitdaMargin(d.revenue, d.ebitda);
   if (d.ebitda != null) {
     if (d.ebitda >= EBITDA_MIN && d.ebitda <= EBITDA_MAX) {
       sizeFit = "pass";
-      reasons.push(`EBITDA ${m(d.ebitda)} within $1M–$15M target`);
+      reasons.push(`EBITDA ${m(d.ebitda)} within $700K–$20M target (${d.ebitda <= TIER1_MAX_EBITDA ? "Tier 1" : "Tier 2"})`);
     } else if (d.ebitda < EBITDA_MIN) {
       sizeFit = "fail";
       hard = true;
-      reasons.push(`EBITDA ${m(d.ebitda)} below $1M floor`);
+      reasons.push(`EBITDA ${m(d.ebitda)} below $700K floor`);
     } else {
       sizeFit = "fail";
-      reasons.push(`EBITDA ${m(d.ebitda)} above $15M ceiling`);
+      reasons.push(`EBITDA ${m(d.ebitda)} above $20M ceiling`);
     }
   } else if (d.cashFlow != null && d.cashFlow < EBITDA_MIN) {
     sizeFit = "fail";
     hard = true;
-    reasons.push(`Cash flow / SDE ${m(d.cashFlow)} implies EBITDA below $1M`);
+    reasons.push(`Cash flow / SDE ${m(d.cashFlow)} implies EBITDA below $700K`);
   } else if (d.revenue != null) {
     const impliedOk = d.cashFlow == null || d.cashFlow / d.revenue >= MARGIN_TARGET;
-    if (d.revenue >= REVENUE_PROXY_MIN && d.revenue <= REVENUE_PROXY_MAX * 2 && impliedOk) {
+    if (d.revenue >= REVENUE_PROXY_MIN && impliedOk) {
       sizeFit = "pass";
-      reasons.push(`EBITDA undisclosed — revenue ${m(d.revenue)} in $5M–$100M+ proxy band${d.cashFlow != null ? `, ${Math.round((d.cashFlow / d.revenue) * 100)}% implied margin` : ""} (verify with broker)`);
+      reasons.push(`EBITDA undisclosed — revenue ${m(d.revenue)} implies a viable EBITDA${d.cashFlow != null ? `, ${Math.round((d.cashFlow / d.revenue) * 100)}% implied margin` : ""} (verify with broker)`);
     } else if (d.revenue < 3_000_000) {
       sizeFit = "fail";
       hard = true;
-      reasons.push(`Revenue ${m(d.revenue)} too small to support $1M EBITDA`);
+      reasons.push(`Revenue ${m(d.revenue)} too small to support $700K EBITDA`);
     } else {
       reasons.push(`EBITDA undisclosed — revenue ${m(d.revenue)} needs broker verification`);
     }
@@ -368,40 +397,50 @@ export function scoreDeal(d: ScoreInput): ScoreResult {
     reasons.push(margin >= MARGIN_TARGET ? `${(margin * 100).toFixed(1)}% EBITDA margin meets 10%+ mandate` : `${(margin * 100).toFixed(1)}% EBITDA margin below 10% mandate`);
   }
 
-  // ── Geography pillar: 5 core states AND within 120 min / 60 mi of Great Neck ──
+  // ── Geography pillar, tiered by EBITDA ───────────────────────────────────
+  //   Tier 1 ($700K–$1.5M): Strong Fit = NY/NJ/CT or ≤70 mi of Great Neck.
+  //   Tier 2 (>$1.5M–$20M): Strong Fit = NY/NJ/CT/MA/RI/PA (≤200 mi).
+  //   Undisclosed location = Partial Fit. Outside both footprints = Out of Box.
   let geoFit: Pillar = "unknown";
   const st = normalizeState(d.state);
+  const tier2 = (d.ebitda ?? d.cashFlow ?? 0) > TIER1_MAX_EBITDA || (d.ebitda == null && d.cashFlow == null);
+  const strongStates = (tier2 ? TIER2_STATES : TIER1_STATES) as readonly string[];
+  const strongMiles = tier2 ? TIER2_MILES : TIER1_MILES;
+  const tierTxt = tier2 ? "NY/NJ/CT/MA/RI/PA (≤200 mi)" : "NY/NJ/CT (≤70 mi)";
   const near = withinRadius(d.driveMinutes, d.driveMiles);
   const driveTxt =
     d.driveMinutes != null || d.driveMiles != null
       ? `${d.driveMinutes != null ? `${Math.round(d.driveMinutes)} min` : ""}${d.driveMinutes != null && d.driveMiles != null ? " / " : ""}${d.driveMiles != null ? `${Math.round(d.driveMiles)} mi` : ""}`
       : "";
-  const inCore = st ? (CORE_STATES as readonly string[]).includes(st) : null;
-  if (inCore === false) {
-    geoFit = "fail";
-    hard = true;
-    reasons.push(`Located in ${st} — outside NY/NJ/CT/PA/MA`);
-  } else if (!st && d.locationText && NON_CORE_REGION.test(d.locationText)) {
-    geoFit = "fail";
-    hard = true;
-    reasons.push(`Region "${d.locationText}" — outside NY/NJ/CT/PA/MA`);
-  } else if (near === false) {
-    if (sizeFit === "pass") {
-      // Financially strong: keep it in play, but flag the distance separately
-      geoFit = inCore ? "pass" : "unknown";
-      reasons.push(`⚑ Outside radius: ${driveTxt} from Great Neck (limit 120 min / 60 mi) — kept because size meets the $1M–$15M EBITDA mandate`);
-    } else {
-      geoFit = "fail";
-      hard = true;
-      reasons.push(`${driveTxt} from Great Neck — beyond the 120-min / 60-mi radius and financials don't meet the size mandate`);
-    }
-  } else if (near === true) {
+  const inStrong = st ? strongStates.includes(st) : null;
+  const inWide = st ? (TIER2_STATES as readonly string[]).includes(st) : null;
+  const milesOk = d.driveMiles != null ? d.driveMiles <= strongMiles : null;
+  if (st && inStrong) {
     geoFit = "pass";
-    reasons.push(`${st ? `Located in ${st}; ` : ""}${driveTxt} from Great Neck — within the 120-min / 60-mi radius`);
-  } else if (inCore) {
-    reasons.push(`Located in ${st} — drive time not yet computed; verify it is within 120 min / 60 mi of Great Neck`);
+    reasons.push(`Located in ${st} — Strong Fit footprint for ${tierTxt}${driveTxt ? ` · ${driveTxt} from Great Neck` : ""}`);
+  } else if (st && milesOk === true) {
+    geoFit = "pass";
+    reasons.push(`${st}, ${driveTxt} from Great Neck — within the ${strongMiles}-mile Strong Fit radius`);
+  } else if (st && inWide) {
+    geoFit = "partial";
+    reasons.push(`Located in ${st} — in the wider Northeast footprint but outside the Tier 1 area (NY/NJ/CT, ≤70 mi) · Partial Fit`);
+  } else if (st) {
+    geoFit = "fail";
+    hard = true;
+    reasons.push(`Located in ${st} — outside the NY/NJ/CT/MA/RI/PA footprint`);
+  } else if (d.locationText && NON_CORE_REGION.test(d.locationText)) {
+    geoFit = "fail";
+    hard = true;
+    reasons.push(`Region "${d.locationText}" — outside the Northeast footprint`);
+  } else if (milesOk === true) {
+    geoFit = "pass";
+    reasons.push(`${driveTxt} from Great Neck — within the ${strongMiles}-mile Strong Fit radius`);
+  } else if (d.driveMiles != null) {
+    geoFit = "fail";
+    hard = true;
+    reasons.push(`${driveTxt} from Great Neck — beyond the ${strongMiles}-mile radius`);
   } else {
-    reasons.push("Location undisclosed — verify it is within 120 min / 60 mi of Great Neck");
+    reasons.push("Location undisclosed — Partial Fit until confirmed");
   }
 
   // ── Sector pillar (active mandate: sector + segment + keyword weights) ───────
@@ -416,21 +455,15 @@ export function scoreDeal(d: ScoreInput): ScoreResult {
   } else if (d.sector === "Other") {
     sectorFit = "fail";
     hard = true;
-    reasons.push(`Out of mandate sector${d.subVertical ? `: ${d.subVertical}` : ""}`);
+    reasons.push(`Excluded category${d.subVertical ? `: ${d.subVertical}` : ""}`);
   } else {
-    sectorFit = "fail";
-    reasons.push(d.sector ? `${d.sector} is not an active LCP sector` : "Not matched to an LCP core sector");
+    // Not one of the 8 exclusions → a niche operating business: Partial Fit when size + geography work
+    sectorFit = "partial";
+    reasons.push(d.sector ? `${d.sector} — niche B2B / operating business (Partial Fit)` : "Niche operating business — not in a named B2B pillar (Partial Fit)");
   }
 
-  const pillars = [sizeFit, geoFit, sectorFit];
-  const passes = pillars.filter((p) => p === "pass").length;
-  const unknowns = pillars.filter((p) => p === "unknown").length;
-
-  let fitBadge: FitBadge;
-  if (passes === 3) fitBadge = "Strong Fit";
-  else if (hard) fitBadge = "Out of Box";
-  else if (passes >= 2 || unknowns > 0 || sectorFit === "partial") fitBadge = "Partial Fit";
-  else fitBadge = "Out of Box";
+  const strong = sizeFit === "pass" && geoFit === "pass" && sectorFit === "pass";
+  const fitBadge: FitBadge = strong ? "Strong Fit" : hard || sizeFit === "fail" ? "Out of Box" : "Partial Fit";
 
   return { fitBadge, sizeFit, geoFit, sectorFit, reasons, margin, radius: near === true ? "inside" : near === false ? "outside" : "unknown" };
 }

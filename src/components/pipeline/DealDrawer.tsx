@@ -182,7 +182,7 @@ export function DealDrawer({
               <Row label="Drive time">
                 <div className="flex flex-wrap items-center gap-2">
                   <DriveBadge minutes={d.driveMinutes} miles={d.driveMiles} method={d.driveMethod} inline />
-                  <span className="text-[11.5px] text-faint">from Great Neck HQ{outside ? " · ⚑ outside 120 min / 60 mi" : ""}</span>
+                  <span className="text-[11.5px] text-faint">from Great Neck HQ{outside ? " · ⚑ outside 70-mi Tier 1 radius" : ""}</span>
                 </div>
                 {customDrive && (
                   <div className="num mt-1 text-[11.5px] text-muted">

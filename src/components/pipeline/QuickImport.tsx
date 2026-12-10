@@ -96,7 +96,7 @@ export function QuickImport({ sources, taxonomy = DEFAULT_TAXONOMY, initialSourc
       <div className="fade-in w-full max-w-[760px] rounded-xl border border-line bg-surface shadow-[0_24px_64px_-24px_rgba(15,23,42,0.35)]">
         <div className="flex items-start justify-between border-b border-line px-6 py-4">
           <div>
-            <h2 className="font-serif text-[21px] font-medium text-ink">Quick Import · Parse Listing</h2>
+            <h2 className="font-serif text-[21px] font-medium text-ink">Add Off-Market Deal · Parse Listing</h2>
             <p className="mt-0.5 text-[12px] text-muted">For gated networks (Axial, DealStream, WithKumo, Raincatcher, Interexo, Paragon) — paste listing text or a teaser email to extract financials, location and broker contact.</p>
           </div>
           <button onClick={onClose} className="rounded p-1 text-muted hover:bg-line-2 hover:text-ink" aria-label="Close">

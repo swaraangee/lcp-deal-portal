@@ -7,6 +7,7 @@ import { LIMITS } from "./limits";
 import { loadMandate } from "./mandate";
 import type { ParsedListing } from "./parse";
 import { getScanStatus, imapConfig, type ScanStatus } from "./email-scan";
+import { detectMarketplace, within5pct } from "./marketplaces";
 import type { DigestItem, EmailType } from "./email-analyze";
 
 export interface EmailDealDTO {
@@ -43,6 +44,12 @@ export interface EmailDealDTO {
   repeatCount: number;
   lastRepeatAt: string | null;
   /** Dealbook listings / newsletter highlights — only on single-email responses, like bodyText */
+  /** Team triage status (New | Under Review | NDA Requested | Pass) and shared notes — stored in AppMeta */
+  review?: { status: string; notes: string; by: string | null; at: string | null };
+  /** Marketplace / broker feed this alert came from (Axial, Kumo, BizBuySell…) */
+  marketplace?: string | null;
+  /** Scraped public listings that match this deal (±5% revenue/EBITDA, same state & sector) */
+  alsoListedOn?: string[];
   digest?: { items?: DigestItem[]; highlights?: string[] } | null;
 }
 
@@ -167,7 +174,7 @@ export async function loadEmailDealflow(): Promise<EmailDealflowData> {
     prisma.emailDeal.count({ where: { duplicateOfId: null, isDeal: false, status: "New" } }),
     getScanStatus(),
   ]);
-  const deals = [...important, ...other].sort((a, b) => +b.receivedAt - +a.receivedAt).map(toEmailDTO);
+  const deals = await enrichEmails([...important, ...other].sort((a, b) => +b.receivedAt - +a.receivedAt).map(toEmailDTO));
   return { deals, totalScanned, nonDealsShown: other.length, nonDealsTotal, status, mailbox: imapConfig()?.user ?? null };
 }
 
@@ -185,5 +192,58 @@ export async function loadMoreNonDeals(before: Date): Promise<EmailDealDTO[]> {
 /** One email with its full body — for the preview drawer. */
 export async function getEmailDTO(id: string): Promise<EmailDealDTO | null> {
   const e = await prisma.emailDeal.findUnique({ where: { id }, select: { ...emailListSelect, bodyText: true, digestJson: true } });
-  return e ? toEmailDTO(e) : null;
+  return e ? (await enrichEmails([toEmailDTO(e)]))[0] : null;
+}
+
+export const REVIEW_STATUSES = ["New", "Under Review", "NDA Requested", "Pass"] as const;
+const REVIEW_PREFIX = "emailreview:";
+type Review = NonNullable<EmailDealDTO["review"]>;
+
+export async function saveEmailReview(id: string, patch: { status?: string; notes?: string }, by: string): Promise<Review> {
+  const key = `${REVIEW_PREFIX}${id}`;
+  const cur = await prisma.appMeta.findUnique({ where: { key } });
+  let prev: Review = { status: "New", notes: "", by: null, at: null };
+  try { if (cur) prev = { ...prev, ...(JSON.parse(cur.value) as Review) }; } catch { /* reset */ }
+  const next: Review = {
+    status: patch.status && (REVIEW_STATUSES as readonly string[]).includes(patch.status) ? patch.status : prev.status,
+    notes: typeof patch.notes === "string" ? patch.notes.slice(0, 5000) : prev.notes,
+    by, at: new Date().toISOString(),
+  };
+  await prisma.appMeta.upsert({ where: { key }, create: { key, value: JSON.stringify(next) }, update: { value: JSON.stringify(next) } });
+  return next;
+}
+
+/** Adds team review state, the marketplace feed and the cross-marketplace "Also Listed On" matches to email DTOs. */
+export async function enrichEmails(list: EmailDealDTO[]): Promise<EmailDealDTO[]> {
+  if (!list.length) return list;
+  const wanted = list.some((e) => e.isDeal && (e.revenue != null || e.ebitda != null));
+  const [metas, scraped] = await Promise.all([
+    prisma.appMeta.findMany({ where: { key: { startsWith: REVIEW_PREFIX } } }),
+    wanted
+      ? prisma.deal.findMany({ where: { origin: "scrape", OR: [{ revenue: { not: null } }, { ebitda: { not: null } }] }, select: { revenue: true, ebitda: true, state: true, sector: true, sourcePlatform: true } })
+      : Promise.resolve([]),
+  ]);
+  const reviews = new Map<string, Review>();
+  for (const m of metas) {
+    try { reviews.set(m.key.slice(REVIEW_PREFIX.length), JSON.parse(m.value) as Review); } catch { /* skip */ }
+  }
+  return list.map((e) => {
+    const out: EmailDealDTO = { ...e, review: reviews.get(e.id), marketplace: detectMarketplace(e)?.name ?? null };
+    if (e.isDeal && e.emailType !== "BULK_DEALBOOK" && (e.revenue != null || e.ebitda != null)) {
+      const st = e.geography?.match(/\b([A-Z]{2})\b\s*$/)?.[1] ?? null;
+      const hits = new Set<string>();
+      for (const d of scraped) {
+        const rev = within5pct(e.revenue, d.revenue);
+        const eb = within5pct(e.ebitda, d.ebitda);
+        if (!rev && !eb) continue;
+        if (e.revenue != null && d.revenue != null && !rev) continue;
+        if (e.ebitda != null && d.ebitda != null && !eb) continue;
+        if (st && d.state && st !== d.state) continue;
+        if (e.sector && e.sector !== "Other" && d.sector && d.sector !== "Other" && e.sector !== d.sector) continue;
+        if (d.sourcePlatform) hits.add(d.sourcePlatform);
+      }
+      if (hits.size) out.alsoListedOn = [...hits].slice(0, 4);
+    }
+    return out;
+  });
 }
