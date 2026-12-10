@@ -230,7 +230,7 @@ export async function enrichEmails(list: EmailDealDTO[]): Promise<EmailDealDTO[]
   return list.map((e) => {
     const out: EmailDealDTO = { ...e, review: reviews.get(e.id), marketplace: detectMarketplace(e)?.name ?? null };
     if (e.isDeal && e.emailType !== "BULK_DEALBOOK" && (e.revenue != null || e.ebitda != null)) {
-      const st = e.geography?.match(/\b([A-Z]{2})\b\s*$/)?.[1] ?? null;
+      const st = e.geography?.replace(/\s*\((inferred|from doc)[^)]*\)\s*$/i, "").match(/\b([A-Z]{2})\b\s*$/)?.[1] ?? null;
       const hits = new Set<string>();
       for (const d of scraped) {
         const rev = within5pct(e.revenue, d.revenue);

@@ -19,6 +19,7 @@ import { loadMandate } from "./mandate";
 import { computeDrive } from "./geo";
 import { domainOf, platformName } from "./sources";
 import { INTERNAL_DOMAINS, analyzeEmail, bestBodyText, cleanBody } from "./email-analyze";
+import { candidateLinks, fetchLinkedText, locationFromDocs, pdfText } from "./extractors/location-deep";
 import { CORE_STATES } from "./criteria";
 import { cappedJson, clampText, LIMITS, sanitizeDeep, sanitizeText } from "./limits";
 import { dedupeKey } from "./deals";
@@ -124,11 +125,12 @@ function friendlyError(e: unknown): string {
 }
 
 /** text/plain (preferred) or text/html body part that isn't an attachment, plus attachment file names. */
-function walkStructure(node: MessageStructureObject | undefined, acc = { plain: null as string | null, html: null as string | null, files: [] as string[] }) {
+function walkStructure(node: MessageStructureObject | undefined, acc = { plain: null as string | null, html: null as string | null, files: [] as string[], pdfs: [] as string[] }) {
   if (!node) return acc;
   const file = node.dispositionParameters?.filename ?? node.parameters?.name;
   if (node.disposition === "attachment" || (file && !node.type.startsWith("text/"))) {
     if (file) acc.files.push(file);
+    if (file && /\.pdf$/i.test(file) && node.part) acc.pdfs.push(node.part);
   } else if (node.type === "text/plain" && !acc.plain && node.part) acc.plain = node.part;
   else if (node.type === "text/html" && !acc.html && node.part) acc.html = node.part;
   node.childNodes?.forEach((c) => walkStructure(c, acc));
@@ -305,10 +307,42 @@ async function processMessage(
   senderEmail = senderEmail ? sanitizeText(senderEmail) : null;
   const input = { subject, senderName, senderEmail, text, attachments: attachments.map(sanitizeText) };
   let a = analyzeEmail(input, { knownFirms });
+  // Undisclosed location on a deal: look inside the first attached PDF (≤3 pages) and the linked listing page (5 s, no login walls)
+  let docLoc: ReturnType<typeof locationFromDocs> = null;
+  if (a.isDeal && !a.parsed.state && !a.parsed.locationText && Date.now() + 12_000 < deadline) {
+    try {
+      const texts: string[] = [];
+      if (parts.pdfs[0]) {
+        const dl = await withTimeout(client.download(String(m.uid), parts.pdfs[0], { uid: true, maxBytes: 3_000_000 }), 8_000);
+        if (dl && "content" in dl && dl.content) {
+          const chunks: Buffer[] = [];
+          for await (const c of dl.content) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
+          texts.push(pdfText(Buffer.concat(chunks)));
+        }
+      }
+      docLoc = locationFromDocs(texts);
+      for (const url of docLoc ? [] : candidateLinks(`${a.parsed.listingUrl ?? ""}\n${text}`)) {
+        docLoc = locationFromDocs([await fetchLinkedText(url)]);
+        if (docLoc) break;
+      }
+    } catch {
+      /* best effort — Undisclosed stays the last resort */
+    }
+    if (docLoc) {
+      input.text = `${text}\nLocation: ${docLoc.locationText.replace(/\s*\(from doc\)$/, "")}`;
+      a = analyzeEmail(input, { knownFirms });
+      a.parsed.locationText = docLoc.locationText;
+      a.geography = docLoc.locationText;
+    }
+  }
   // Drive time decides the geography pillar (Strong Fit needs it) — only for in-footprint deals, time-boxed.
   if (a.isDeal && Date.now() + DRIVE_TIMEOUT_MS < deadline && (CORE_STATES as readonly string[]).includes(a.parsed.state ?? "")) {
     const drive = await withTimeout(computeDrive(a.parsed), DRIVE_TIMEOUT_MS).catch(() => null);
     if (drive?.driveMinutes != null) a = analyzeEmail(input, { knownFirms, drive });
+  }
+  if (docLoc) {
+    a.parsed.locationText = docLoc.locationText; // keep the "(from doc)" hint through the re-score
+    a.geography = docLoc.locationText;
   }
 
   a = sanitizeDeep(a); // parsed fields, digest items and rationale feed the JSON columns — clean them before stringifying

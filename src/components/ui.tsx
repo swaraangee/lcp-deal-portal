@@ -286,3 +286,9 @@ export function Button({ children, variant = "secondary", className, ...rest }: 
     </button>
   );
 }
+
+/** Location text with its "(inferred)" / "(from doc)" hint set in a quiet tone. */
+export function LocationText({ text }: { text: string }) {
+  const m = text.match(/^(.*?)\s*(\((?:inferred|from doc)[^)]*\))\s*$/i);
+  return m ? <>{m[1]} <span className="text-[0.88em] text-faint">{m[2]}</span></> : <>{text}</>;
+}

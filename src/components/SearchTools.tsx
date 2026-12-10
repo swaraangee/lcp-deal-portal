@@ -87,7 +87,7 @@ export function SectorModeFilter({ options, include, exclude, setInclude, setExc
 }
 
 /** Two-letter state at the end of a "City, ST" location. */
-export const stateOfLocation = (s?: string | null) => s?.match(/\b([A-Z]{2})\b\s*$/)?.[1] ?? null;
+export const stateOfLocation = (s?: string | null) => s?.replace(/\s*\((inferred|from doc)[^)]*\)\s*$/i, "").match(/\b([A-Z]{2})\b\s*$/)?.[1] ?? null;
 
 export function SavedSearches({ storageKey, current, onApply }: { storageKey: string; current: SavedView; onApply: (v: SavedView) => void }) {
   const [mine, setMine] = useState<{ name: string; view: SavedView }[]>([]);

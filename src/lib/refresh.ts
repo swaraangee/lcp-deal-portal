@@ -6,6 +6,7 @@ import { LIMITS } from "./limits";
 import { findWebsiteDuplicate, purgeJunkWebsiteDeals, purgeStaleWebsiteDeals, WEBSITE_ORIGIN, websiteIdentity } from "./website-deals";
 import { summarize } from "./parse";
 import { robotsAllows } from "./robots";
+import { fetchLinkedText, locationFromDocs } from "./extractors/location-deep";
 import { isNonDealTitle, extractDetail, extractListingLinks, extractListings, listingFromDetailPage, loadPage, SCRAPERS, ScrapeContext, type ScrapedListing, type ScraperConfig } from "./scrapers";
 import { domainOf, platformName } from "./sources";
 import { ensureConfig, loadMandate } from "./mandate";
@@ -192,6 +193,19 @@ async function runSource(
         if (await findWebsiteDuplicate(src.id, identity, { ...merged, brokerFirm: cfg.marketplace ? merged.brokerFirm : cfg.firm })) {
           r.duplicates++;
           continue;
+        }
+      }
+      // Undisclosed after the card + detail page: try linked PDFs / the listing page itself before giving up
+      if (!merged.state && !merged.locationText && !skipEnrich) {
+        const links = [...new Set(`${merged.rawText}\n${merged.listingUrl}`.match(/https?:\/\/[^\s<>")\]]+\.pdf\b[^\s<>")\]]*/gi) ?? [])].slice(0, 1);
+        if (!links.length && !merged.syntheticUrl && !(detailBudget < (cfg.maxDetails ?? 12))) links.push(merged.listingUrl);
+        for (const url of links) {
+          if (!(await robotsAllows(url))) continue;
+          const found = locationFromDocs([await fetchLinkedText(url)]);
+          if (found) {
+            merged = { ...merged, city: merged.city ?? found.city, state: found.state, zip: merged.zip ?? found.zip, locationText: found.locationText };
+            break;
+          }
         }
       }
       const data = await prepareDeal({

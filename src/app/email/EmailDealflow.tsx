@@ -8,7 +8,7 @@ import type { Taxonomy } from "@/lib/criteria";
 import type { EmailDealDTO, EmailDealflowData } from "@/lib/email-deals";
 import type { ScanStatus } from "@/lib/email-scan";
 import { cx, fmtDate, fmtDateTime, fmtMoney } from "@/lib/format";
-import { Button, FitBadge, MultiSelect, PageHeader, Segmented, Toggle, toast, type Option } from "@/components/ui";
+import { Button, FitBadge, LocationText, MultiSelect, PageHeader, Segmented, Toggle, toast, type Option } from "@/components/ui";
 import { DateRangeInputs, isExcluded, sectorFilterOptions, SectorModeFilter, SavedSearches, stateOfLocation, type SavedView } from "@/components/SearchTools";
 import { searchLinks } from "@/lib/marketplaces";
 import { EMAIL_BADGE_EVENT } from "@/components/Sidebar";
@@ -681,7 +681,7 @@ function EmailCard({ e, i, busy, leaving, onOpen, onPromote, onDismiss, onRestor
               <Money label="EBITDA" v={e.ebitda} />
               {e.ebitda == null && <Money label="Cash flow" v={e.cashFlow} />}
               <Money label="Asking" v={e.askingPrice} />
-              {e.geography && <span className="inline-flex items-center gap-1 text-[11.5px] text-muted"><MapPin size={11} />{e.geography}</span>}
+              {e.geography && <span className="inline-flex items-center gap-1 text-[11.5px] text-muted"><MapPin size={11} /><LocationText text={e.geography} /></span>}
             </div>
           ) : (
             e.snippet && <p className="mt-1.5 line-clamp-1 text-[12px] text-faint">{e.snippet}</p>
@@ -777,7 +777,7 @@ function EmailRow({ e, i, selected, busy, leaving, onOpen, onPromote, onDismiss,
           {e.attachments.length > 0 && (
             <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-muted" title={e.attachments.join(", ")}><Paperclip size={11} />{e.attachments.length}</span>
           )}
-          {e.isDeal && e.geography && <span className="inline-flex min-w-0 items-center gap-0.5 truncate text-[11px] text-faint"><MapPin size={10} className="shrink-0" />{e.geography}</span>}
+          {e.isDeal && e.geography && <span className="inline-flex min-w-0 items-center gap-0.5 truncate text-[11px] text-faint"><MapPin size={10} className="shrink-0" /><LocationText text={e.geography} /></span>}
         </div>
       </td>
       <td className="max-w-0 px-3 py-3 align-middle">

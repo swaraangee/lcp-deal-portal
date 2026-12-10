@@ -2,6 +2,7 @@
  * Free-text listing / teaser-email extractor. Used by the Quick Import modal and by
  * the scrapers (card text + detail pages). Pure — safe on client and server.
  */
+import { fillLocation, tagLocation, type LocationNote } from "./extractors/location";
 import { classifySector, NON_CORE_REGION, normalizeState, STATE_CODES, STATE_NAME_LIST, stateFromName } from "./criteria";
 import { parseMoney } from "./format";
 
@@ -21,6 +22,8 @@ export interface ParsedListing {
   state: string | null;
   zip: string | null;
   locationText: string | null;
+  /** How the location was found when not stated outright: "inferred" (region / area code) or "from doc" */
+  locationNote?: LocationNote | null;
   brokerFirm: string | null;
   contactName: string | null;
   workPhone: string | null;
@@ -230,8 +233,8 @@ const CORE_PLACE_HINTS: [RegExp, string][] = [
   [/\b(boston|worcester|springfield, ma|hampden county|bristol county|middlesex county, ma)\b/i, "MA"],
 ];
 
-export function extractLocation(text: string): Pick<ParsedListing, "address" | "city" | "state" | "zip" | "locationText"> {
-  const out = { address: null as string | null, city: null as string | null, state: null as string | null, zip: null as string | null, locationText: null as string | null };
+export function extractLocation(text: string): Pick<ParsedListing, "address" | "city" | "state" | "zip" | "locationText" | "locationNote"> {
+  const out = { locationNote: null as LocationNote | null, address: null as string | null, city: null as string | null, state: null as string | null, zip: null as string | null, locationText: null as string | null };
   const stateAlt = `(${[...STATE_CODES].join("|")})`;
 
   // Street address: "123 Main St, Hicksville, NY 11801"
@@ -322,6 +325,15 @@ export function extractLocation(text: string): Pick<ParsedListing, "address" | "
     const region = text.match(NON_CORE_REGION);
     if (region) out.locationText = out.locationText && !NON_CORE_REGION.test(out.locationText) ? `${out.locationText} (${region[0]})` : region[0];
     else if (!out.locationText) out.locationText = text.match(/\b(northeast(ern)?( u\.?s\.?)?|tri-?state( area)?|mid-?atlantic|new england)\b/i)?.[0] ?? null;
+  }
+  // Layers 2–3: ZIP prefix, broker region phrasing, then business area code — Undisclosed stays the last resort
+  if (!out.state && !(out.locationText && NON_CORE_REGION.test(out.locationText))) {
+    const fill = fillLocation(text, out.zip);
+    if (fill) {
+      out.state = fill.state;
+      out.locationNote = fill.note;
+      if (fill.label) out.locationText = `${fill.label}, ${fill.state}`;
+    }
   }
   out.state = normalizeState(out.state);
   if (out.city && /^(the|a|an|our|this|county|state)$/i.test(out.city)) out.city = null;
@@ -461,6 +473,8 @@ export function parseListingText(text: string, opts: { knownFirms?: KnownFirm[];
     sectorWeight,
     ...fin,
     ...loc,
+    // the hint travels with the stored location text, e.g. "Long Island, NY (inferred)"
+    locationText: loc.locationNote ? tagLocation(loc.locationText ?? loc.state ?? "", loc.locationNote) : loc.locationText,
     ...contacts,
     listingUrl: url,
   };

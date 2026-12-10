@@ -5,7 +5,7 @@ import { ArrowDown, ArrowUp, Check, ChevronDown, ClipboardPaste, ExternalLink, M
 import type { DealDTO } from "@/lib/types";
 import { CIM_STATUS, CORE_STATES, EBITDA_MAX, EBITDA_MIN, ebitdaMargin, FEED_TIERS, LISTING_STATUSES, MARGIN_TARGET, SPOKEN_FOR, type Taxonomy, STATUSES, withinRadius } from "@/lib/criteria";
 import { cx, fmtDate, fmtDateTime, fmtDrive, fmtMoney, fmtMultiple, fmtPct, multiple, relativeDay } from "@/lib/format";
-import { Button, FitBadge, MultiSelect, PageHeader, Segmented, Toggle, toast, useClickOutside, type Option } from "../ui";
+import { Button, FitBadge, LocationText, MultiSelect, PageHeader, Segmented, Toggle, toast, useClickOutside, type Option } from "../ui";
 import { DealDrawer } from "./DealDrawer";
 import { QuickImport } from "./QuickImport";
 import { RefreshButton } from "./RefreshButton";
@@ -723,7 +723,8 @@ function DealRow({ d, i, drive, customOrigin, selected, leaving, onOpen, onStatu
   const margin = ebitdaMargin(d.revenue, d.ebitda);
   const mult = multiple(d.askingPrice, d.ebitda);
   const outside = withinRadius(d.driveMinutes, d.driveMiles) === false;
-  const place = [d.city, d.state].filter(Boolean).join(", ") || d.locationText;
+  const tagged = d.locationText && /\((inferred|from doc)/i.test(d.locationText);
+  const place = tagged ? d.locationText : [d.city, d.state].filter(Boolean).join(", ") || d.locationText;
   return (
     <tr
       onClick={onOpen}
@@ -747,7 +748,7 @@ function DealRow({ d, i, drive, customOrigin, selected, leaving, onOpen, onStatu
       </td>
       <td className="max-w-0 px-3 py-3 align-middle">
         <div className="truncate text-[12.5px] text-ink-2" title={place ?? undefined}>
-          {place || <span className="text-faint">Undisclosed</span>}
+          {place ? <LocationText text={place} /> : <span className="text-faint">Undisclosed</span>}
           {outside && <span className="ml-1 text-neg" title="Beyond the 70-mile Tier 1 radius of Great Neck">⚑</span>}
         </div>
         <div className="mt-1">

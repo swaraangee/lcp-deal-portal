@@ -6,6 +6,7 @@
  * Server-only.
  */
 import { prisma } from "./db";
+import { LOCATION_TAG } from "./extractors/location";
 import { HQ } from "./criteria";
 
 const UA = "LCP-Deal-Portal/1.0 (internal deal sourcing tool; Great Neck NY)";
@@ -50,7 +51,8 @@ export function geocodeQueries(loc: LocationInput): string[] {
   if (loc.address && (loc.city || loc.zip)) q.push([loc.address, cityState, loc.zip].filter(Boolean).join(", "));
   if (loc.city && loc.state) q.push([cityState, loc.zip].filter(Boolean).join(" "));
   if (loc.zip) q.push(`${loc.zip}${loc.state ? `, ${loc.state}` : ""}`);
-  if (loc.locationText) q.push(loc.state && !loc.locationText.includes(loc.state) ? `${loc.locationText}, ${loc.state}` : loc.locationText);
+  const lt = loc.locationText?.replace(LOCATION_TAG, "");
+  if (lt) q.push(loc.state && !lt.includes(loc.state) ? `${lt}, ${loc.state}` : lt);
   if (loc.city && !loc.state) q.push(loc.city);
   return [...new Set(q.map((s) => s.trim()).filter((s) => s.length > 2))];
 }

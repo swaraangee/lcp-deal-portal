@@ -2,6 +2,7 @@
  * Email → deal signals. Pure (no I/O): decides whether a message is a deal teaser, extracts the listing
  * fields with the same parser as Quick Import, and scores it against the active mandate.
  */
+import { LOCATION_TAG, tagLocation } from "./extractors/location";
 import { detectMarketplace, hasFinancialAlertTerms } from "./marketplaces";
 import { classifySector, scoreDeal, type ScoreResult } from "./criteria";
 import { extractFinancials, extractLocation, parseListingText, type KnownFirm, type ParsedListing } from "./parse";
@@ -322,7 +323,8 @@ export function analyzeEmail(e: EmailInput, opts: { knownFirms?: KnownFirm[]; dr
     reasons = [`Best of ${items.length} listings: ${scored[0].it.title}`, ...scored[0].r.reasons];
   }
 
-  const geography = emailType === "BULK_DEALBOOK" ? null : [parsed.city, parsed.state].filter(Boolean).join(", ") || parsed.locationText || null;
+  // regional / area-code finds read "Long Island, NY (inferred)"; stated locations stay plain "City, ST"
+  const geography = emailType === "BULK_DEALBOOK" ? null : parsed.locationNote ? tagLocation(parsed.locationText?.replace(LOCATION_TAG, "") || parsed.state || "", parsed.locationNote) : [parsed.city, parsed.state].filter(Boolean).join(", ") || parsed.locationText || null;
   const title = (emailType === "BULK_DEALBOOK" ? subject : parsed.title ?? subject).replace(/^(?:(?:fw|fwd|re)\s*:\s*)+/i, "").trim().slice(0, 200) || "(no subject)";
 
   const sectorCounts = new Map<string, number>();
