@@ -109,7 +109,7 @@ const BROWSER_HEADERS: Record<string, string> = {
   "sec-ch-ua-platform": '"macOS"',
 };
 
-export const NEEDS_API_KEY = "Needs API Key — set FIRECRAWL_API_KEY, SCRAPINGBEE_API_KEY or BROWSERLESS_TOKEN";
+export const NEEDS_API_KEY = "Needs API Key — set SCRAPINGBEE_API_KEY, ZENROWS_API_KEY, FIRECRAWL_API_KEY or BROWSERLESS_TOKEN";
 
 /** Tier 1b: embedded JSON (__NEXT_DATA__, __INITIAL_STATE__, ld+json) → synthetic cards the generic extractor can read. */
 export function extractHiddenJson(html: string, pageUrl: string): string {
@@ -161,11 +161,24 @@ export function isSpaShell(html: string): boolean {
   return $("body").text().replace(/\s+/g, " ").trim().length < 300 || $("a[href]").length < 5;
 }
 
-export const unblockerConfigured = () => Boolean(process.env.FIRECRAWL_API_KEY || process.env.SCRAPINGBEE_API_KEY || process.env.BROWSERLESS_TOKEN);
+/** Cloudflare / bot-wall interstitial served with a 200. */
+export const isChallenge = (html: string) => /just a moment\.\.\.|cf-turnstile|attention required|cf-browser-verification|challenge-platform/i.test(html.slice(0, 20_000)) && isSpaShell(html);
+
+export const unblockerConfigured = () => Boolean(process.env.SCRAPINGBEE_API_KEY || process.env.ZENROWS_API_KEY || process.env.FIRECRAWL_API_KEY || process.env.SCRAPINGBEE_API_KEY || process.env.BROWSERLESS_TOKEN);
 
 /** Tier 2: managed headless / unblock API, whichever key is configured. Returns null when none is. */
 export async function unblockFetch(url: string): Promise<string | null> {
   const signal = AbortSignal.timeout(45_000);
+  if (process.env.SCRAPINGBEE_API_KEY) {
+    const r = await fetch(`https://app.scrapingbee.com/api/v1/?api_key=${process.env.SCRAPINGBEE_API_KEY}&url=${encodeURIComponent(url)}&render_js=true&premium_proxy=true`, { signal });
+    if (!r.ok) throw new Error(`ScrapingBee HTTP ${r.status}`);
+    return r.text();
+  }
+  if (process.env.ZENROWS_API_KEY) {
+    const r = await fetch(`https://api.zenrows.com/v1/?apikey=${process.env.ZENROWS_API_KEY}&url=${encodeURIComponent(url)}&js_render=true&premium_proxy=true`, { signal });
+    if (!r.ok) throw new Error(`ZenRows HTTP ${r.status}`);
+    return r.text();
+  }
   if (process.env.FIRECRAWL_API_KEY) {
     const r = await fetch("https://api.firecrawl.dev/v1/scrape", {
       method: "POST", signal,
@@ -175,11 +188,6 @@ export async function unblockFetch(url: string): Promise<string | null> {
     if (!r.ok) throw new Error(`Firecrawl HTTP ${r.status}`);
     const j = (await r.json()) as { data?: { html?: string } };
     return j.data?.html ?? "";
-  }
-  if (process.env.SCRAPINGBEE_API_KEY) {
-    const r = await fetch(`https://app.scrapingbee.com/api/v1/?api_key=${encodeURIComponent(process.env.SCRAPINGBEE_API_KEY)}&url=${encodeURIComponent(url)}&render_js=true`, { signal });
-    if (!r.ok) throw new Error(`ScrapingBee HTTP ${r.status}`);
-    return r.text();
   }
   if (process.env.BROWSERLESS_TOKEN) {
     const r = await fetch(`https://chrome.browserless.io/content?token=${encodeURIComponent(process.env.BROWSERLESS_TOKEN)}`, {
@@ -195,7 +203,7 @@ export class ScrapeContext {
   private browser: Browser | null = null;
   private browserFailed: string | null = null;
   /** Never on Vercel/serverless (no browser binary, short timeouts) — fetch + Cheerio only there. */
-  playwrightEnabled = !process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME && (process.env.ENABLE_PLAYWRIGHT ?? "true").toLowerCase() !== "false";
+  playwrightEnabled = (process.env.ENABLE_PLAYWRIGHT ?? "").toLowerCase() === "true" || (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME && (process.env.ENABLE_PLAYWRIGHT ?? "true").toLowerCase() !== "false");
 
   async fetchHttp(url: string): Promise<{ status: number; html: string }> {
     const res = await fetch(url, {
@@ -207,7 +215,11 @@ export class ScrapeContext {
   }
 
   async render(url: string): Promise<string> {
-    if (!this.playwrightEnabled) throw new Error("headless browser unavailable here (serverless / ENABLE_PLAYWRIGHT=false)");
+    if (!this.playwrightEnabled) {
+      const html = await unblockFetch(url); // cloud unblocker before giving up
+      if (html && !isChallenge(html)) return html;
+      throw new Error(html === null ? "headless browser unavailable here (serverless / ENABLE_PLAYWRIGHT=false) and no SCRAPINGBEE_API_KEY / ZENROWS_API_KEY set" : "cloud unblocker returned a challenge page");
+    }
     if (this.browserFailed) throw new Error(this.browserFailed);
     if (!this.browser) {
       try {
@@ -596,7 +608,10 @@ export async function loadPage(ctx: ScrapeContext, url: string, mode: ScraperCon
   let shell = "";
   try {
     const { status, html } = await ctx.fetchHttp(url);
-    if (status < 400) {
+    if (status < 400 && isChallenge(html)) {
+      httpErr = "Cloudflare challenge";
+      blocked = true;
+    } else if (status < 400) {
       if (!isSpaShell(html)) return { html, method: "http" };
       // Tier 1b: hidden JSON / WP REST before paying for a headless render
       const synth = extractHiddenJson(html, url) || (await fetchWpJson(url));
@@ -614,7 +629,7 @@ export async function loadPage(ctx: ScrapeContext, url: string, mode: ScraperCon
   if (blocked || shell) {
     try {
       const html = await unblockFetch(url);
-      if (html && !isSpaShell(html)) return { html, method: "unblock" };
+      if (html && !isSpaShell(html) && !isChallenge(html)) return { html, method: "unblock" };
       if (html === null && mode !== "fallback") throw new Error(`${httpErr}; ${NEEDS_API_KEY}`);
     } catch (e) {
       if ((e as Error).message.includes("Needs API Key")) {

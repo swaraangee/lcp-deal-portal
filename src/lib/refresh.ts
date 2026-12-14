@@ -7,7 +7,7 @@ import { findWebsiteDuplicate, purgeJunkWebsiteDeals, purgeStaleWebsiteDeals, WE
 import { summarize } from "./parse";
 import { robotsAllows } from "./robots";
 import { fetchLinkedText, locationFromDocs } from "./extractors/location-deep";
-import { isNonDealListing, extractDetail, extractListingLinks, extractListings, listingFromDetailPage, loadPage, SCRAPERS, ScrapeContext, type ScrapedListing, type ScraperConfig } from "./scrapers";
+import { isNonDealListing, extractDetail, extractListingLinks, extractListings, listingFromDetailPage, loadPage, SCRAPERS, unblockerConfigured, ScrapeContext, type ScrapedListing, type ScraperConfig } from "./scrapers";
 import { domainOf, platformName } from "./sources";
 import { ensureConfig, loadMandate } from "./mandate";
 import type { SourceRunResult } from "./types";
@@ -147,7 +147,9 @@ async function collectListings(ctx: ScrapeContext, cfg: ScraperConfig, urls: str
  */
 function genericConfig(src: { name: string; url: string | null; type: string }): ScraperConfig | undefined {
   if (!src.url) return undefined;
-  return { key: "generic", firm: platformName(src.name), url: src.url, marketplace: src.type !== "Broker Firm", playwright: "fallback", maxDetails: 6 };
+  // BizBuySell / BizQuest (Cloudflare-protected): detail pages are /Business-Opportunity/<slug>/<id>/; cards carry Asking Price, Cash Flow, Revenue, EBITDA and "City, ST"
+  const bbs = /(^|\.)(bizbuysell|bizquest)\.com$/i.test(domainOf(src.url) ?? "") ? { linkPattern: /\/Business-Opportunity\/[^/]+\/\d+\/?/i } : {};
+  return { key: "generic", firm: platformName(src.name), url: src.url, marketplace: src.type !== "Broker Firm", playwright: "fallback", maxDetails: 6, ...bbs };
 }
 
 async function runSource(
@@ -164,7 +166,7 @@ async function runSource(
     return r;
   }
   if (urls.length > 1) r.url = `${urls[0]} (+${urls.length - 1} more pages)`;
-  if (cfg.playwright === "always" && !ctx.playwrightEnabled) {
+  if (cfg.playwright === "always" && !ctx.playwrightEnabled && !unblockerConfigured()) {
     r.error = "Needs a headless browser (JavaScript-rendered site) — skipped on serverless. Run `npm run refresh:local` from a laptop to include it.";
     return r;
   }
