@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { NEUTRAL_REASONS } from "@/lib/source-failure";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, CheckCircle2, ExternalLink, Loader2, Plus, Search, Trash2, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ExternalLink, Loader2, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import type { DirectoryRow } from "@/lib/source-directory";
 import { SOURCE_TIERS, SOURCE_TYPES } from "@/lib/sources";
 import { cx, fmtDateTime } from "@/lib/format";
@@ -143,12 +143,7 @@ export function SourceDirectory({ initial, lastRefreshed, feeds }: { initial: Di
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className={cx("text-[14px] font-medium", r.active ? "text-ink" : "text-ink-2")}>{r.name}</div>
-                  {r.url && (
-                    <a href={r.url} target="_blank" rel="noreferrer" className="mt-0.5 flex items-center gap-1 text-[12px] text-accent-deep">
-                      <span className="truncate">{r.url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}</span>
-                      <ExternalLink size={11} className="shrink-0" />
-                    </a>
-                  )}
+                  <UrlCell r={r} onRow={replace} compact />
                 </div>
                 <Switch on={r.active} busy={busy.has(r.id)} onChange={() => toggle(r)} label={r.name} />
               </div>
@@ -192,14 +187,7 @@ export function SourceDirectory({ initial, lastRefreshed, feeds }: { initial: Di
                     </div>
                   </td>
                   <td className="max-w-[230px] px-4 py-3.5 text-[12.5px]">
-                    {r.url ? (
-                      <a href={r.url} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1 text-accent-deep hover:underline">
-                        <span className="truncate">{r.url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}</span>
-                        <ExternalLink size={11} className="shrink-0" />
-                      </a>
-                    ) : (
-                      <span className="text-faint">—</span>
-                    )}
+                    <UrlCell r={r} onRow={replace} />
                   </td>
                   <td className="whitespace-nowrap px-4 py-3.5 text-[12.5px] text-ink-2">{r.type}</td>
                   <td className="px-4 py-3.5">
@@ -352,6 +340,70 @@ function AddSourceModal({ onClose, onCreated }: { onClose: () => void; onCreated
           </Button>
         </div>
       </form>
+    </div>
+  );
+}
+
+/** Website cell: link + ✎ edit → inline input (Enter saves, Esc cancels) → "Test Now". */
+function UrlCell({ r, onRow, compact }: { r: DirectoryRow; onRow: (r: DirectoryRow) => void; compact?: boolean }) {
+  const [editing, setEditing] = useState(false);
+  const [val, setVal] = useState(r.url ?? "");
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const short = (u: string) => u.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
+
+  const save = async () => {
+    if (val.trim() === (r.url ?? "")) return setEditing(false);
+    setSaving(true);
+    const res = await fetch(`/api/sources/${r.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: val }) });
+    setSaving(false);
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) return toast(body.error ?? "Couldn't save URL", { tone: "error" });
+    onRow(body);
+    setEditing(false);
+    setSaved(true);
+    toast("URL saved — stale warnings cleared", { tone: "success", ms: 2000 });
+  };
+  const test = async () => {
+    setTesting(true);
+    const res = await fetch(`/api/sources/${r.id}/test`, { method: "POST" });
+    setTesting(false);
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) return toast(body.error ?? "Test failed", { tone: "error" });
+    onRow(body.row);
+    setSaved(false);
+    toast(body.found > 0 ? `${r.name}: ${body.found} listings found` : `${r.name}: ${body.note}`, { tone: body.found > 0 ? "success" : "error", ms: 5000 });
+  };
+
+  if (editing)
+    return (
+      <div className="flex items-center gap-1">
+        <input
+          autoFocus value={val} onChange={(e) => setVal(e.target.value)} disabled={saving}
+          onKeyDown={(e) => { if (e.key === "Enter") void save(); if (e.key === "Escape") { setVal(r.url ?? ""); setEditing(false); } }}
+          className="min-w-0 flex-1 rounded border border-line bg-surface px-1.5 py-1 text-[12px] text-ink" aria-label="Website URL"
+        />
+        <button onClick={save} disabled={saving} className="rounded bg-accent-deep px-1.5 py-1 text-[11px] text-white">{saving ? "…" : "Save"}</button>
+        <button onClick={() => { setVal(r.url ?? ""); setEditing(false); }} className="rounded px-1.5 py-1 text-[11px] text-muted hover:text-ink">Cancel</button>
+      </div>
+    );
+  return (
+    <div className={cx("group/url flex max-w-full items-center gap-1.5", compact && "mt-0.5 text-[12px]")}>
+      {r.url ? (
+        <a href={r.url} target="_blank" rel="noreferrer" className="inline-flex min-w-0 items-center gap-1 text-accent-deep hover:underline">
+          <span className="truncate">{short(r.url)}</span>
+          <ExternalLink size={11} className="shrink-0" />
+        </a>
+      ) : (
+        <span className="text-faint">—</span>
+      )}
+      <button onClick={() => { setVal(r.url ?? ""); setEditing(true); }} title="Edit website URL" aria-label={`Edit URL for ${r.name}`} className="shrink-0 text-faint opacity-60 hover:text-ink hover:opacity-100 group-hover/url:opacity-100">
+        <Pencil size={11} />
+      </button>
+      {r.url && (saved || r.failureReason) && (
+        <button onClick={test} disabled={testing} className="shrink-0 rounded border border-line px-1.5 py-0.5 text-[10.5px] text-ink-2 hover:bg-line-2">{testing ? "Testing…" : saved ? "Test Now" : "Re-test"}</button>
+      )}
     </div>
   );
 }

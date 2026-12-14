@@ -6,8 +6,8 @@ import { toDirectoryRow } from "@/lib/source-directory";
 /** Active / Paused toggle (and type / tier / notes). */
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const b = (await req.json().catch(() => ({}))) as { active?: unknown; type?: unknown; tier?: unknown; notes?: unknown };
-  const data: { active?: boolean; type?: string; tier?: string; notes?: string | null } = {};
+  const b = (await req.json().catch(() => ({}))) as { active?: unknown; type?: unknown; tier?: unknown; notes?: unknown; url?: unknown };
+  const data: { active?: boolean; type?: string; tier?: string; notes?: string | null; url?: string; lastScrapeOk?: boolean | null; lastScrapeNote?: string | null; lastCheckedAt?: Date | null } = {};
   if ("active" in b) {
     if (typeof b.active !== "boolean") return NextResponse.json({ error: "active must be true or false" }, { status: 400 });
     data.active = b.active;
@@ -21,6 +21,18 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     data.tier = b.tier as string;
   }
   if ("notes" in b) data.notes = typeof b.notes === "string" ? b.notes.trim().slice(0, 1000) || null : null;
+  if ("url" in b) {
+    try {
+      const raw = String(b.url ?? "").trim();
+      const u = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+      if (!u.hostname.includes(".")) throw new Error();
+      data.url = u.toString();
+    } catch {
+      return NextResponse.json({ error: "Enter a valid website URL, e.g. https://www.example.com/listings" }, { status: 400 });
+    }
+    const cur = await prisma.source.findUnique({ where: { id }, select: { url: true } });
+    if (cur && cur.url !== data.url) { data.lastScrapeOk = null; data.lastScrapeNote = null; data.lastCheckedAt = null; } // clear stale failure badges
+  }
   if (!Object.keys(data).length) return NextResponse.json({ error: "Nothing to update" }, { status: 400 });
   const row = await prisma.source.update({ where: { id }, data, include: { _count: { select: { deals: true } } } }).catch(() => null);
   return row ? NextResponse.json(toDirectoryRow(row)) : NextResponse.json({ error: "Not found" }, { status: 404 });
