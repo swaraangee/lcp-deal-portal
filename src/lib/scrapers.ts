@@ -94,6 +94,103 @@ export interface ScrapedListing extends ParsedListing {
 
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 
+const BROWSER_HEADERS: Record<string, string> = {
+  "User-Agent": UA,
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+  "Accept-Language": "en-US,en;q=0.9",
+  "Accept-Encoding": "gzip, deflate, br",
+  "Upgrade-Insecure-Requests": "1",
+  "Sec-Fetch-Dest": "document",
+  "Sec-Fetch-Mode": "navigate",
+  "Sec-Fetch-Site": "none",
+  "Sec-Fetch-User": "?1",
+  "sec-ch-ua": '"Chromium";v="130", "Not_A Brand";v="24"',
+  "sec-ch-ua-mobile": "?0",
+  "sec-ch-ua-platform": '"macOS"',
+};
+
+export const NEEDS_API_KEY = "Needs API Key — set FIRECRAWL_API_KEY, SCRAPINGBEE_API_KEY or BROWSERLESS_TOKEN";
+
+/** Tier 1b: embedded JSON (__NEXT_DATA__, __INITIAL_STATE__, ld+json) → synthetic cards the generic extractor can read. */
+export function extractHiddenJson(html: string, pageUrl: string): string {
+  const blobs: unknown[] = [];
+  const tryParse = (t: string) => {
+    try { blobs.push(JSON.parse(t)); } catch { /* ignore */ }
+  };
+  for (const m of html.matchAll(/<script[^>]*(?:id=["']__NEXT_DATA__["']|type=["']application\/(?:ld\+)?json["'])[^>]*>([\s\S]*?)<\/script>/gi)) tryParse(m[1]);
+  for (const m of html.matchAll(/window\.__(?:INITIAL_STATE|PRELOADED_STATE|NUXT)__\s*=\s*(\{[\s\S]*?\})\s*;?\s*<\/script>/gi)) tryParse(m[1]);
+  const items: { title: string; url: string; desc: string }[] = [];
+  const seen = new Set<unknown>();
+  const walk = (n: unknown, depth: number) => {
+    if (!n || typeof n !== "object" || seen.has(n) || depth > 9 || items.length > 300) return;
+    seen.add(n);
+    if (Array.isArray(n)) return void n.forEach((x) => walk(x, depth + 1));
+    const o = n as Record<string, unknown>;
+    const title = [o.title, o.name, o.headline].find((v): v is string => typeof v === "string" && v.length > 5);
+    const link = [o.url, o.link, o.permalink, o.slug, o.href].find((v): v is string => typeof v === "string" && v.length > 1);
+    if (title && link) {
+      const desc = [o.description, o.excerpt, o.summary, o.content].find((v): v is string => typeof v === "string") ?? "";
+      try { items.push({ title, url: new URL(link, pageUrl).toString(), desc: desc.replace(/<[^>]+>/g, " ").slice(0, 600) }); } catch { /* bad url */ }
+    }
+    Object.values(o).forEach((v) => walk(v, depth + 1));
+  };
+  blobs.forEach((b) => walk(b, 0));
+  const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+  return items.map((i) => `<article><h3><a href="${esc(i.url)}">${esc(i.title)}</a></h3><p>${esc(i.desc)}</p></article>`).join("\n");
+}
+
+/** WordPress REST fallback: /wp-json/wp/v2/posts|pages|listing → synthetic cards. */
+export async function fetchWpJson(url: string): Promise<string> {
+  try {
+    const u = new URL(url);
+    for (const ep of ["listing", "listings", "business", "posts"]) {
+      const res = await fetch(`${u.origin}/wp-json/wp/v2/${ep}?per_page=50&_fields=link,title,excerpt`, { headers: BROWSER_HEADERS, signal: AbortSignal.timeout(8_000) });
+      if (!res.ok || !(res.headers.get("content-type") ?? "").includes("json")) continue;
+      const arr = (await res.json()) as { link?: string; title?: { rendered?: string }; excerpt?: { rendered?: string } }[];
+      const cards = arr.filter((a) => a.link && a.title?.rendered).map((a) => `<article><h3><a href="${a.link}">${a.title!.rendered}</a></h3><p>${a.excerpt?.rendered ?? ""}</p></article>`);
+      if (cards.length) return cards.join("\n");
+    }
+  } catch { /* not WordPress */ }
+  return "";
+}
+
+/** True when the page is an unrendered SPA shell: little visible text or no listing-ish nodes. */
+export function isSpaShell(html: string): boolean {
+  const $ = cheerio.load(html);
+  $("script,style,noscript,svg").remove();
+  return $("body").text().replace(/\s+/g, " ").trim().length < 300 || $("a[href]").length < 5;
+}
+
+export const unblockerConfigured = () => Boolean(process.env.FIRECRAWL_API_KEY || process.env.SCRAPINGBEE_API_KEY || process.env.BROWSERLESS_TOKEN);
+
+/** Tier 2: managed headless / unblock API, whichever key is configured. Returns null when none is. */
+export async function unblockFetch(url: string): Promise<string | null> {
+  const signal = AbortSignal.timeout(45_000);
+  if (process.env.FIRECRAWL_API_KEY) {
+    const r = await fetch("https://api.firecrawl.dev/v1/scrape", {
+      method: "POST", signal,
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.FIRECRAWL_API_KEY}` },
+      body: JSON.stringify({ url, formats: ["html", "markdown"] }),
+    });
+    if (!r.ok) throw new Error(`Firecrawl HTTP ${r.status}`);
+    const j = (await r.json()) as { data?: { html?: string } };
+    return j.data?.html ?? "";
+  }
+  if (process.env.SCRAPINGBEE_API_KEY) {
+    const r = await fetch(`https://app.scrapingbee.com/api/v1/?api_key=${encodeURIComponent(process.env.SCRAPINGBEE_API_KEY)}&url=${encodeURIComponent(url)}&render_js=true`, { signal });
+    if (!r.ok) throw new Error(`ScrapingBee HTTP ${r.status}`);
+    return r.text();
+  }
+  if (process.env.BROWSERLESS_TOKEN) {
+    const r = await fetch(`https://chrome.browserless.io/content?token=${encodeURIComponent(process.env.BROWSERLESS_TOKEN)}`, {
+      method: "POST", signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }),
+    });
+    if (!r.ok) throw new Error(`Browserless HTTP ${r.status}`);
+    return r.text();
+  }
+  return null;
+}
+
 export class ScrapeContext {
   private browser: Browser | null = null;
   private browserFailed: string | null = null;
@@ -102,7 +199,7 @@ export class ScrapeContext {
 
   async fetchHttp(url: string): Promise<{ status: number; html: string }> {
     const res = await fetch(url, {
-      headers: { "User-Agent": UA, Accept: "text/html,application/xhtml+xml", "Accept-Language": "en-US,en;q=0.9" },
+      headers: BROWSER_HEADERS,
       redirect: "follow",
       signal: AbortSignal.timeout(15_000),
     });
@@ -492,15 +589,38 @@ export function extractDetail(html: string, knownFirms: KnownFirm[]): { text: st
   return { text, parsed: parseListingText(text, { knownFirms }) };
 }
 
-export async function loadPage(ctx: ScrapeContext, url: string, mode: ScraperConfig["playwright"] = "never"): Promise<{ html: string; method: "http" | "playwright" }> {
+export async function loadPage(ctx: ScrapeContext, url: string, mode: ScraperConfig["playwright"] = "never"): Promise<{ html: string; method: "http" | "playwright" | "unblock" }> {
   if (mode === "always") return { html: await ctx.render(url), method: "playwright" };
   let httpErr: string | null = null;
+  let blocked = false;
+  let shell = "";
   try {
     const { status, html } = await ctx.fetchHttp(url);
-    if (status < 400) return { html, method: "http" };
-    httpErr = `HTTP ${status}`;
+    if (status < 400) {
+      if (!isSpaShell(html)) return { html, method: "http" };
+      // Tier 1b: hidden JSON / WP REST before paying for a headless render
+      const synth = extractHiddenJson(html, url) || (await fetchWpJson(url));
+      if (synth) return { html: html + "\n" + synth, method: "http" };
+      shell = html;
+      httpErr = "JS-rendered SPA shell";
+    } else {
+      httpErr = `HTTP ${status}`;
+      blocked = status === 403 || status === 429 || status === 503;
+    }
   } catch (e) {
     httpErr = (e as Error).message;
+  }
+  // Tier 2: managed headless / unblock API
+  if (blocked || shell) {
+    try {
+      const html = await unblockFetch(url);
+      if (html && !isSpaShell(html)) return { html, method: "unblock" };
+      if (html === null && mode !== "fallback") throw new Error(`${httpErr}; ${NEEDS_API_KEY}`);
+    } catch (e) {
+      if ((e as Error).message.includes("Needs API Key")) {
+        if (mode !== "fallback" || !ctx.playwrightEnabled) throw e;
+      } else httpErr = `${httpErr}; unblock failed: ${(e as Error).message}`;
+    }
   }
   if (mode === "fallback") {
     try {

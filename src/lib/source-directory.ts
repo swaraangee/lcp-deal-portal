@@ -25,7 +25,7 @@ export function toDirectoryRow(s: Source & { _count: { deals: number } }): Direc
   return {
     id: s.id, name: s.name, url: s.url, type: s.type, tier: s.tier, active: s.active, notes: s.notes,
     lastCheckedAt: (s.lastCheckedAt ?? s.lastScrapedAt)?.toISOString() ?? null,
-    lastScrapeOk: s.lastScrapeOk, lastScrapeNote: s.lastScrapeNote, failureReason: failureReason(s.lastScrapeOk, s.lastScrapeNote, s.isGated),
+    lastScrapeOk: s.lastScrapeOk, lastScrapeNote: s.lastScrapeNote, failureReason: failureReason(s.lastScrapeOk, s.lastScrapeNote, s.isGated, s.url),
     tuned: Boolean(s.scraperKey), isGated: s.isGated,
     userAdded: !s.scraperKey && !s.inCsv && !s.inPdf,
     dealCount: s._count.deals,

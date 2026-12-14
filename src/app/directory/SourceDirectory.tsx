@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { NEUTRAL_REASONS } from "@/lib/source-failure";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, CheckCircle2, ExternalLink, Loader2, Plus, Search, Trash2, X } from "lucide-react";
 import type { DirectoryRow } from "@/lib/source-directory";
@@ -18,6 +19,7 @@ export function SourceDirectory({ initial, lastRefreshed, feeds }: { initial: Di
   const [types, setTypes] = useState<string[]>([]);
   const [tiers, setTiers] = useState<string[]>([]);
   const [adding, setAdding] = useState(false);
+  const [auditing, setAuditing] = useState(false);
   const [busy, setBusy] = useState<Set<string>>(new Set());
 
   const counts = useMemo(() => ({ active: rows.filter((r) => r.active).length, paused: rows.filter((r) => !r.active).length }), [rows]);
@@ -56,6 +58,18 @@ export function SourceDirectory({ initial, lastRefreshed, feeds }: { initial: Di
     router.refresh(); // sidebar "N Active" badge
   };
 
+  const audit = async () => {
+    setAuditing(true);
+    const res = await fetch("/api/sources/audit", { method: "POST" });
+    setAuditing(false);
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) return toast(body.error ?? "Audit failed", { tone: "error" });
+    setRows(body.rows);
+    const m = body.summary;
+    toast(`Audited ${m.tested}: ${m.ok} OK · ${m.emailOnly} email-only · ${m.noPublic} no public listings · ${m.needsKey} need API key${m.skipped ? ` · ${m.skipped} left (run again)` : ""}`, { tone: "success", ms: 6000 });
+    router.refresh();
+  };
+
   const remove = async (r: DirectoryRow) => {
     if (!confirm(`Remove "${r.name}" from the directory? Deals already found keep their data.`)) return;
     const res = await fetch(`/api/sources/${r.id}`, { method: "DELETE" });
@@ -77,9 +91,12 @@ export function SourceDirectory({ initial, lastRefreshed, feeds }: { initial: Di
           </span>
         }
         right={
-          <Button variant="primary" onClick={() => setAdding(true)}>
-            <Plus size={14} /> Add Website / Broker Firm
-          </Button>
+          <div className="flex gap-2">
+            <Button onClick={audit} disabled={auditing}>{auditing ? "Auditing…" : "Test & Re-audit All Sources"}</Button>
+            <Button variant="primary" onClick={() => setAdding(true)}>
+              <Plus size={14} /> Add Website / Broker Firm
+            </Button>
+          </div>
         }
       />
 
@@ -139,7 +156,7 @@ export function SourceDirectory({ initial, lastRefreshed, feeds }: { initial: Di
                 <TierBadge tier={r.tier} />
                 <span>{r.type}</span>
                 <span className="num">· {r.lastCheckedAt ? `checked ${fmtDateTime(r.lastCheckedAt)}` : "not checked yet"}</span>
-                {r.failureReason && <span className="font-medium text-warn">· {r.failureReason}</span>}
+                {r.failureReason && <span className={cx("font-medium", NEUTRAL_REASONS.includes(r.failureReason) ? "text-muted" : "text-warn")}>· {r.failureReason}</span>}
                 {r.userAdded && (
                   <button onClick={() => remove(r)} className="ml-auto text-faint hover:text-neg" aria-label={`Remove ${r.name}`}>
                     <Trash2 size={13} />
@@ -194,7 +211,7 @@ export function SourceDirectory({ initial, lastRefreshed, feeds }: { initial: Di
                         {r.lastScrapeOk ? <CheckCircle2 size={13} className="mt-px shrink-0 text-pos" /> : <AlertTriangle size={13} className="mt-px shrink-0 text-warn" />}
                         <div>
                           <div className="num whitespace-nowrap text-ink-2">{fmtDateTime(r.lastCheckedAt)}</div>
-                          {r.failureReason && <div className="mt-0.5 text-[11.5px] font-medium text-warn">{r.failureReason}</div>}
+                          {r.failureReason && <div className={cx("mt-0.5 text-[11.5px] font-medium", NEUTRAL_REASONS.includes(r.failureReason) ? "text-muted" : "text-warn")}>{r.failureReason}</div>}
                           {r.lastScrapeNote && <div className="mt-0.5 line-clamp-1 max-w-[190px] text-[11px] text-faint">{r.lastScrapeNote}</div>}
                         </div>
                       </div>

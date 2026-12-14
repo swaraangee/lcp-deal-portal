@@ -100,7 +100,7 @@ async function collectListings(ctx: ScrapeContext, cfg: ScraperConfig, urls: str
     }
     try {
       const { html, method } = await loadPage(ctx, url, cfg.playwright);
-      if (r.method !== "playwright") r.method = method;
+      if (r.method !== "playwright") r.method = method === "unblock" ? "playwright" : method;
       let listings: ScrapedListing[] = [];
       if (cfg.followLinks) {
         for (const link of extractListingLinks(html, url, cfg.followLinks).slice(0, 12)) {
