@@ -20,6 +20,7 @@ export function SourceDirectory({ initial, lastRefreshed, feeds }: { initial: Di
   const [tiers, setTiers] = useState<string[]>([]);
   const [adding, setAdding] = useState(false);
   const [auditing, setAuditing] = useState(false);
+  const [progress, setProgress] = useState("");
   const [busy, setBusy] = useState<Set<string>>(new Set());
 
   const counts = useMemo(() => ({ active: rows.filter((r) => r.active).length, paused: rows.filter((r) => !r.active).length }), [rows]);
@@ -60,14 +61,27 @@ export function SourceDirectory({ initial, lastRefreshed, feeds }: { initial: Di
 
   const audit = async () => {
     setAuditing(true);
-    const res = await fetch("/api/sources/audit", { method: "POST" });
-    setAuditing(false);
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) return toast(body.error ?? "Audit failed", { tone: "error" });
-    setRows(body.rows);
-    const m = body.summary;
-    toast(`Audited ${m.tested}: ${m.ok} OK · ${m.emailOnly} email-only · ${m.noPublic} no public listings · ${m.needsKey} need API key${m.skipped ? ` · ${m.skipped} left (run again)` : ""}`, { tone: "success", ms: 6000 });
-    router.refresh();
+    const tot = { tested: 0, ok: 0, emailOnly: 0, noPublic: 0, needsKey: 0, failed: 0 };
+    let offset = 0;
+    try {
+      for (;;) {
+        const res = await fetch(`/api/sources/audit?offset=${offset}&limit=6`, { method: "POST" }).catch(() => null);
+        const body = res ? await res.json().catch(() => null) : null;
+        if (!res?.ok || !body) { toast(`Audit stopped at ${offset} — network/server error`, { tone: "error" }); break; }
+        for (const k of Object.keys(tot) as (keyof typeof tot)[]) tot[k] += body.summary[k] ?? 0;
+        setRows(body.rows);
+        setProgress(`Auditing ${Math.min(body.nextOffset, body.total)} / ${body.total}…`);
+        if (body.done) {
+          toast(`Audited ${tot.tested}: ${tot.ok} OK · ${tot.emailOnly} email-only · ${tot.noPublic} no public listings · ${tot.needsKey} need unblocker key · ${tot.failed} failed`, { tone: "success", ms: 7000 });
+          break;
+        }
+        offset = body.nextOffset;
+      }
+    } finally {
+      setAuditing(false);
+      setProgress("");
+      router.refresh();
+    }
   };
 
   const remove = async (r: DirectoryRow) => {
@@ -92,7 +106,7 @@ export function SourceDirectory({ initial, lastRefreshed, feeds }: { initial: Di
         }
         right={
           <div className="flex gap-2">
-            <Button onClick={audit} disabled={auditing}>{auditing ? "Auditing…" : "Test & Re-audit All Sources"}</Button>
+            <Button onClick={audit} disabled={auditing}>{auditing ? progress || "Auditing…" : "Test & Re-audit All Sources"}</Button>
             <Button variant="primary" onClick={() => setAdding(true)}>
               <Plus size={14} /> Add Website / Broker Firm
             </Button>
