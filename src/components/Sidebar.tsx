@@ -3,12 +3,13 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { BriefcaseBusiness, Globe, KeyRound, LogOut, Mail, Menu, PanelLeftClose, PanelLeftOpen, ScrollText, Target, UsersRound, X } from "lucide-react";
+import { BriefcaseBusiness, Globe, Sparkles, KeyRound, LogOut, Mail, Menu, PanelLeftClose, PanelLeftOpen, ScrollText, Target, UsersRound, X } from "lucide-react";
 import { cx } from "@/lib/format";
 import { ThemeToggle } from "./Theme";
 
 const NAV = [
   { href: "/", label: "Deal Pipeline", icon: BriefcaseBusiness },
+  { href: "/fresh", label: "Fresh Dealflow", icon: Sparkles, badge: "fresh" as const },
   { href: "/email", label: "Email Dealflow", icon: Mail, badge: "email" as const },
   { href: "/directory", label: "Source Directory", icon: Globe, badge: "sources" as const },
   { href: "/mandate", label: "Mandate & Keywords", icon: Target },
@@ -22,12 +23,22 @@ const NAV = [
  * scans, so the badge updates in place instead of a full router.refresh() re-running the server layout + page queries.
  */
 export const EMAIL_BADGE_EVENT = "lcp:email-badge";
+/** Same for the Fresh Dealflow badge (detail = unreviewed deals from the last 48 h). */
+export const FRESH_BADGE_EVENT = "lcp:fresh-badge";
 
 /**
  * Desktop: collapsible sidebar — the collapse / expand button sits at the top beside the logo; collapsed, it becomes a
  * 68px icon rail with hover tooltips. State persisted in localStorage. Mobile (< 768px): top bar + slide-over menu.
  */
-export function Sidebar({ user, activeSources, newEmailDeals: serverEmailDeals }: { user: string; activeSources: number | null; newEmailDeals: number | null }) {
+export function Sidebar({ user, activeSources, newEmailDeals: serverEmailDeals, freshDeals: serverFresh }: { user: string; activeSources: number | null; newEmailDeals: number | null; freshDeals: number | null }) {
+  const [liveFresh, setLiveFresh] = useState<number | null>(null);
+  useEffect(() => setLiveFresh(null), [serverFresh]);
+  useEffect(() => {
+    const on = (e: Event) => setLiveFresh((e as CustomEvent<number>).detail);
+    window.addEventListener(FRESH_BADGE_EVENT, on);
+    return () => window.removeEventListener(FRESH_BADGE_EVENT, on);
+  }, []);
+  const freshDeals = liveFresh ?? serverFresh;
   const path = usePathname();
   const [liveEmailDeals, setLiveEmailDeals] = useState<number | null>(null);
   useEffect(() => setLiveEmailDeals(null), [serverEmailDeals]); // a fresh server value wins
@@ -117,7 +128,7 @@ export function Sidebar({ user, activeSources, newEmailDeals: serverEmailDeals }
                 <X size={18} />
               </button>
             </div>
-            <NavLinks path={path} collapsed={false} large activeSources={activeSources} newEmailDeals={newEmailDeals} />
+            <NavLinks path={path} collapsed={false} large activeSources={activeSources} newEmailDeals={newEmailDeals} freshDeals={freshDeals} />
             <SignOut user={user} collapsed={false} />
           </aside>
         </div>
@@ -154,7 +165,7 @@ export function Sidebar({ user, activeSources, newEmailDeals: serverEmailDeals }
           </RailTip>
         </div>
 
-        <NavLinks path={path} collapsed={collapsed} activeSources={activeSources} newEmailDeals={newEmailDeals} />
+        <NavLinks path={path} collapsed={collapsed} activeSources={activeSources} newEmailDeals={newEmailDeals} freshDeals={freshDeals} />
 
         {collapsed && (
           <div className="flex justify-center pb-2">
@@ -169,12 +180,12 @@ export function Sidebar({ user, activeSources, newEmailDeals: serverEmailDeals }
   );
 }
 
-function NavLinks({ path, collapsed, large, activeSources, newEmailDeals }: { path: string; collapsed: boolean; large?: boolean; activeSources: number | null; newEmailDeals: number | null }) {
+function NavLinks({ path, collapsed, large, activeSources, newEmailDeals, freshDeals }: { path: string; collapsed: boolean; large?: boolean; activeSources: number | null; newEmailDeals: number | null; freshDeals: number | null }) {
   return (
     <nav className={cx("flex-1 space-y-0.5", collapsed ? "px-2.5 py-3" : "p-2.5")}>
       {NAV.map(({ href, label, icon: Icon, ...rest }) => {
         const kind = "badge" in rest ? rest.badge : null;
-        const badge = kind === "sources" ? activeSources : kind === "email" && newEmailDeals ? newEmailDeals : null;
+        const badge = kind === "sources" ? activeSources : kind === "email" && newEmailDeals ? newEmailDeals : kind === "fresh" && freshDeals ? freshDeals : null;
         const active = href === "/" ? path === "/" : path.startsWith(href);
         return (
           <Link
@@ -197,14 +208,14 @@ function NavLinks({ path, collapsed, large, activeSources, newEmailDeals }: { pa
             {collapsed ? (
               <Tip>
                 {label}
-                {badge != null && <span className="num ml-1.5 text-faint">· {badge} {kind === "email" ? "new" : "active"}</span>}
+                {badge != null && <span className="num ml-1.5 text-faint">· {badge} {kind === "sources" ? "active" : "new"}</span>}
               </Tip>
             ) : (
               <span className="fade-in flex-1 truncate">{label}</span>
             )}
             {badge != null && !collapsed && (
-              kind === "email" ? (
-                <span className="num shrink-0 rounded-full bg-accent px-1.5 py-px text-[10.5px] font-semibold leading-4 text-on-accent" title="New Strong / Partial Fit deal emails">
+              kind !== "sources" ? (
+                <span className="num shrink-0 rounded-full bg-accent px-1.5 py-px text-[10.5px] font-semibold leading-4 text-on-accent" title={kind === "fresh" ? "Unreviewed deals added in the last 48 hours" : "New Strong / Partial Fit deal emails"}>
                   {badge > 99 ? "99+" : badge} new
                 </span>
               ) : (

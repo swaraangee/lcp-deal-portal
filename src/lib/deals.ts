@@ -152,7 +152,7 @@ const SCORED_FIELDS = ["revenue", "ebitda", "cashFlow", "askingPrice", "sector",
 function activityFor(current: Deal, patch: DealInput, author: string): Prisma.DealActivityCreateManyInput[] {
   const out: Prisma.DealActivityCreateManyInput[] = [];
   const add = (kind: string, body: string) => out.push({ dealId: current.id, author, kind, body });
-  if (patch.status !== undefined && patch.status !== current.status) add("status", `Status: ${current.status} → ${patch.status}${patch.status === "Passed" && patch.passReason ? ` (${patch.passReason})` : ""}`);
+  if (patch.status !== undefined && patch.status !== current.status) add("status", `Status: ${current.status} → ${patch.status}${patch.passReason ? ` (${patch.passReason})` : ""}`);
   else if (patch.passReason !== undefined && patch.passReason !== current.passReason && patch.passReason) add("status", `Pass reason: ${patch.passReason}`);
   if (patch.movedToCimTracker !== undefined && patch.movedToCimTracker !== current.movedToCimTracker)
     add("cim", patch.movedToCimTracker ? "Marked as moved to CIM Tracker" : "Unmarked — back in the active pipeline");
@@ -165,7 +165,8 @@ export async function updateDeal(id: string, patch: DealInput, author = "Team me
   const next: DealInput = { ...current, ...patch };
   if (patch.state !== undefined) next.state = normalizeState(patch.state) ?? patch.state;
   if (patch.listingUrl !== undefined) next.listingUrl = normalizeUrl(patch.listingUrl);
-  if (patch.status && patch.status !== "Passed") next.passReason = null;
+  // a status change clears the pass reason unless one is sent with it (Fresh Dealflow "Pass / Archive")
+  if (patch.status && patch.status !== "Passed" && !patch.passReason) next.passReason = null;
 
   const data: Prisma.DealUpdateInput = { ...patch, state: next.state, listingUrl: next.listingUrl, passReason: next.passReason };
   delete (data as Record<string, unknown>).drive;
@@ -236,6 +237,15 @@ export function toDTO(d: DealWithRels): DealDTO {
 /** Active pipeline (legacy "Moved to CIM Tracker" ticks stay hidden), newest first — slim columns only. */
 export function listActiveDeals() {
   return prisma.deal.findMany({ where: { movedToCimTracker: false }, select: dealSelect, orderBy: { dateAdded: "desc" } });
+}
+
+/** Fresh Dealflow: unreviewed ("New") deals added in the last `hours`. */
+export const FRESH_HOURS = 48;
+export const freshSince = (hours = FRESH_HOURS) => new Date(Date.now() - hours * 3_600_000);
+export const freshDealCount = () =>
+  prisma.deal.count({ where: { status: "New", movedToCimTracker: false, dateAdded: { gte: freshSince() } } }).catch(() => null);
+export function listFreshDeals(days = 7) {
+  return prisma.deal.findMany({ where: { status: "New", movedToCimTracker: false, dateAdded: { gte: freshSince(days * 24) } }, select: dealSelect, orderBy: { dateAdded: "desc" } });
 }
 
 export async function getDealDTO(id: string) {

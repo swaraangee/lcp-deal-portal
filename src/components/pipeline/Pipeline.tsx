@@ -69,6 +69,8 @@ export function Pipeline(props: {
   const dq = useDeferredValue(q);
   const [renderLimit, setRenderLimit] = useState(RENDER_STEP);
   const [date, setDate] = useState<DateRange>("all");
+  /** Quick pill: Today's Run / Last 48h / All Backlog (stacks with the date filter) */
+  const [recency, setRecency] = useState<"run" | "48h" | "all">("all");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [firms, setFirms] = useState<string[]>([]);
@@ -155,11 +157,15 @@ export function Pipeline(props: {
       if (from) lo = new Date(`${from}T00:00:00`).getTime();
       if (to) hi = new Date(`${to}T23:59:59`).getTime();
     }
+    // Today's Run = since the latest auto-run started today (else since midnight)
+    const auto = props.lastAutoRun ? new Date(props.lastAutoRun.startedAt).getTime() : 0;
+    if (recency === "run") lo = Math.max(lo, auto >= sod ? auto - 60_000 : sod);
+    if (recency === "48h") lo = Math.max(lo, now.getTime() - 48 * 3_600_000);
     return deals.filter((d) => {
       const t = new Date(d.dateAdded).getTime();
       return t >= lo && t <= hi;
     });
-  }, [deals, date, from, to]);
+  }, [deals, date, from, to, recency, props.lastAutoRun]);
 
   const filtered = useMemo(() => {
     const needle = dq.trim().toLowerCase();
@@ -239,9 +245,9 @@ export function Pipeline(props: {
   const searchExtras = exclude.length + include.length + (ebMin != null || ebMax != null ? 1 : 0) + (geoStates.length ? 1 : 0);
   const criteriaCount = [tEbitda, tMargin, t60, tRadius, tOutside, tStates].filter(Boolean).length;
   const secondaryCount = (date !== "all" ? 1 : 0) + firms.length + sectors.length + srcSel.length + statuses.length + listingSel.length + criteriaCount + (fitView !== "priority" ? 1 : 0) + (hideSpoken ? 0 : 1) + searchExtras;
-  const anyFilter = q || secondaryCount > 0;
+  const anyFilter = q || secondaryCount > 0 || recency !== "all";
   const clearAll = () => {
-    setQ(""); setDate("all"); setFrom(""); setTo(""); setFirms([]); setSectors([]); setSrcSel([]); setStatuses([]);
+    setQ(""); setDate("all"); setRecency("all"); setFrom(""); setTo(""); setFirms([]); setSectors([]); setSrcSel([]); setStatuses([]);
     setTEbitda(false); setTMargin(false); setT60(false); setTRadius(false); setTOutside(false); setTStates(false); setHideSpoken(true); setListingSel([]); setFitView("priority"); setExclude([]); setInclude([]); setEbMin(null); setEbMax(null); setGeoStates([]);
   };
 
@@ -394,6 +400,15 @@ export function Pipeline(props: {
               </button>
             )}
           </div>
+          <Segmented<"run" | "48h" | "all">
+            value={recency}
+            onChange={setRecency}
+            options={[
+              ["run", "Today's Run"],
+              ["48h", "Last 48h"],
+              ["all", "All Backlog"],
+            ]}
+          />
           <SectorModeFilter options={excludeOpts} include={include} exclude={exclude} setInclude={setInclude} setExclude={setExclude} />
           <div className="ml-auto flex shrink-0 items-center gap-2">
             {anyFilter ? (

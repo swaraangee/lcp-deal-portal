@@ -7,6 +7,7 @@ import { RevealCurtain, revealScript } from "@/components/Reveal";
 import { currentUser } from "@/lib/session";
 import { activeSourceCount } from "@/lib/mandate";
 import { newRelevantCount } from "@/lib/email-deals";
+import { freshDealCount } from "@/lib/deals";
 import "./globals.css";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
@@ -18,7 +19,7 @@ export const metadata: Metadata = {
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const [user, activeSources, newEmailDeals] = await Promise.all([currentUser(), activeSourceCount(), newRelevantCount()]);
+  const [user, activeSources, newEmailDeals, freshDeals] = await Promise.all([currentUser(), activeSourceCount(), newRelevantCount(), freshDealCount()]);
   return (
     <html lang="en" className={`${inter.variable} ${newsreader.variable}`} suppressHydrationWarning>
       <head>
@@ -29,7 +30,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       </head>
       <body className="bg-alabaster font-sans text-[13px] leading-5 text-ink">
         <div className="flex min-h-screen flex-col md:flex-row">
-          <Sidebar user={user} activeSources={activeSources} newEmailDeals={newEmailDeals} />
+          <Sidebar user={user} activeSources={activeSources} newEmailDeals={newEmailDeals} freshDeals={freshDeals} />
           <main className="min-w-0 flex-1">{children}</main>
         </div>
         <Toaster />
