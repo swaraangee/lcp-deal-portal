@@ -81,22 +81,23 @@ const sessionOk = async () => authMode() === "open-dev" || Boolean(await session
  * returns the refresh log id; the UI drives /api/refresh/step from there.
  */
 export async function handleDailyRefresh(req: Request): Promise<Response> {
-  const cron = isCronAuth(req);
-  if (!cron) {
-    if (req.method === "GET") return NextResponse.json({ error: process.env.CRON_SECRET ? "Unauthorized" : "CRON_SECRET not configured" }, { status: process.env.CRON_SECRET ? 401 : 503 });
-    if (!(await sessionOk())) return NextResponse.json({ error: "Sign in required" }, { status: 401 });
-  }
+  // With CRON_SECRET set, Vercel Cron sends the bearer token and only that is trusted. Without one, the
+  // x-vercel-cron header is accepted on Vercel deployments (anyone can send it, so set CRON_SECRET in production).
+  const vercelHeader = !process.env.CRON_SECRET && Boolean(process.env.VERCEL) && req.headers.get("x-vercel-cron") != null;
+  const cron = isCronAuth(req) || vercelHeader;
+  // manual UI trigger: any signed-in teammate
+  if (!cron && !(await sessionOk())) return NextResponse.json({ error: "Unauthorized — cron token or sign-in required" }, { status: 401 });
   const url = new URL(req.url);
   const phase = url.searchParams.get("phase") === "web" ? "web" : "email";
   const hop = Number(url.searchParams.get("hop") ?? 0);
   const trigger: DailyRunSummary["trigger"] = url.searchParams.get("t") === "manual" || !cron ? "manual" : "cron";
   const secret = process.env.CRON_SECRET;
   const chain = (params: Record<string, string>) => {
-    if (!secret) return false;
+    if (!secret && !vercelHeader) return false;
     const next = new URL(url);
     next.search = new URLSearchParams({ ...params, t: trigger }).toString();
     after(async () => {
-      await fetch(next, { headers: { authorization: `Bearer ${secret}` } }).catch(() => undefined);
+      await fetch(next, { headers: secret ? { authorization: `Bearer ${secret}` } : { "x-vercel-cron": "1" } }).catch(() => undefined);
     });
     return true;
   };
