@@ -244,8 +244,9 @@ export const FRESH_HOURS = 48;
 export const freshSince = (hours = FRESH_HOURS) => new Date(Date.now() - hours * 3_600_000);
 export const freshDealCount = () =>
   prisma.deal.count({ where: { status: "New", movedToCimTracker: false, dateAdded: { gte: freshSince() } } }).catch(() => null);
-export function listFreshDeals(days = 7) {
-  return prisma.deal.findMany({ where: { status: "New", movedToCimTracker: false, dateAdded: { gte: freshSince(days * 24) } }, select: dealSelect, orderBy: { dateAdded: "desc" } });
+/** Unreviewed deals; `days` limits to recent ones (omit for the whole unreviewed backlog). */
+export function listFreshDeals(days?: number) {
+  return prisma.deal.findMany({ where: { status: "New", movedToCimTracker: false, ...(days ? { dateAdded: { gte: freshSince(days * 24) } } : {}) }, select: dealSelect, orderBy: { dateAdded: "desc" } });
 }
 
 export async function getDealDTO(id: string) {

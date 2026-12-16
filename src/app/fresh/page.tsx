@@ -1,4 +1,6 @@
 import { listFreshDeals, toDTO } from "@/lib/deals";
+import { prisma } from "@/lib/db";
+import { platformName } from "@/lib/sources";
 import { loadMandate } from "@/lib/mandate";
 import { newRelevantCount } from "@/lib/email-deals";
 import { getLastAutoRun } from "@/lib/daily-refresh";
@@ -9,6 +11,12 @@ export const dynamic = "force-dynamic";
 /** Morning triage: unreviewed deals from the last 7 days, newest run first. Deal Pipeline stays the master list. */
 export default async function FreshPage() {
   await loadMandate();
-  const [deals, emailWaiting, lastAuto] = await Promise.all([listFreshDeals(7), newRelevantCount(), getLastAutoRun().catch(() => null)]);
-  return <FreshDealflow initial={deals.map(toDTO)} emailWaiting={emailWaiting} lastAutoRun={lastAuto ? { startedAt: lastAuto.startedAt, status: lastAuto.status } : null} />;
+  const [deals, emailWaiting, lastAuto, sources] = await Promise.all([
+    listFreshDeals(),
+    newRelevantCount(),
+    getLastAutoRun().catch(() => null),
+    prisma.source.findMany({ select: { id: true, name: true, url: true } }),
+  ]);
+  const sourceInfo = Object.fromEntries(sources.map((s) => [s.id, { name: platformName(s.name), url: s.url }]));
+  return <FreshDealflow initial={deals.map(toDTO)} sources={sourceInfo} emailWaiting={emailWaiting} lastAutoRun={lastAuto ? { startedAt: lastAuto.startedAt, status: lastAuto.status } : null} />;
 }
