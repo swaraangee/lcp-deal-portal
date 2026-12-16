@@ -5,29 +5,16 @@
  * and email promotion never matches website rows (see promoteEmailDeal).
  */
 import type { Prisma } from "@prisma/client";
-import { isNonDealListing } from "./scrapers";
+import { isNonDealListing, SCRAPERS } from "./scrapers";
 import { prisma } from "./db";
 import { dedupeKey } from "./deals";
+import { isShallowDealUrl, isTracking } from "./deal-url";
 
 export const WEBSITE_ORIGIN = "scrape";
 export const WEBSITE_RETENTION_DAYS = 30;
 /** PurgedListing tombstones (retention purges and deals added to the CIM Tracker) expire after this long. */
 export const TOMBSTONE_DAYS = 180;
 const DAY_MS = 86_400_000;
-
-/** Query params that only track the click, never identify the listing. */
-const TRACKING_PARAMS = new Set([
-  "gclid", "gclsrc", "dclid", "gbraid", "wbraid", "fbclid", "msclkid", "yclid", "twclid", "ttclid", "li_fat_id", "igshid",
-  "mc_cid", "mc_eid", "_ga", "_gl", "_hsenc", "_hsmi", "__hssc", "__hstc", "__hsfp", "hsctatracking", "mkt_tok", "oly_anon_id", "oly_enc_id",
-  "vero_id", "vero_conv", "s_kwcid", "ef_id", "trk", "trkcampaign", "ref", "ref_src", "ref_url", "referrer", "referer", "source", "src", "via",
-  "campaign", "cmpid", "cid", "sessionid", "sid", "phpsessid", "jsessionid", "aspsessionid", "spm", "share", "shared", "si", "_bta_tid", "_bta_c",
-]);
-const TRACKING_PREFIXES = ["utm_", "pk_", "mtm_", "matomo_", "hsa_", "_hs", "itm_", "stm_"];
-
-const isTracking = (k: string) => {
-  const key = k.toLowerCase();
-  return TRACKING_PARAMS.has(key) || TRACKING_PREFIXES.some((p) => key.startsWith(p));
-};
 
 /**
  * Canonical listing URL: lower-case host without "www.", https, tracking params removed, the remaining params
@@ -188,4 +175,32 @@ export async function purgeJunkWebsiteDeals(): Promise<number> {
     deleted += del.count;
   }
   return deleted;
+}
+
+const SHALLOW_NOTE = "Listing link points to a homepage or directory page, not this listing — find the exact listing URL.";
+
+/**
+ * Website Deals whose link is a root domain or the source's directory page: untouched rows are deleted (no
+ * tombstone, so the next scan can re-import the listing under its real link); worked rows are flagged once.
+ */
+export async function purgeShallowLinkDeals(): Promise<{ deleted: number; flagged: number }> {
+  const rows = await prisma.deal.findMany({
+    where: { origin: WEBSITE_ORIGIN },
+    select: { id: true, listingUrl: true, source: { select: { url: true, scraperKey: true } } },
+  });
+  const ids = rows
+    .filter((d) => {
+      const cfg = d.source?.scraperKey ? SCRAPERS[d.source.scraperKey] : undefined;
+      return !d.listingUrl || isShallowDealUrl(d.listingUrl, d.source?.url, cfg?.url, ...(cfg?.urls ?? []));
+    })
+    .map((d) => d.id);
+  let deleted = 0;
+  let flagged = 0;
+  for (let i = 0; i < ids.length; i += 500) {
+    const chunk = ids.slice(i, i + 500);
+    deleted += (await prisma.deal.deleteMany({ where: { id: { in: chunk }, ...untouched } })).count;
+    const kept = await prisma.deal.findMany({ where: { id: { in: chunk }, activity: { none: { body: SHALLOW_NOTE } } }, select: { id: true } });
+    if (kept.length) flagged += (await prisma.dealActivity.createMany({ data: kept.map((d) => ({ dealId: d.id, author: "system", kind: "system", body: SHALLOW_NOTE })) })).count;
+  }
+  return { deleted, flagged };
 }

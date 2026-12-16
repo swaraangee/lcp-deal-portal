@@ -2,7 +2,7 @@
 import { prisma } from "./db";
 import { NON_CORE_REGION, activeTaxonomy, classifySector, detectListingStatus, scoreDeal } from "./criteria";
 import { loadMandate } from "./mandate";
-import { purgeJunkWebsiteDeals } from "./website-deals";
+import { purgeJunkWebsiteDeals, purgeShallowLinkDeals } from "./website-deals";
 
 export interface RescoreResult {
   total: number;
@@ -69,15 +69,17 @@ export async function rescoreAll(opts: { dryRun?: boolean } = {}): Promise<Resco
 
 export interface CleanupResult extends RescoreResult {
   deleted: number;
+  flagged: number;
 }
 
 /** One-time / on-demand: delete junk, buyer-mandate and non-US website deals nobody has worked, then re-classify + re-score everything left. */
 export async function cleanAndRescore(): Promise<CleanupResult> {
   await loadMandate();
-  const deleted = await purgeJunkWebsiteDeals();
+  const junk = await purgeJunkWebsiteDeals();
+  const shallow = await purgeShallowLinkDeals();
   const { samples: _s, ...r } = await rescoreAll();
   void _s;
-  return { ...r, deleted };
+  return { ...r, deleted: junk + shallow.deleted, flagged: shallow.flagged };
 }
 
 const CLEANUP_KEY = "cleanup.v2";

@@ -7,6 +7,7 @@ import * as cheerio from "cheerio/slim";
 import type { AnyNode, Element } from "domhandler";
 import type { Browser } from "playwright";
 import { deglue, parseListingText, type KnownFirm, type ParsedListing } from "./parse";
+import { isValidDealDetailUrl, resolveDealUrl } from "./deal-url";
 import { STATE_CODES, STATE_NAME_LIST } from "./criteria";
 
 export interface ScraperConfig {
@@ -208,13 +209,13 @@ export class ScrapeContext {
   unblockMs = 45_000;
   playwrightEnabled = (process.env.ENABLE_PLAYWRIGHT ?? "").toLowerCase() === "true" || (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME && (process.env.ENABLE_PLAYWRIGHT ?? "true").toLowerCase() !== "false");
 
-  async fetchHttp(url: string): Promise<{ status: number; html: string }> {
+  async fetchHttp(url: string): Promise<{ status: number; html: string; url: string }> {
     const res = await fetch(url, {
       headers: BROWSER_HEADERS,
       redirect: "follow",
       signal: AbortSignal.timeout(this.timeoutMs),
     });
-    return { status: res.status, html: await res.text() };
+    return { status: res.status, html: await res.text(), url: res.url || url };
   }
 
   async render(url: string): Promise<string> {
@@ -372,20 +373,10 @@ function pickUrl($: cheerio.CheerioAPI, card: Element, base: string, pattern?: R
     .map((a) => $(a).attr("href") ?? "")
     .concat(card.tagName === "a" ? [card.attribs.href ?? ""] : [])
     .filter((h) => h && !h.startsWith("#") && !/^(mailto|tel|javascript):/i.test(h));
-  const abs = hrefs
-    .map((h) => {
-      try {
-        return new URL(h, base).toString();
-      } catch {
-        return null;
-      }
-    })
-    .filter((x): x is string => Boolean(x));
+  const abs = hrefs.map((h) => resolveDealUrl(h, base)).filter((x): x is string => x !== null && isValidDealDetailUrl(x, base));
   if (pattern) return abs.find((h) => pattern.test(h)) ?? null;
   return abs.find((h) => !/(listingPrice|sde\?|sales\?|\/location\/|\/industry\/|\/type\/|facebook|linkedin|twitter|instagram)/i.test(h)) ?? null;
 }
-
-const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
 
 /**
  * Fallback for broken / nested markup: walk the DOM in document order and cut the text stream at
@@ -404,13 +395,8 @@ function segmentByLinks($: cheerio.CheerioAPI, base: string, pattern: RegExp): {
     if (node.type !== "tag") return;
     const el = node as Element;
     if (el.tagName === "a" && el.attribs.href) {
-      let abs: string | null = null;
-      try {
-        abs = new URL(el.attribs.href, base).toString();
-      } catch {
-        /* ignore */
-      }
-      if (abs && pattern.test(abs)) {
+      const abs = resolveDealUrl(el.attribs.href, base);
+      if (abs && pattern.test(abs) && isValidDealDetailUrl(abs, base)) {
         const t = $(el).text().replace(/\s+/g, " ").trim();
         if (!index.has(abs)) {
           index.set(abs, segs.length);
@@ -561,11 +547,13 @@ export function extractListings(html: string, pageUrl: string, cfg: ScraperConfi
     }
     const labeledFin = parsed.revenue != null || parsed.ebitda != null || parsed.cashFlow != null;
     // a lone price with no detail link is usually a marketing tile, not a listing
-    if (!labeledFin && (parsed.askingPrice == null || !r.url)) continue;
-    const listingUrl = r.url ?? `${pageUrl.replace(/#.*$/, "")}#lcp-${slug(title)}`;
+    if (!labeledFin && parsed.askingPrice == null) continue;
+    // no deep link to this listing → drop the card rather than link to the index page
+    if (!r.url) continue;
+    const listingUrl = r.url;
     if (seen.has(listingUrl)) continue;
     seen.add(listingUrl);
-    out.push({ ...parsed, title, listingUrl, rawText: r.text.slice(0, 4000), syntheticUrl: !r.url || /\.pdf$/i.test(r.url) });
+    out.push({ ...parsed, title, listingUrl, rawText: r.text.slice(0, 4000), syntheticUrl: /\.pdf$/i.test(r.url) });
   }
   return out;
 }
@@ -576,9 +564,8 @@ export function extractListingLinks(html: string, pageUrl: string, pattern: RegE
   const urls = new Set<string>();
   $("a[href]").each((_, a) => {
     try {
-      const abs = new URL($(a).attr("href")!, pageUrl);
-      abs.hash = "";
-      if (pattern.test(abs.toString())) urls.add(abs.toString());
+      const abs = resolveDealUrl($(a).attr("href")!, pageUrl);
+      if (abs && pattern.test(abs) && isValidDealDetailUrl(abs, pageUrl)) urls.add(abs);
     } catch {
       /* ignore */
     }
@@ -598,27 +585,104 @@ export function listingFromDetailPage(html: string, url: string, knownFirms: Kno
 export function extractDetail(html: string, knownFirms: KnownFirm[]): { text: string; parsed: ParsedListing } {
   const $ = cheerio.load(html);
   $("script,style,noscript,svg,select,option,nav,footer,header,aside,form,[role=navigation]").remove();
+  // other listings' numbers must not leak into this one
+  $("div,section,ul").filter("[class*=related],[class*=similar],[id*=related],[id*=similar]").remove();
   const root = $("main,article,.entry-content,#content,.content").first();
   const el = (root.length ? root : $("body")).get(0);
-  const text = el ? blockText($, el).slice(0, 20_000) : "";
+  const full = el ? blockText($, el) : "";
+  const text = full.split(/\n(?:related|similar|other|more) (?:listings|businesses|opportunities|deals)\b/i)[0].slice(0, 20_000);
   return { text, parsed: parseListingText(text, { knownFirms }) };
 }
 
-export async function loadPage(ctx: ScrapeContext, url: string, mode: ScraperConfig["playwright"] = "never"): Promise<{ html: string; method: "http" | "playwright" | "unblock" }> {
+/** schema.org node types that describe the listing itself (Organization / LocalBusiness are usually the broker). */
+const LISTING_TYPES = /^(product|offer|realestatelisting|itempage|listing)$/i;
+
+function listingJsonLd($: cheerio.CheerioAPI) {
+  const out: { name?: string; description?: string; price?: number; city?: string; state?: string; zip?: string; address?: string } = {};
+  const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+  const walk = (n: unknown, depth: number) => {
+    if (!n || typeof n !== "object" || depth > 6) return;
+    if (Array.isArray(n)) return n.forEach((x) => walk(x, depth + 1));
+    const o = n as Record<string, unknown>;
+    if ([o["@type"]].flat().some((t) => typeof t === "string" && LISTING_TYPES.test(t))) {
+      out.name ??= str(o.name);
+      out.description ??= str(o.description);
+      const offer = [o.offers ?? o].flat()[0] as Record<string, unknown> | undefined;
+      const price = Number(String(offer?.price ?? "").replace(/[$,]/g, ""));
+      if (price > 1) out.price ??= price;
+      const a = (o.address ?? (offer?.availableAtOrFrom as Record<string, unknown> | undefined)?.address) as Record<string, unknown> | undefined;
+      if (a && typeof a === "object") {
+        out.city ??= str(a.addressLocality);
+        out.state ??= str(a.addressRegion);
+        out.zip ??= str(a.postalCode);
+        out.address ??= str(a.streetAddress);
+      }
+    }
+    Object.values(o).forEach((v) => walk(v, depth + 1));
+  };
+  $('script[type="application/ld+json"]').each((_, el) => {
+    try {
+      walk(JSON.parse($(el).text()), 0);
+    } catch {
+      /* invalid JSON-LD */
+    }
+  });
+  return out;
+}
+
+export interface DetailPage {
+  /** Canonical link, else the final (redirected) URL. Null when that is a homepage / directory page. */
+  url: string | null;
+  text: string;
+  title: string | null;
+  description: string | null;
+  parsed: ParsedListing;
+}
+
+export function parseDetailPage(html: string, finalUrl: string, sourceUrl: string, knownFirms: KnownFirm[]): DetailPage {
+  const $ = cheerio.load(html);
+  const ld = listingJsonLd($);
+  const meta = (sel: string) => $(sel).attr("content")?.trim() || null;
+  const host = (u: string) => new URL(u).hostname.replace(/^www\./, "");
+  const final = resolveDealUrl(finalUrl);
+  const href = $('link[rel="canonical"]').attr("href");
+  const canonical = href ? resolveDealUrl(href, finalUrl) : null;
+  // many sites point canonical at the homepage — only trust a deep link on the same host
+  const url =
+    final && canonical && host(canonical) === host(final) && isValidDealDetailUrl(canonical, sourceUrl)
+      ? canonical
+      : final && isValidDealDetailUrl(final, sourceUrl) ? final : null;
+  const firms = new Set(knownFirms.map((f) => f.name.trim().toLowerCase()));
+  const title =
+    [ld.name, $("h1").first().text(), meta('meta[property="og:title"]')?.split(/\s[|–]\s/)[0]]
+      .map((t) => cleanTitle((t ?? "").replace(/\s+/g, " ").trim()))
+      .find((t) => t.length >= 8 && !firms.has(t.toLowerCase()) && !JUNK_TITLE.test(t) && !NON_DEAL_TITLE.test(t) && !looksLikeLocation(t)) ?? null;
+  const { text, parsed } = extractDetail(html, knownFirms);
+  if (ld.price) parsed.askingPrice = ld.price;
+  const state = ld.state?.toUpperCase();
+  if (state && STATE_CODES.has(state)) {
+    Object.assign(parsed, { state, city: ld.city ?? null, zip: ld.zip ?? null, address: ld.address ?? null, locationText: [ld.city, state].filter(Boolean).join(", ") });
+  }
+  const description = (ld.description ?? meta('meta[property="og:description"]') ?? meta('meta[name="description"]'))?.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() || null;
+  return { url, text, title, description, parsed };
+}
+
+export async function loadPage(ctx: ScrapeContext, url: string, mode: ScraperConfig["playwright"] = "never", detail = false): Promise<{ html: string; method: "http" | "playwright" | "unblock"; url?: string }> {
   if (mode === "always") return { html: await ctx.render(url), method: "playwright" };
   let httpErr: string | null = null;
   let blocked = false;
   let shell = "";
   try {
-    const { status, html } = await ctx.fetchHttp(url);
+    const { status, html, url: finalUrl } = await ctx.fetchHttp(url);
     if (status < 400 && isChallenge(html)) {
       httpErr = "Cloudflare challenge";
       blocked = true;
     } else if (status < 400) {
-      if (!isSpaShell(html)) return { html, method: "http" };
+      if (!isSpaShell(html)) return { html, method: "http", url: finalUrl };
       // Tier 1b: hidden JSON / WP REST before paying for a headless render
-      const synth = extractHiddenJson(html, url) || (await fetchWpJson(url));
+      const synth = detail ? "" : extractHiddenJson(html, url) || (await fetchWpJson(url));
       if (synth) return { html: html + "\n" + synth, method: "http" };
+      if (detail && /<h1[\s>]|application\/ld\+json/i.test(html)) return { html, method: "http", url: finalUrl };
       shell = html;
       httpErr = "JS-rendered SPA shell";
     } else {

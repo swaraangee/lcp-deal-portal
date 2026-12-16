@@ -7,7 +7,8 @@ import { findWebsiteDuplicate, purgeJunkWebsiteDeals, purgeStaleWebsiteDeals, WE
 import { summarize } from "./parse";
 import { robotsAllows } from "./robots";
 import { fetchLinkedText, locationFromDocs } from "./extractors/location-deep";
-import { isNonDealListing, extractDetail, extractListingLinks, extractListings, listingFromDetailPage, loadPage, SCRAPERS, unblockerConfigured, ScrapeContext, type ScrapedListing, type ScraperConfig } from "./scrapers";
+import { isNonDealListing, parseDetailPage, extractListingLinks, extractListings, listingFromDetailPage, loadPage, SCRAPERS, unblockerConfigured, ScrapeContext, type ScrapedListing, type ScraperConfig } from "./scrapers";
+import { isValidDealDetailUrl } from "./deal-url";
 import { domainOf, platformName } from "./sources";
 import { ensureConfig, loadMandate } from "./mandate";
 import type { SourceRunResult } from "./types";
@@ -172,9 +173,11 @@ async function runSource(
   }
   try {
     // Global Buyer-Mandate / Non-Deal rejection filter: buy-side searches, date labels and phone numbers are never saved
-    const listings = (await collectListings(ctx, cfg, urls, knownFirms, r)).filter((l) => !isNonDealListing(l));
+    const listings = (await collectListings(ctx, cfg, urls, knownFirms, r)).filter((l) => !isNonDealListing(l) && isValidDealDetailUrl(l.listingUrl, src.url));
     r.listingsFound = listings.length;
-    let detailBudget = cfg.maxDetails ?? 12;
+    const detailCap = cfg.maxDetails ?? 12;
+    let detailBudget = detailCap;
+    let deferred = 0;
     for (const l of listings) {
       if (Date.now() > hardDeadline) {
         // Out of time on this serverless invocation: re-queue; saved listings are skipped as duplicates next step.
@@ -187,20 +190,29 @@ async function runSource(
         r.duplicates++;
         continue;
       }
-      const skipEnrich = clearlyOutOfMandate(l);
       let merged: ScrapedListing = l;
-      if (!l.syntheticUrl && detailBudget > 0 && !skipEnrich && (await robotsAllows(l.listingUrl))) {
-        detailBudget--;
-        merged = await enrichFromDetail(ctx, l, knownFirms);
-        if (await findWebsiteDuplicate(src.id, identity, { ...merged, brokerFirm: cfg.marketplace ? merged.brokerFirm : cfg.firm })) {
-          r.duplicates++;
+      if (!l.syntheticUrl && detailCap > 0) {
+        // over the cap: leave it unsaved so a later run imports it with full detail-page fields
+        if (detailBudget <= 0) {
+          deferred++;
           continue;
         }
+        if (await robotsAllows(l.listingUrl)) {
+          detailBudget--;
+          const enriched = await enrichFromDetail(ctx, cfg, l, src.url ?? urls[0], knownFirms, hardDeadline);
+          if (!enriched || isNonDealListing(enriched)) continue; // redirects to a directory page, or not a deal
+          merged = enriched;
+          if (await findWebsiteDuplicate(src.id, identity, { ...merged, brokerFirm: cfg.marketplace ? merged.brokerFirm : cfg.firm })) {
+            r.duplicates++;
+            continue;
+          }
+        }
       }
+      const skipEnrich = clearlyOutOfMandate(merged);
       // Undisclosed after the card + detail page: try linked PDFs / the listing page itself before giving up
       if (!merged.state && !merged.locationText && !skipEnrich) {
         const links = [...new Set(`${merged.rawText}\n${merged.listingUrl}`.match(/https?:\/\/[^\s<>")\]]+\.pdf\b[^\s<>")\]]*/gi) ?? [])].slice(0, 1);
-        if (!links.length && !merged.syntheticUrl && !(detailBudget < (cfg.maxDetails ?? 12))) links.push(merged.listingUrl);
+        if (!links.length && !merged.syntheticUrl && !(detailBudget < detailCap)) links.push(merged.listingUrl);
         for (const url of links) {
           if (!(await robotsAllows(url))) continue;
           const found = locationFromDocs([await fetchLinkedText(url)]);
@@ -259,6 +271,7 @@ async function runSource(
       if (r.newTitles!.length < LIMITS.newTitlesPerSource) r.newTitles!.push(merged.title.slice(0, 160));
     }
     r.ok = true;
+    if (deferred && !r.error) r.error = `${deferred} more new listings will be imported on the next run (detail-page cap).`;
     if (!listings.length && !r.error) r.error = "Page loaded but no listing cards with financials were found (layout may have changed or listings are gated).";
   } catch (e) {
     r.error = (e as Error).message.slice(0, 400);
@@ -343,23 +356,38 @@ export async function runStep(logId: string, budgetMs = STEP_BUDGET_MS): Promise
   return snapshot(logId);
 }
 
-async function enrichFromDetail(ctx: ScrapeContext, l: ScrapedListing, knownFirms: KnownFirms): Promise<ScrapedListing> {
+const DETAIL_TIMEOUT_MS = 15_000;
+
+/** Stage 2: the listing's own page is authoritative; card values fill gaps. Null = the link is not a listing page. */
+async function enrichFromDetail(ctx: ScrapeContext, cfg: ScraperConfig, l: ScrapedListing, sourceUrl: string, knownFirms: KnownFirms, hardDeadline: number): Promise<ScrapedListing | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const { status, html } = await ctx.fetchHttp(l.listingUrl);
-    if (status >= 400) return l;
-    const { text, parsed: d } = extractDetail(html, knownFirms);
+    const page = await Promise.race([
+      loadPage(ctx, l.listingUrl, cfg.playwright === "always" ? "always" : "never", true),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("detail page timeout")), Math.max(5_000, Math.min(DETAIL_TIMEOUT_MS, hardDeadline - Date.now())));
+      }),
+    ]);
+    const detail = parseDetailPage(page.html, page.url ?? l.listingUrl, sourceUrl, knownFirms);
+    if (!detail.url) return null;
+    const { text, parsed: d } = detail;
+    const title = detail.title ?? l.title;
     const pick = <T,>(a: T | null, b: T | null) => (a ?? b) as T | null;
+    // location fields travel together so a card city is never paired with a detail-page state
+    const place = d.state || d.locationText ? d : l;
     return {
       ...l,
-      revenue: pick(l.revenue, d.revenue),
-      ebitda: pick(l.ebitda, d.ebitda),
-      cashFlow: pick(l.cashFlow, d.cashFlow),
-      askingPrice: pick(l.askingPrice, d.askingPrice),
-      address: pick(l.address, d.address),
-      city: pick(l.city, d.city),
-      state: pick(l.state, d.state),
-      zip: pick(l.zip, d.zip),
-      locationText: pick(l.locationText, d.locationText),
+      title,
+      listingUrl: detail.url,
+      revenue: pick(d.revenue, l.revenue),
+      ebitda: pick(d.ebitda, l.ebitda),
+      cashFlow: pick(d.cashFlow, l.cashFlow),
+      askingPrice: pick(d.askingPrice, l.askingPrice),
+      address: place.address,
+      city: place.city,
+      state: place.state,
+      zip: place.zip,
+      locationText: place.locationText,
       brokerFirm: pick(l.brokerFirm, d.brokerFirm),
       contactName: pick(l.contactName, d.contactName),
       workPhone: pick(l.workPhone, d.workPhone),
@@ -368,17 +396,15 @@ async function enrichFromDetail(ctx: ScrapeContext, l: ScrapedListing, knownFirm
       // classify from the card + the top of the detail page only (sidebars list unrelated listings)
       ...(() => {
         if (l.sector) return { sector: l.sector, subVertical: l.subVertical, sectorWeight: l.sectorWeight };
-        const c = classifySector(`${l.rawText}\n${text.slice(0, 2000)}`, l.title);
+        const c = classifySector(`${l.rawText}\n${text.slice(0, 2000)}`, title);
         return { sector: c.sector, subVertical: c.subVertical, sectorWeight: c.weight };
       })(),
-      // summarize only the top of the detail page — sidebars carry blog posts and other listings
-      summary: (() => {
-        const top = summarize(text.slice(0, 3000), l.title);
-        return top && top.length > (l.summary?.length ?? 0) ? top : l.summary;
-      })(),
+      summary: detail.description?.slice(0, 600) || summarize(text.slice(0, 3000), title) || l.summary,
       rawText: `${l.rawText}\n---\n${text}`.slice(0, 8000),
     };
   } catch {
-    return l;
+    return l; // unreachable right now: keep the card data and its deep link
+  } finally {
+    clearTimeout(timer);
   }
 }
