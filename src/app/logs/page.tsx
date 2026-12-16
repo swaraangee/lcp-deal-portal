@@ -2,6 +2,8 @@ import { prisma } from "@/lib/db";
 import { PageHeader, Chip } from "@/components/ui";
 import { cx, fmtDateTime } from "@/lib/format";
 import type { SourceRunResult } from "@/lib/types";
+import { DAILY_SCHEDULE_LABEL, dailyRunsFor, getLastAutoRun } from "@/lib/daily-refresh";
+import { RunDailyButton } from "./RunDailyButton";
 
 export const dynamic = "force-dynamic";
 
@@ -12,12 +14,27 @@ function duration(a: Date, b: Date | null) {
 }
 
 export default async function LogsPage() {
-  const [logs, meta] = await Promise.all([prisma.refreshLog.findMany({ orderBy: { startedAt: "desc" }, take: 50 }), prisma.appMeta.findUnique({ where: { key: "lastRefreshed" } })]);
+  const [logs, meta, lastAuto] = await Promise.all([prisma.refreshLog.findMany({ orderBy: { startedAt: "desc" }, take: 50 }), prisma.appMeta.findUnique({ where: { key: "lastRefreshed" } }), getLastAutoRun()]);
+  const daily = await dailyRunsFor(logs.map((l) => l.id));
   return (
     <div>
       <PageHeader
         title="Refresh Logs"
-        subtitle={<span className="num">Every &quot;Refresh Deal Feed&quot; run, per-source results, and dedupe counts · Last refreshed {meta ? fmtDateTime(meta.value) : "never"}</span>}
+        subtitle={
+          <span className="num">
+            Every refresh run, per-source results, and dedupe counts · Last refreshed {meta ? fmtDateTime(meta.value) : "never"}
+            <br />
+            Next Scheduled Refresh: <b className="font-medium text-ink-2">{DAILY_SCHEDULE_LABEL}</b> (email + all active sources) · Last Auto-Run:{" "}
+            {lastAuto ? (
+              <b className={cx("font-medium", lastAuto.status === "success" ? "text-pos" : lastAuto.status === "running" ? "text-ink-2" : lastAuto.status === "partial" ? "text-ink-2" : "text-neg")}>
+                {fmtDateTime(lastAuto.startedAt)} · {lastAuto.trigger === "cron" ? "scheduled" : "manual"} · {lastAuto.status}
+              </b>
+            ) : (
+              <b className="font-medium text-ink-2">not yet run</b>
+            )}
+          </span>
+        }
+        right={<RunDailyButton />}
       />
       <div className="space-y-3 px-4 py-5 md:px-8">
         {logs.length === 0 && (
@@ -28,6 +45,7 @@ export default async function LogsPage() {
         )}
         {logs.map((l) => {
           const details: SourceRunResult[] = l.details ? JSON.parse(l.details) : [];
+          const d = daily.get(l.id);
           return (
             <details key={l.id} className="group rounded-lg border border-line bg-surface" open={l === logs[0]}>
               <summary className="flex cursor-pointer list-none items-center gap-4 px-4 py-3">
@@ -36,6 +54,11 @@ export default async function LogsPage() {
                 <span className="num text-[12px] text-muted">
                   {l.sourcesSucceeded}/{l.sourcesAttempted} sources · {l.listingsFound} listings · <b className="font-medium text-ink">{l.newDeals} new</b> · {l.duplicates} duplicates · {duration(l.startedAt, l.finishedAt)}
                 </span>
+                {d && (
+                  <span className={cx("num text-[12px]", d.emailError ? "text-neg" : "text-muted")} title={d.emailError ?? undefined}>
+                    <Chip tone="gold">{d.trigger === "cron" ? "8 AM auto-run" : "daily · manual"}</Chip> {d.emailError ? `Email sync failed: ${d.emailError.slice(0, 80)}` : `${d.emailsImported} emails imported · ${d.emailDeals} email deals`} · {details.filter((x) => !x.ok).length} source errors
+                  </span>
+                )}
                 <span className="ml-auto text-[11px] text-faint group-open:hidden">Show sources ▾</span>
               </summary>
               <div className="scroll-thin overflow-x-auto border-t border-line">

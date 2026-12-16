@@ -86,7 +86,7 @@ export function MandateManager({ initial, badges }: { initial: RuleDTO[]; badges
     if (!res.ok) return toast(body.error ?? "Re-score failed", { tone: "error" });
     setResult(body as RescoreResult);
     setDirty(false);
-    toast(`${body.deleted ?? 0} junk deals removed · ${body.total} re-scored · ${body.changed} updated`, { tone: "success" });
+    toast(`${body.deleted ?? 0} junk deals removed · ${body.outliersNulled ?? 0} impossible figures cleared · ${body.flagged ?? 0} flagged · ${body.total} re-scored · ${body.changed} updated`, { tone: "success" });
     router.refresh();
   };
 

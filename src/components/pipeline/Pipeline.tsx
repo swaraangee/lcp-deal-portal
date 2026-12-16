@@ -47,6 +47,7 @@ export function Pipeline(props: {
   sources: SourceLite[];
   contacts: ContactLite[];
   lastRefreshed: string | null;
+  lastAutoRun?: { startedAt: string; status: string } | null;
   initialQuery: string;
   initialImportSource: string | null;
   initialOpenId: string | null;
@@ -341,6 +342,14 @@ export function Pipeline(props: {
             <span className="hidden sm:inline"> · </span>
             <br className="sm:hidden" />
             Last refreshed <span className="font-medium text-ink-2">{lastRefreshed ? fmtDateTime(lastRefreshed) : "never — click Refresh Deal Feed"}</span>
+            <span className="hidden sm:inline"> · </span>
+            <br className="sm:hidden" />
+            Next auto-refresh <span className="font-medium text-ink-2">daily 8:00 AM EST</span>
+            {props.lastAutoRun && (
+              <>
+                {" "}· Last auto-run <span className="font-medium text-ink-2">{fmtDateTime(props.lastAutoRun.startedAt)} ({props.lastAutoRun.status})</span>
+              </>
+            )}
           </span>
         }
         right={

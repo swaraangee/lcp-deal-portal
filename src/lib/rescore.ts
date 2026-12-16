@@ -3,6 +3,7 @@ import { prisma } from "./db";
 import { NON_CORE_REGION, activeTaxonomy, classifySector, detectListingStatus, scoreDeal } from "./criteria";
 import { loadMandate } from "./mandate";
 import { purgeJunkWebsiteDeals, purgeShallowLinkDeals } from "./website-deals";
+import { MAX_PLAUSIBLE_FINANCIAL } from "./parse";
 
 export interface RescoreResult {
   total: number;
@@ -70,6 +71,8 @@ export async function rescoreAll(opts: { dryRun?: boolean } = {}): Promise<Resco
 export interface CleanupResult extends RescoreResult {
   deleted: number;
   flagged: number;
+  /** Financial fields nulled because they were > $2B (misread phone / ZIP+4) */
+  outliersNulled: number;
 }
 
 /** One-time / on-demand: delete junk, buyer-mandate and non-US website deals nobody has worked, then re-classify + re-score everything left. */
@@ -77,9 +80,21 @@ export async function cleanAndRescore(): Promise<CleanupResult> {
   await loadMandate();
   const junk = await purgeJunkWebsiteDeals();
   const shallow = await purgeShallowLinkDeals();
+  const outliersNulled = await nullFinancialOutliers();
   const { samples: _s, ...r } = await rescoreAll();
   void _s;
-  return { ...r, deleted: junk + shallow.deleted, flagged: shallow.flagged };
+  return { ...r, deleted: junk + shallow.deleted, flagged: shallow.flagged, outliersNulled };
+}
+
+/** Nulls corrupted (> $2B) financial figures on pipeline deals and Email Dealflow rows. */
+async function nullFinancialOutliers(): Promise<number> {
+  let n = 0;
+  for (const field of ["revenue", "ebitda", "cashFlow", "askingPrice"] as const) {
+    const where = { OR: [{ [field]: { gt: MAX_PLAUSIBLE_FINANCIAL } }, { [field]: { lt: -MAX_PLAUSIBLE_FINANCIAL } }] };
+    n += (await prisma.deal.updateMany({ where, data: { [field]: null } })).count;
+    n += (await prisma.emailDeal.updateMany({ where, data: { [field]: null } })).count;
+  }
+  return n;
 }
 
 const CLEANUP_KEY = "cleanup.v2";

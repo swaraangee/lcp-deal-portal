@@ -6,6 +6,9 @@ import { tierFromFitTier, typeFromCategory } from "./sources";
 const SOURCES_V2_FLAG = "sources.directory.v2";
 const MANDATE_FLAG = "mandate.seeded.v1";
 const MANDATE_V2_FLAG = "mandate.seeded.v3";
+const MANDATE_V4_FLAG = "mandate.seeded.v4";
+/** Sectors added in v4 — their seed rules are inserted into existing tables once. */
+const V4_SECTORS = ["Manufacturing & Industrial", "IT & Managed Services"];
 let ensured = false;
 
 /**
@@ -30,6 +33,16 @@ export async function ensureConfig(): Promise<void> {
     const fresh = seedRules().filter((r) => !seen.has(k(r))).map((r) => ({ ...r, position: pos++, createdBy: "system (2026 B2B pillars)" }));
     if (fresh.length) await prisma.mandateRule.createMany({ data: fresh });
   });
+  const a4 = await once(MANDATE_V4_FLAG, async () => {
+    const have = await prisma.mandateRule.findMany({ select: { category: true, value: true, parent: true, position: true } });
+    const k = (r: { category: string; value: string; parent: string | null }) => `${r.category}|${r.value.trim().toLowerCase()}|${(r.parent ?? "").trim().toLowerCase()}`;
+    const seen = new Set(have.map(k));
+    let pos = have.reduce((m, r) => Math.max(m, r.position), 0) + 1;
+    const fresh = seedRules()
+      .filter((r) => V4_SECTORS.includes(r.category === "Sector" ? r.value : r.parent ?? "") && !seen.has(k(r)))
+      .map((r) => ({ ...r, position: pos++, createdBy: "system (2026 industrial + IT keywords)" }));
+    if (fresh.length) await prisma.mandateRule.createMany({ data: fresh });
+  });
   const b = await once(SOURCES_V2_FLAG, async () => {
     const sources = await prisma.source.findMany({ select: { id: true, category: true, fitTier: true, scraperKey: true, lastScrapedAt: true } });
     await prisma.$transaction(
@@ -41,7 +54,7 @@ export async function ensureConfig(): Promise<void> {
       ),
     );
   });
-  ensured = a && a2 && b; // retried on the next call if another instance was still mid-setup
+  ensured = a && a2 && a4 && b; // retried on the next call if another instance was still mid-setup
 }
 
 /** Runs fn once per database: the AppMeta row doubles as a lock, so concurrent cold starts can't both run it. */

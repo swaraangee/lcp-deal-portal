@@ -14,7 +14,7 @@ export async function POST(req: Request) {
   return NextResponse.json({ ...snap, resumed, trigger }, { status: 202 });
 }
 
-/** GET with `Authorization: Bearer $CRON_SECRET` = the daily cron refresh (7:05 AM EST); otherwise the progress snapshot. */
+/** GET with `Authorization: Bearer $CRON_SECRET` = the daily cron refresh (legacy — the scheduled run is /api/cron/daily-refresh); otherwise the progress snapshot. */
 export async function GET(req: Request) {
   if (req.headers.get("authorization")) return runCronRefresh(req);
   const id = new URL(req.url).searchParams.get("id");

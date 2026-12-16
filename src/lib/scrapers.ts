@@ -440,8 +440,17 @@ const NON_CORE_INTL = /\b(canada|europe|ireland|united kingdom|u\.?k\.?|england|
 export const NON_DEAL_TITLE = /^\s*date created\s*:|^\s*\d[\d\s().+-]{7,}\s*$|^\s*(client\s+seeking|seeking\s+(acquisitions?|to acquire)|buyers?\s+(looking|seeking)|buyer\s+looking\s+for|looking\s+to\s+acquire|wanted\s*:|acquisition\s+criteria|invest\s+in\b|.{0,80}\b(realty\s+corporation|transaction\s+advisory)\b|acquirer\s+seeking|complementary\b.{0,60}\b(contractor|company|business|firm)s?\b)/i;
 export const isNonDealTitle = (t?: string | null) => Boolean(t) && NON_DEAL_TITLE.test(t!);
 /** Title-level junk, a "$1" placeholder asking price (minority / consumer pitch), or a non-US location — never a US acquisition target. */
+/** Broker slogan copy ("National Reach, Local Expertise", "Your Trusted Partner in Selling"). */
+const MARKETING_WORDS = /\b(reach|expertise|expert|trusted|trust|partner(ship)?|results?|excellence|integrity|experience[ds]?|proven|success(ful)?|guarantee[ds]?|maximi[sz]e|value|local|national(ly)?|nationwide|global|confidential(ity)?|professional(ism)?|dedicated|commitment|solutions for|selling your|sell your|buy or sell|why (choose|us)|we (help|sell|buy|are)|your (business|future|legacy|partner|goals)|our (team|clients|process|approach)|serving|since \d{4}|award|leading|premier|top[- ]rated|personali[sz]ed|tailored|strategic|growth|exit planning|valuation)\b/gi;
+const BUSINESS_NOUN = /\b(compan(y|ies)|business|firm|contractor|contracting|services?|agency|manufactur\w*|machin\w*|shop|clinic|practice|distribut\w*|provider|store|route|franchise|operator|wholesale|supplier|fabricat\w*|welding|plant|facility|lab(oratory)?|carrier|trucking|logistics|staffing|hvac|plumbing|electrical|roofing|landscap\w*|cleaning|janitorial|care|health|medical|dental|pharmacy|restaurant|bar|cafe|salon|school|academy|center|centre|warehouse|construction|installer|repair|maintenance|transport\w*|msp|software|saas|printing|packaging|rental|marina|farm|hotel|motel|winery|brewery|bakery)\b/i;
+export function isMarketingTagline(title?: string | null): boolean {
+  const t = (title ?? "").trim();
+  if (!t || t.split(/\s+/).length > 10 || /\$\s?\d|\d{3,}/.test(t) || BUSINESS_NOUN.test(t)) return false;
+  return (t.match(MARKETING_WORDS) ?? []).length >= 2 || (/,/.test(t) && (t.match(MARKETING_WORDS) ?? []).length >= 1 && t.split(/\s+/).length <= 6);
+}
+
 export function isNonDealListing(l: { title?: string | null; askingPrice?: number | null; locationText?: string | null; state?: string | null }): boolean {
-  if (isNonDealTitle(l.title) || /^\s*seeking\b/i.test(l.title ?? "")) return true;
+  if (isNonDealTitle(l.title) || /^\s*seeking\b/i.test(l.title ?? "") || isMarketingTagline(l.title)) return true;
   if (l.askingPrice != null && l.askingPrice > 0 && l.askingPrice <= 1) return true;
   if (!l.state && (NON_CORE_INTL.test(l.locationText ?? "") || NON_CORE_INTL.test((l.title ?? "").slice(0, 40)))) return true;
   return false;

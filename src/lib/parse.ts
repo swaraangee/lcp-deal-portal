@@ -457,9 +457,18 @@ export function extractTitle(text: string): string | null {
   return raw.replace(/^(?:(?:fw|fwd|re)\s*:\s*)+/i, "").replace(/^(new listing|new opportunity|teaser|deal alert)\s*[:\-–]\s*/i, "").trim().slice(0, 140) || null;
 }
 
+/** Above this a Main Street / lower-middle-market figure is a misread phone number or ZIP+4, not dollars. */
+export const MAX_PLAUSIBLE_FINANCIAL = 2_000_000_000;
+type Fin = { revenue?: number | null; ebitda?: number | null; cashFlow?: number | null; askingPrice?: number | null };
+const capOne = (v: number | null | undefined) => (v != null && Math.abs(v) > MAX_PLAUSIBLE_FINANCIAL ? null : v);
+/** Nulls any corrupted (> $2B) revenue / EBITDA / cash flow / asking price. */
+export function capFinancials<T extends Fin>(f: T): T {
+  return { ...f, revenue: capOne(f.revenue), ebitda: capOne(f.ebitda), cashFlow: capOne(f.cashFlow), askingPrice: capOne(f.askingPrice) };
+}
+
 export function parseListingText(text: string, opts: { knownFirms?: KnownFirm[]; title?: string | null } = {}): ParsedListing {
   const clean = text.replace(/\r/g, "").replace(/\u00a0/g, " ");
-  const fin = extractFinancials(clean);
+  const fin = capFinancials(extractFinancials(clean));
   const loc = extractLocation(deglue(clean));
   const contacts = extractContacts(clean, opts.knownFirms);
   const title = opts.title ?? extractTitle(clean);

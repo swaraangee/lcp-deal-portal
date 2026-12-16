@@ -1,4 +1,5 @@
 /** Deal persistence: scoring, dedupe, contact linking, drive time. Server-only. */
+import { capFinancials } from "./parse";
 import type { Deal, BrokerContact, Prisma } from "@prisma/client";
 import { prisma } from "./db";
 import { classifySector, detectListingStatus, normalizeState, normalizeStatus, scoreDeal, type FitWeight } from "./criteria";
@@ -101,7 +102,7 @@ function shouldRoute(d: DealInput) {
 /** Scores, classifies, links the contact and routes the drive — everything but the insert. */
 export async function prepareDeal(input: DealInput): Promise<Prisma.DealUncheckedCreateInput> {
   const d: DealInput = {
-    ...input,
+    ...capFinancials(input),
     state: normalizeState(input.state) ?? input.state ?? null,
     listingUrl: normalizeUrl(input.listingUrl),
     // plain text only, capped — never a raw page or a whole email thread
