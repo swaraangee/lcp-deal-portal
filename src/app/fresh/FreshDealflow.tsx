@@ -2,20 +2,25 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Archive, Check, ExternalLink, Loader2, Mail, Sparkles } from "lucide-react";
 import type { DealDTO } from "@/lib/types";
 import { cx, fmtDateTime, fmtMoney } from "@/lib/format";
 import { Chip, PageHeader, Segmented, toast } from "@/components/ui";
 import { FRESH_BADGE_EVENT } from "@/components/Sidebar";
 
-const FIT_RANK: Record<string, number> = { "Strong Fit": 0, "Partial Fit": 1, "Out of Box": 2 };
+/** Strong → Partial → Needs Financial Review (Partial, financials undisclosed) → Out of Box. */
+const fitLabel = (d: DealDTO) => (d.fitBadge === "Partial Fit" && (d.sizeFit === "unknown" || d.sizeFit == null) ? "Needs Financial Review" : d.fitBadge);
+const FIT_RANK: Record<string, number> = { "Strong Fit": 0, "Partial Fit": 1, "Needs Financial Review": 2, "Out of Box": 3 };
+type FitView = "all" | "priority" | "strong";
 const PASS_NOTE = "Passed — Fresh Dealflow triage";
 const H48 = 48 * 3_600_000;
 
 type Batch = { key: string; label: string; deals: DealDTO[] };
-type Window = "run" | "48h" | "all";
+type Window = "run" | "48h" | "7d" | "all";
 type SourceInfo = Record<string, { name: string; url: string | null }>;
-const EMAIL = "Email Dealflow";
+const EMAIL = "Email Dealflow (in pipeline)";
+const INBOX = "inbox";
 
 /** One box per source: website sources by their directory entry, email-promoted deals under "Email Dealflow". */
 function sourceOf(d: DealDTO, sources: SourceInfo): { key: string; name: string; url: string | null } {
@@ -41,40 +46,43 @@ function batches(deals: DealDTO[], lastAutoRun: { startedAt: string } | null): B
     const t = new Date(d.dateAdded).getTime();
     groups[t >= sod ? 0 : t >= sod - 86_400_000 ? 1 : t >= sod - 6 * 86_400_000 ? 2 : 3].deals.push(d);
   }
-  for (const g of groups) g.deals.sort((a, b) => (FIT_RANK[a.fitBadge] ?? 3) - (FIT_RANK[b.fitBadge] ?? 3) || b.dateAdded.localeCompare(a.dateAdded));
+  for (const g of groups) g.deals.sort((a, b) => (FIT_RANK[fitLabel(a)] ?? 4) - (FIT_RANK[fitLabel(b)] ?? 4) || b.dateAdded.localeCompare(a.dateAdded));
   return groups.filter((g) => g.deals.length);
 }
 
 export function FreshDealflow({ initial, sources, emailWaiting, lastAutoRun }: { initial: DealDTO[]; sources: SourceInfo; emailWaiting: number; lastAutoRun: { startedAt: string; status: string } | null }) {
   const [deals, setDeals] = useState(initial);
   const [busy, setBusy] = useState<Set<string>>(new Set());
-  const [showOut, setShowOut] = useState(false);
+  const router = useRouter();
+  const [fit, setFit] = useState<FitView>("all"); // nothing newly imported is hidden by default
   const [win, setWin] = useState<Window>("48h");
   const [source, setSource] = useState<string | null>(null);
 
-  // time window → fit filter → source boxes (from the window) → table (window + selected source)
+  // time window (all fits) → source boxes; + selected source → fit pill counts; + fit pill → table
   const inWindow = useMemo(() => {
     const now = new Date();
     const sod = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
     const auto = lastAutoRun ? new Date(lastAutoRun.startedAt).getTime() : 0;
-    const lo = win === "run" ? (auto >= sod ? auto - 60_000 : sod) : win === "48h" ? now.getTime() - H48 : -Infinity;
-    return deals.filter((d) => new Date(d.dateAdded).getTime() >= lo && (showOut || d.fitBadge !== "Out of Box"));
-  }, [deals, win, showOut, lastAutoRun]);
+    const lo = win === "run" ? (auto >= sod ? auto - 60_000 : sod) : win === "48h" ? now.getTime() - H48 : win === "7d" ? sod - 6 * 86_400_000 : -Infinity;
+    return deals.filter((d) => new Date(d.dateAdded).getTime() >= lo);
+  }, [deals, win, lastAutoRun]);
   const boxes = useMemo(() => {
-    const m = new Map<string, { key: string; name: string; url: string | null; total: number; strong: number }>();
+    const m = new Map<string, { key: string; name: string; url: string | null; total: number; strong: number; good: number }>();
     for (const d of inWindow) {
       const s = sourceOf(d, sources);
-      const b = m.get(s.key) ?? { ...s, total: 0, strong: 0 };
+      const b = m.get(s.key) ?? { ...s, total: 0, strong: 0, good: 0 };
       b.total++;
       if (d.fitBadge === "Strong Fit") b.strong++;
+      if (d.fitBadge !== "Out of Box") b.good++;
       m.set(s.key, b);
     }
     return [...m.values()].sort((a, b) => b.strong - a.strong || b.total - a.total || a.name.localeCompare(b.name));
   }, [inWindow, sources]);
   const activeSource = source && boxes.some((b) => b.key === source) ? source : null;
-  const visible = useMemo(() => (activeSource ? inWindow.filter((d) => sourceOf(d, sources).key === activeSource) : inWindow), [inWindow, activeSource, sources]);
+  const bySource = useMemo(() => (activeSource ? inWindow.filter((d) => sourceOf(d, sources).key === activeSource) : inWindow), [inWindow, activeSource, sources]);
+  const fitCounts = { all: bySource.length, priority: bySource.filter((d) => d.fitBadge !== "Out of Box").length, strong: bySource.filter((d) => d.fitBadge === "Strong Fit").length };
+  const visible = useMemo(() => bySource.filter((d) => (fit === "strong" ? d.fitBadge === "Strong Fit" : fit === "priority" ? d.fitBadge !== "Out of Box" : true)), [bySource, fit]);
   const groups = useMemo(() => batches(visible, lastAutoRun), [visible, lastAutoRun]);
-  const outCount = deals.filter((d) => d.fitBadge === "Out of Box").length;
 
   const triage = async (d: DealDTO, pass: boolean) => {
     setBusy((s) => new Set(s).add(d.id));
@@ -109,22 +117,12 @@ export function FreshDealflow({ initial, sources, emailWaiting, lastAutoRun }: {
         }
         right={
           <>
-            <Segmented<Window> value={win} onChange={setWin} options={[["run", "Today's Run"], ["48h", "Last 48h"], ["all", "All Backlog"]]} />
-            {outCount > 0 && (
-              <button onClick={() => setShowOut((v) => !v)} className="rounded-md border border-line px-2.5 py-1.5 text-[12px] text-ink-2 hover:bg-line-2">
-                {showOut ? "Hide" : "Show"} Out of Box <span className="num text-faint">({outCount})</span>
-              </button>
-            )}
+            <Segmented<Window> value={win} onChange={setWin} options={[["run", "Today"], ["48h", "Last 48h"], ["7d", "Last 7 Days"], ["all", "All Backlog"]]} />
           </>
         }
       />
       <div className="flex-1 space-y-6 px-4 py-5 md:px-8 md:py-6">
-        {emailWaiting > 0 && (
-          <Link href="/email" className="flex items-center gap-2 rounded-lg border border-accent-line bg-accent-soft px-4 py-2.5 text-[12.5px] text-ink hover:bg-accent-soft/70">
-            <Mail size={14} className="text-accent-deep" /> <b className="font-medium">{emailWaiting}</b> new Strong / Partial Fit deal emails are waiting in Email Dealflow →
-          </Link>
-        )}
-        {boxes.length > 0 && (
+        {(boxes.length > 0 || emailWaiting > 0) && (
           <section aria-label="New deals by source">
             <div className="mb-2 flex items-center gap-2">
               <h2 className="text-[13px] font-semibold text-ink">New Deals by Source</h2>
@@ -136,6 +134,23 @@ export function FreshDealflow({ initial, sources, emailWaiting, lastAutoRun }: {
               </button>
             </div>
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+              {emailWaiting > 0 && (
+                <button
+                  key={INBOX}
+                  onClick={() => router.push("/email")}
+                  title="Open the new Strong / Partial Fit deal emails in Email Dealflow"
+                  className="rounded-xl border border-accent-line bg-surface px-3.5 py-3 text-left transition-colors hover:border-accent hover:bg-accent-soft"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-[12.5px] font-medium leading-snug text-ink"><Mail size={13} className="text-accent-deep" /> Email Dealflow</div>
+                    <span className="text-[12px] text-faint">→</span>
+                  </div>
+                  <div className="num mt-2 flex items-center gap-1.5 text-[12px]">
+                    <span className="font-semibold text-ink">{emailWaiting.toLocaleString()} waiting</span>
+                    <Chip tone="gold">Strong / Partial</Chip>
+                  </div>
+                </button>
+              )}
               {boxes.map((b) => {
                 const on = activeSource === b.key;
                 return (
@@ -169,6 +184,7 @@ export function FreshDealflow({ initial, sources, emailWaiting, lastAutoRun }: {
                     <div className="num mt-2 flex items-center gap-1.5 text-[12px]">
                       <span className="font-semibold text-ink">{b.total} new</span>
                       {b.strong > 0 && <Chip tone="pos">{b.strong} Strong</Chip>}
+                      {b.good - b.strong > 0 && <Chip tone="gold">{b.good - b.strong} Partial</Chip>}
                     </div>
                   </div>
                 );
@@ -176,11 +192,22 @@ export function FreshDealflow({ initial, sources, emailWaiting, lastAutoRun }: {
             </div>
           </section>
         )}
+        {bySource.length > 0 && (
+          <Segmented<FitView>
+            value={fit}
+            onChange={setFit}
+            options={[
+              ["all", <>All Fits <span className="num text-faint">({fitCounts.all})</span></>],
+              ["priority", <>Strong + Partial <span className="num text-faint">({fitCounts.priority})</span></>],
+              ["strong", <>Strong Only <span className="num text-faint">({fitCounts.strong})</span></>],
+            ]}
+          />
+        )}
         {groups.length === 0 && (
           <div className="rounded-xl border border-line bg-surface px-6 py-14 text-center">
             <Sparkles size={20} className="mx-auto text-accent-deep" />
             <div className="mt-2 font-serif text-[18px] text-ink">All caught up</div>
-            <div className="mt-1 text-[12px] text-muted">No unreviewed deals {win === "run" ? "from today's run" : win === "48h" ? "from the last 48 hours" : "left"}{outCount && !showOut ? " (Out of Box hidden)" : ""}. The next auto-refresh runs daily at 8:00 AM EST.</div>
+            <div className="mt-1 text-[12px] text-muted">No unreviewed deals {win === "run" ? "from today's run" : win === "48h" ? "from the last 48 hours" : win === "7d" ? "from the last 7 days" : "left"}{fit !== "all" && fitCounts.all ? ` match this fit filter (${fitCounts.all} with All Fits)` : ""}. The next auto-refresh runs daily at 8:00 AM EST.</div>
           </div>
         )}
         {groups.map((g) => (
@@ -196,7 +223,7 @@ export function FreshDealflow({ initial, sources, emailWaiting, lastAutoRun }: {
                 <article key={d.id} className="flex flex-col gap-2 px-4 py-3 md:flex-row md:items-center md:gap-4">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <Chip tone={d.fitBadge === "Strong Fit" ? "pos" : d.fitBadge === "Partial Fit" ? "gold" : "faint"}>{d.fitBadge}</Chip>
+                      <Chip tone={d.fitBadge === "Strong Fit" ? "pos" : fitLabel(d) === "Partial Fit" ? "gold" : "faint"}>{fitLabel(d)}</Chip>
                       <Link href={`/?deal=${d.id}`} className="truncate text-[13.5px] font-medium text-ink hover:text-accent-deep">{d.title}</Link>
                     </div>
                     <div className="num mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11.5px] text-muted">

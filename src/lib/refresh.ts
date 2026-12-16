@@ -1,6 +1,6 @@
 /** "Refresh Deal Feed" orchestrator. Server-only. */
 import { prisma } from "./db";
-import { classifySector, scoreDeal } from "./criteria";
+import { classifySector, NON_CORE_REGION, scoreDeal, STATE_NAME_LIST, stateFromName } from "./criteria";
 import { prepareDeal } from "./deals";
 import { LIMITS } from "./limits";
 import { findWebsiteDuplicate, purgeJunkWebsiteDeals, purgeStaleWebsiteDeals, WEBSITE_ORIGIN, websiteIdentity } from "./website-deals";
@@ -134,6 +134,16 @@ async function collectListings(ctx: ScrapeContext, cfg: ScraperConfig, urls: str
         }
       }
       okPages++;
+      // Card without a printed state on a state search page ("…/new-jersey-businesses-for-sale/"): that state, so
+      // geography scores from the card even when the detail page can't be fetched
+      const pageState = stateFromSearchUrl(url);
+      if (pageState) {
+        for (const l of listings) {
+          if (l.state || NON_CORE_REGION.test(l.locationText ?? "")) continue;
+          l.state = pageState;
+          l.locationText = l.locationText ? `${l.locationText}, ${pageState}` : `${pageState} (inferred from state search page)`;
+        }
+      }
       all.push(...listings);
     } catch (e) {
       errors.push(`${urls.length > 1 ? `${url}: ` : ""}${(e as Error).message.slice(0, 200)}`);
@@ -144,6 +154,25 @@ async function collectListings(ctx: ScrapeContext, cfg: ScraperConfig, urls: str
   // same listing can appear on several state pages
   const seen = new Set<string>();
   return all.filter((l) => (seen.has(l.listingUrl) ? false : (seen.add(l.listingUrl), true)));
+}
+
+const STATE_SLUGS = STATE_NAME_LIST.map((name) => ({ code: stateFromName(name)!, re: new RegExp(`(?:^|[/_=-])${name.toLowerCase().replace(/\s+/g, "[-_+]")}(?:[/_.&?#-]|$)`) }));
+/** The one US state a search / listings index page is about, from its URL — null when none or several match. */
+function stateFromSearchUrl(url: string): string | null {
+  let path: string;
+  try {
+    const u = new URL(url);
+    path = decodeURIComponent(`${u.pathname}${u.search}`).toLowerCase();
+  } catch {
+    return null;
+  }
+  const hits = new Set<string>();
+  let rest = path;
+  for (const s of STATE_SLUGS) if (s.re.test(rest)) {
+    hits.add(s.code);
+    rest = rest.replace(s.re, "/"); // "west-virginia" must not also count as "virginia"
+  }
+  return hits.size === 1 ? [...hits][0] : null;
 }
 
 /**
@@ -179,7 +208,8 @@ async function runSource(
     // Global Buyer-Mandate / Non-Deal rejection filter: buy-side searches, date labels and phone numbers are never saved
     const listings = (await collectListings(ctx, cfg, urls, knownFirms, r, hardDeadline - 15_000)).filter((l) => !isNonDealListing(l) && isValidDealDetailUrl(l.listingUrl, src.url));
     r.listingsFound = listings.length;
-    const detailCap = cfg.maxDetails ?? 12;
+    // every valid card is saved; the first 15 per run also get Stage-2 detail data (0 = this source never fetches detail pages)
+    const detailCap = cfg.maxDetails === 0 ? 0 : DETAIL_ENRICH_PER_RUN;
     let detailBudget = detailCap;
     for (const l of listings) {
       if (Date.now() > hardDeadline) {
@@ -355,6 +385,7 @@ export async function runStep(logId: string, budgetMs = STEP_BUDGET_MS): Promise
 }
 
 const DETAIL_TIMEOUT_MS = 15_000;
+const DETAIL_ENRICH_PER_RUN = 15;
 
 /** A slice of a long page list, rotating by day, so every page is covered across consecutive runs. */
 function rotatePages(urls: string[], perRun?: number): string[] {

@@ -53,10 +53,25 @@ export const CATALOG_V3: CatalogEntry[] = [
   { name: "Strategic M&A Advisors", url: "https://strategicmaadvisors.com/", type: "PE / M&A Portal", tier: "General", active: false, status: NO_PUBLIC },
 ];
 
-export async function applySourceCatalogV3(): Promise<void> {
+/**
+ * v4: the team wants every named Northeast broker / marketplace scanned on each refresh — including the advisors
+ * paused in v3 for having no public listings — so all are Active (Directory status still shows what each returns).
+ */
+const ACTIVE_V4 = [
+  "Transworld Business Advisors", "Murphy Business", "Sunbelt Network", "VR Business Brokers (NYC Metro)", "Vested Business Brokers (vestedbb.com)",
+  "East Coast Business Brokers (ECBB)", "Calder Capital", "TouchStone Advisors (Current Deals email feed)", "Woodbridge International (current engagements)",
+  "Benchmark International", "Generational Equity / Generational Group", "Viking Mergers & Acquisitions", "Hyde Park Capital", "Strategic M&A Advisors",
+  "BizQuest", "LoopNet Business Listings", "BusinessBroker.net", "Business For Sale (BFS)", "MergerNetwork", "BizBuySell",
+];
+export const CATALOG_V4: CatalogEntry[] = CATALOG_V3.filter((e) => ACTIVE_V4.includes(e.name)).map((e) => ({ ...e, active: true, status: undefined }));
+
+export const applySourceCatalogV3 = () => applyCatalog(CATALOG_V3);
+export const applySourceCatalogV4 = () => applyCatalog(CATALOG_V4);
+
+async function applyCatalog(entries: CatalogEntry[]): Promise<void> {
   const existing = await prisma.source.findMany({ select: { id: true, name: true, url: true } });
   const byName = new Map(existing.map((s) => [s.name.toLowerCase(), s]));
-  for (const e of CATALOG_V3) {
+  for (const e of entries) {
     const hit = [e.name, ...(e.aliases ?? [])].map((n) => byName.get(n.toLowerCase())).find(Boolean);
     const status = e.status ? { lastScrapeOk: null, lastScrapeNote: e.status, lastCheckedAt: new Date() } : {};
     if (hit) {

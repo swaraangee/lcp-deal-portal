@@ -2,10 +2,11 @@
 import { prisma } from "./db";
 import { seedRules, setActiveMandate, type Taxonomy, activeTaxonomy } from "./criteria";
 import { tierFromFitTier, typeFromCategory } from "./sources";
-import { applySourceCatalogV3 } from "./source-catalog";
+import { applySourceCatalogV3, applySourceCatalogV4 } from "./source-catalog";
 
 const SOURCES_V2_FLAG = "sources.directory.v2";
 const SOURCES_V3_FLAG = "sources.directory.v3";
+const SOURCES_V4_FLAG = "sources.directory.v4";
 const MANDATE_FLAG = "mandate.seeded.v1";
 const MANDATE_V2_FLAG = "mandate.seeded.v3";
 const MANDATE_V4_FLAG = "mandate.seeded.v4";
@@ -58,7 +59,8 @@ export async function ensureConfig(): Promise<void> {
   });
   // v3: NE marketplace search pages + NE / national brokers (after v2 so its active backfill doesn't undo this)
   const c = b ? await once(SOURCES_V3_FLAG, applySourceCatalogV3) : false;
-  ensured = a && a2 && a4 && b && c; // retried on the next call if another instance was still mid-setup
+  const c4 = c ? await once(SOURCES_V4_FLAG, applySourceCatalogV4) : false;
+  ensured = a && a2 && a4 && b && c && c4; // retried on the next call if another instance was still mid-setup
 }
 
 /** Runs fn once per database: the AppMeta row doubles as a lock, so concurrent cold starts can't both run it. */

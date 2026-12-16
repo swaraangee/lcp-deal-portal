@@ -87,6 +87,28 @@ export function SourceDirectory({ initial, lastRefreshed, feeds }: { initial: Di
     }
   };
 
+  /** Runs "Fix / Auto-Find Listings Path" on every active root-only source, one at a time. */
+  const fixAllRoots = async () => {
+    const targets = rows.filter((r) => r.active && r.rootOnly && r.url);
+    if (!targets.length) return toast("Every active source already points at a listings page", { tone: "success" });
+    setAuditing(true);
+    let fixed = 0;
+    try {
+      for (const [i, r] of targets.entries()) {
+        setProgress(`Auto-finding ${i + 1} / ${targets.length}: ${r.name}`);
+        const res = await fetch(`/api/sources/${r.id}/find-path`, { method: "POST" }).catch(() => null);
+        const body = res?.ok ? await res.json().catch(() => null) : null;
+        if (body?.row) replace(body.row);
+        if (body?.url) fixed++;
+      }
+      toast(`Auto-find: ${fixed} of ${targets.length} root-only sources now point at their listings page`, { tone: fixed ? "success" : "error", ms: 7000 });
+    } finally {
+      setAuditing(false);
+      setProgress("");
+      router.refresh();
+    }
+  };
+
   const remove = async (r: DirectoryRow) => {
     if (!confirm(`Remove "${r.name}" from the directory? Deals already found keep their data.`)) return;
     const res = await fetch(`/api/sources/${r.id}`, { method: "DELETE" });
@@ -109,6 +131,9 @@ export function SourceDirectory({ initial, lastRefreshed, feeds }: { initial: Di
         }
         right={
           <div className="flex gap-2">
+            <Button onClick={fixAllRoots} disabled={auditing} title="Find the live listings page for every active source whose URL is only a domain">
+              Auto-Find All Root URLs <span className="num text-faint">({rows.filter((r) => r.active && r.rootOnly).length})</span>
+            </Button>
             <Button onClick={audit} disabled={auditing}>{auditing ? progress || "Auditing…" : "Test & Re-audit All Sources"}</Button>
             <Button variant="primary" onClick={() => setAdding(true)}>
               <Plus size={14} /> Add Website / Broker Firm
