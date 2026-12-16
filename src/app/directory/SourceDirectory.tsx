@@ -3,8 +3,8 @@
 import { useMemo, useState } from "react";
 import { NEUTRAL_REASONS } from "@/lib/source-failure";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, CheckCircle2, ExternalLink, Loader2, Pencil, Plus, Search, Trash2, X } from "lucide-react";
-import type { DirectoryRow } from "@/lib/source-directory";
+import { AlertTriangle, CheckCircle2, ExternalLink, Loader2, Pencil, Plus, Search, Trash2, Wand2, X } from "lucide-react";
+import { SOURCE_STATUSES, type DirectoryRow } from "@/lib/source-directory";
 import { SOURCE_TIERS, SOURCE_TYPES } from "@/lib/sources";
 import { cx, fmtDateTime } from "@/lib/format";
 import { Button, MultiSelect, PageHeader, Segmented, toast, type Option } from "@/components/ui";
@@ -18,6 +18,7 @@ export function SourceDirectory({ initial, lastRefreshed, feeds }: { initial: Di
   const [view, setView] = useState<StatusView>("all");
   const [types, setTypes] = useState<string[]>([]);
   const [tiers, setTiers] = useState<string[]>([]);
+  const [statuses, setStatuses] = useState<string[]>([]);
   const [adding, setAdding] = useState(false);
   const [auditing, setAuditing] = useState(false);
   const [progress, setProgress] = useState("");
@@ -25,6 +26,7 @@ export function SourceDirectory({ initial, lastRefreshed, feeds }: { initial: Di
 
   const counts = useMemo(() => ({ active: rows.filter((r) => r.active).length, paused: rows.filter((r) => !r.active).length }), [rows]);
   const typeOptions: Option[] = SOURCE_TYPES.map((t) => ({ value: t, label: t, count: rows.filter((r) => r.type === t).length }));
+  const statusOptions: Option[] = SOURCE_STATUSES.map((t) => ({ value: t, label: t, count: rows.filter((r) => r.status === t).length }));
   const tierOptions: Option[] = SOURCE_TIERS.map((t) => ({ value: t, label: t, count: rows.filter((r) => r.tier === t).length }));
 
   const shown = useMemo(() => {
@@ -33,9 +35,10 @@ export function SourceDirectory({ initial, lastRefreshed, feeds }: { initial: Di
       .filter((r) => (view === "active" ? r.active : view === "paused" ? !r.active : true))
       .filter((r) => !types.length || types.includes(r.type))
       .filter((r) => !tiers.length || tiers.includes(r.tier))
+      .filter((r) => !statuses.length || statuses.includes(r.status))
       .filter((r) => !needle || `${r.name} ${r.url ?? ""} ${r.type} ${r.tier} ${r.notes ?? ""}`.toLowerCase().includes(needle))
-      .sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name));
-  }, [rows, q, view, types, tiers]);
+      .sort((a, b) => Number(b.active) - Number(a.active) || SOURCE_STATUSES.indexOf(a.status) - SOURCE_STATUSES.indexOf(b.status) || a.name.localeCompare(b.name));
+  }, [rows, q, view, types, tiers, statuses]);
 
   const replace = (r: DirectoryRow) => setRows((rs) => rs.map((x) => (x.id === r.id ? r : x)));
 
@@ -133,11 +136,24 @@ export function SourceDirectory({ initial, lastRefreshed, feeds }: { initial: Di
             ["paused", <>Paused <span className="num ml-0.5 text-[11px] text-faint">{counts.paused}</span></>],
           ]}
         />
+        <MultiSelect label="Status" options={statusOptions} value={statuses} onChange={setStatuses} searchable={false} width={240} />
         <MultiSelect label="Type" options={typeOptions} value={types} onChange={setTypes} searchable={false} width={230} />
         <MultiSelect label="Fit tier" options={tierOptions} value={tiers} onChange={setTiers} searchable={false} width={200} />
       </div>
 
       <div className="flex-1 px-4 py-5 md:px-8 md:py-6">
+        <div className="mb-4 flex flex-wrap gap-2">
+          {SOURCE_STATUSES.map((st) => {
+            const n = rows.filter((r) => r.active && r.status === st).length;
+            const on = statuses.length === 1 && statuses[0] === st;
+            return (
+              <button key={st} onClick={() => setStatuses(on ? [] : [st])} className={cx("rounded-full border px-3 py-1 text-[11.5px] transition-colors", on ? "border-accent bg-accent-soft text-accent-deep" : "border-line bg-surface text-ink-2 hover:bg-line-2")}>
+                <StatusDot status={st} /> {st} <span className="num ml-1 text-faint">{n}</span>
+              </button>
+            );
+          })}
+          <span className="self-center text-[11px] text-faint">active sources by status</span>
+        </div>
         <section className="mb-5 rounded-xl border border-line bg-surface p-4">
           <h2 className="text-[13px] font-semibold text-ink">Marketplaces &amp; Broker Alerts (Via Email)</h2>
           <p className="mt-0.5 text-[11.5px] text-muted">Deal alerts arrive in the acquisitions inbox — last alert received per feed.</p>
@@ -162,6 +178,8 @@ export function SourceDirectory({ initial, lastRefreshed, feeds }: { initial: Di
                 <Switch on={r.active} busy={busy.has(r.id)} onChange={() => toggle(r)} label={r.name} />
               </div>
               <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[11.5px] text-muted">
+                <span className="inline-flex items-center gap-1 font-medium text-ink-2"><StatusDot status={r.status} />{r.status}</span>
+                {r.lastListings != null && <span className="num">· {r.lastListings} listings</span>}
                 <TierBadge tier={r.tier} />
                 <span>{r.type}</span>
                 <span className="num">· {r.lastCheckedAt ? `checked ${fmtDateTime(r.lastCheckedAt)}` : "not checked yet"}</span>
@@ -178,11 +196,12 @@ export function SourceDirectory({ initial, lastRefreshed, feeds }: { initial: Di
         </div>
 
         <div className="rise scroll-thin hidden overflow-x-auto md:block rounded-xl border border-line bg-surface shadow-[0_1px_2px_rgba(15,23,42,0.04)]" style={{ "--i": 2 } as React.CSSProperties}>
-          <table className="w-full min-w-[940px] border-collapse text-left">
+          <table className="w-full min-w-[1080px] border-collapse text-left">
             <thead>
               <tr className="border-b border-line bg-alabaster text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted">
                 <th className="sticky left-0 z-10 min-w-[230px] bg-alabaster px-4 py-3 shadow-[1px_0_0_var(--color-line)]">Firm / Platform</th>
                 <th className="px-4 py-3">Website</th>
+                <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3">Type</th>
                 <th className="px-4 py-3">Fit tier</th>
                 <th className="px-4 py-3">Last checked</th>
@@ -202,6 +221,10 @@ export function SourceDirectory({ initial, lastRefreshed, feeds }: { initial: Di
                   </td>
                   <td className="max-w-[230px] px-4 py-3.5 text-[12.5px]">
                     <UrlCell r={r} onRow={replace} />
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3.5 text-[12px]">
+                    <div className="flex items-center gap-1.5 font-medium text-ink-2"><StatusDot status={r.status} />{r.status}</div>
+                    <div className="num mt-0.5 text-[11px] text-faint">{r.lastListings != null ? `${r.lastListings} listings last scan` : r.dealCount ? `${r.dealCount} deals saved` : "—"}</div>
                   </td>
                   <td className="whitespace-nowrap px-4 py-3.5 text-[12.5px] text-ink-2">{r.type}</td>
                   <td className="px-4 py-3.5">
@@ -256,6 +279,11 @@ export function SourceDirectory({ initial, lastRefreshed, feeds }: { initial: Di
       )}
     </div>
   );
+}
+
+function StatusDot({ status }: { status: string }) {
+  const tone = status === "Working" ? "bg-pos" : status === "Needs Unblocker / Email" ? "bg-warn" : status === "Failing" ? "bg-neg" : "bg-line-strong";
+  return <span className={cx("inline-block h-1.5 w-1.5 shrink-0 rounded-full", tone)} aria-hidden />;
 }
 
 function TierBadge({ tier }: { tier: string }) {
@@ -365,7 +393,24 @@ function UrlCell({ r, onRow, compact }: { r: DirectoryRow; onRow: (r: DirectoryR
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [saved, setSaved] = useState(false);
-  const short = (u: string) => u.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
+  const [finding, setFinding] = useState(false);
+  const split = (u: string) => {
+    try {
+      const x = new URL(u);
+      return { host: x.hostname.replace(/^www\./, ""), path: `${x.pathname.replace(/\/$/, "")}${x.search}${x.hash}` };
+    } catch {
+      return { host: u, path: "" };
+    }
+  };
+  const find = async () => {
+    setFinding(true);
+    const res = await fetch(`/api/sources/${r.id}/find-path`, { method: "POST" });
+    setFinding(false);
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) return toast(body.error ?? "Auto-find failed", { tone: "error" });
+    onRow(body.row);
+    toast(body.url ? `${r.name}: listings page set to ${split(body.url).path || "/"} (${body.found} listings)` : `${r.name}: ${body.note}`, { tone: body.url ? "success" : "error", ms: 6000 });
+  };
 
   const save = async () => {
     if (val.trim() === (r.url ?? "")) return setEditing(false);
@@ -406,7 +451,10 @@ function UrlCell({ r, onRow, compact }: { r: DirectoryRow; onRow: (r: DirectoryR
     <div className={cx("group/url flex max-w-full items-center gap-1.5", compact && "mt-0.5 text-[12px]")}>
       {r.url ? (
         <a href={r.url} target="_blank" rel="noreferrer" className="inline-flex min-w-0 items-center gap-1 text-accent-deep hover:underline">
-          <span className="truncate">{short(r.url)}</span>
+          <span className="truncate">
+            <span className="font-medium">{split(r.url).host}</span>
+            <span className={cx(split(r.url).path ? "text-ink-2" : "text-warn")}>{split(r.url).path || " (root only)"}</span>
+          </span>
           <ExternalLink size={11} className="shrink-0" />
         </a>
       ) : (
@@ -415,6 +463,11 @@ function UrlCell({ r, onRow, compact }: { r: DirectoryRow; onRow: (r: DirectoryR
       <button onClick={() => { setVal(r.url ?? ""); setEditing(true); }} title="Edit website URL" aria-label={`Edit URL for ${r.name}`} className="shrink-0 text-faint opacity-60 hover:text-ink hover:opacity-100 group-hover/url:opacity-100">
         <Pencil size={11} />
       </button>
+      {r.url && r.rootOnly && (
+        <button onClick={find} disabled={finding} title="Find this site's live listings page and save it" className="inline-flex shrink-0 items-center gap-1 rounded border border-accent px-1.5 py-0.5 text-[10.5px] font-medium text-accent-deep hover:bg-accent-soft">
+          {finding ? <Loader2 size={10} className="animate-spin" /> : <Wand2 size={10} />} {finding ? "Finding…" : "Fix / Auto-Find Listings Path"}
+        </button>
+      )}
       {r.url && (saved || r.failureReason) && (
         <button onClick={test} disabled={testing} className="shrink-0 rounded border border-line px-1.5 py-0.5 text-[10.5px] text-ink-2 hover:bg-line-2">{testing ? "Testing…" : saved ? "Test Now" : "Re-test"}</button>
       )}

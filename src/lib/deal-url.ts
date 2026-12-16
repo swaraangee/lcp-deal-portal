@@ -22,24 +22,31 @@ export function resolveDealUrl(href: string, base?: string): string | null {
     if (!/^https?:$/.test(url.protocol)) return null;
     for (const k of [...url.searchParams.keys()]) if (isTracking(k)) url.searchParams.delete(k);
     url.pathname = url.pathname.replace(/;jsessionid=[^/]*/i, "");
-    url.hash = "";
+    if (!isHashRoute(url.hash)) url.hash = ""; // keep SPA listing routes ("#/listing/123")
     return url.toString();
   } catch {
     return null;
   }
 }
 
-const ID_PARAM = /^(id|p|listing|listing_?id|biz_?id|business_?id|lid|property_?id|deal_?id|ref_?no|opportunity_?id)$/i;
+const ID_PARAM = /^(id|id_?num|p|pid|biz|biz_?id|bid|business_?id|listing|listing_?(id|no|num|number)|lid|ln|property_?id|deal_?id|ref_?no|ref_?num|opportunity_?id|item_?id|ad_?id|post_?id)$/i;
+/** "#/listing/123", "#!/business/acme-hvac" — a client-side route, not an in-page anchor. */
+const isHashRoute = (hash: string) => /^#!?\/[^/?#]+/.test(hash);
 const NAV = /^(about(-us)?|contact(-us)?|log-?in|sign-?in|register|sign-?up|team|our-team|blog|news)$/i;
 const DIRECTORY = /^(listings?|our-listings|current-listings|exclusive-listings|business-listings|view-our-listings|businesses|businesses-for-sale(-\d)?|business-for-sale|buy-a-business|business-search|search|deals?|opportunit(y|ies)|properties|category|tag|industr(y|ies)|locations?|home|index)$/i;
 const DETAIL_PARENT = /^(listings?|business(es)?|businesses-for-sale|business-for-sale|business-opportunity|deals?|opportunit(y|ies)|propert(y|ies)|biz|teasers?)$/i;
 const STATES = new Set(STATE_NAME_LIST.map((s) => s.toLowerCase().replace(/\s+/g, "-")));
 
-const parts = (u: URL) => u.pathname.split("/").filter(Boolean).map((s) => s.replace(/\.(aspx?|html?|php)$/i, ""));
+const parts = (u: URL) =>
+  [u.pathname, isHashRoute(u.hash) ? u.hash.replace(/^#!?/, "").split("?")[0] : ""]
+    .join("/")
+    .split("/")
+    .filter(Boolean)
+    .map((s) => s.replace(/\.(aspx?|html?|php)$/i, ""));
 const hasIdParam = (u: URL) => [...u.searchParams].some(([k, v]) => ID_PARAM.test(k) && v.trim() !== "");
 const identity = (u: URL) => {
   const q = [...u.searchParams].filter(([k]) => !isTracking(k)).map(([k, v]) => `${k}=${v}`).sort().join("&");
-  return `${u.hostname.replace(/^www\./, "")}${u.pathname.replace(/\/+$/, "").toLowerCase()}?${q}`;
+  return `${u.hostname.replace(/^www\./, "")}${u.pathname.replace(/\/+$/, "").toLowerCase()}?${q}${isHashRoute(u.hash) ? u.hash : ""}`;
 };
 
 /** Homepage, nav page, or directory page — including the source's own index URL. */
@@ -79,3 +86,24 @@ export function isValidDealDetailUrl(url: string, sourceUrl?: string | null): bo
   if (segs.slice(0, -1).some((s) => DETAIL_PARENT.test(s))) return true;
   return segs.length >= 2 || /\d{3,}/.test(last) || last.split(/[-_]+/).filter(Boolean).length >= 3;
 }
+
+/** The site's front page (no listing path, ID or SPA route) — a deal link must never resolve to this. */
+export function isBareHomepage(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return !hasIdParam(u) && !isHashRoute(u.hash) && /^\/(index(\.\w+)?|home)?\/?$/i.test(u.pathname);
+  } catch {
+    return true;
+  }
+}
+
+/** A source URL that is only the domain (or a login page): its listings page still has to be found. */
+export const isRootSourceUrl = (url: string | null | undefined) => {
+  if (!url) return false;
+  try {
+    const u = new URL(url);
+    return (!u.search && /^\/?$/.test(u.pathname)) || /\/(log-?in|sign-?in|register)/i.test(u.pathname);
+  } catch {
+    return false;
+  }
+};

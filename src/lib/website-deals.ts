@@ -30,7 +30,7 @@ export function canonicalListingUrl(u?: string | null): string | null {
     url.port = "";
     const keep = [...url.searchParams].filter(([k]) => !isTracking(k)).sort(([a, av], [b, bv]) => a.localeCompare(b) || av.localeCompare(bv));
     url.search = keep.length ? `?${new URLSearchParams(keep).toString()}` : "";
-    url.hash = url.hash.startsWith("#lcp-") ? url.hash : "";
+    url.hash = url.hash.startsWith("#lcp-") || /^#!?\/[^/?#]+/.test(url.hash) ? url.hash : "";
     url.pathname = url.pathname.replace(/\/+$/, "") || "/";
     return url.toString().replace(/\/(?=$|[?#])/, "");
   } catch {

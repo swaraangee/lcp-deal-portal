@@ -32,7 +32,13 @@ export interface ScraperConfig {
   followLinks?: RegExp;
   /** Derive the title from the linked file name (e.g. teaser PDFs). */
   titleFromLink?: boolean;
+  /** Many index pages (e.g. one per state): scan this many per run, rotating daily, so one run stays inside the time limit. */
+  pagesPerRun?: number;
 }
+
+/** Northeast / Tri-State search pages: NY, NJ, CT, PA, MA, NH, RI, ME, VT. */
+export const NE_STATE_SLUGS = ["new-york", "new-jersey", "connecticut", "pennsylvania", "massachusetts", "new-hampshire", "rhode-island", "maine", "vermont"];
+const BBS_LINK = /\/Business-Opportunity\/[^/]+\/\d+\/?/i;
 
 export const SCRAPERS: Record<string, ScraperConfig> = {
   nybb: { key: "nybb", firm: "The NYBB Group", linkPattern: /\/listings\/[^/]+\/?$/ },
@@ -63,7 +69,7 @@ export const SCRAPERS: Record<string, ScraperConfig> = {
   ecbb: { key: "ecbb", firm: "East Coast Business Brokers", url: "https://www.eastcoastbusinessbrokers.com/" },
   murphy: { key: "murphy", firm: "Murphy Business", url: "https://murphybusiness.com/business-brokerage/view-our-listings/" },
   fcbb: { key: "fcbb", firm: "First Choice Business Brokers", url: "https://fcbb.com/", playwright: "always", maxDetails: 6 },
-  calder: { key: "calder", firm: "Calder Capital", url: "https://www.caldergr.com/" },
+  calder: { key: "calder", firm: "Calder Capital", urls: ["https://caldergr.com/businesses-for-sale/", "https://www.caldergr.com/"] },
   vr: { key: "vr", firm: "VR Business Brokers", url: "https://www.vrbusinessbrokers.com/businesses-for-sale/" },
   "sunbelt-boston": { key: "sunbelt-boston", firm: "Sunbelt Business Brokers", urls: ["https://www.sunbeltnetwork.com/boston-ma/", "https://www.sunbeltnetwork.com/business-search/"], playwright: "always", maxDetails: 6 },
   execbb: { key: "execbb", firm: "Executive Business Brokers", url: "https://execbb.com/", playwright: "always", maxDetails: 6, defaultState: "NJ" },
@@ -76,14 +82,27 @@ export const SCRAPERS: Record<string, ScraperConfig> = {
     key: "bfs-states",
     firm: "BusinessesForSale.com",
     marketplace: true,
-    urls: ["new-york", "new-jersey", "connecticut", "pennsylvania", "massachusetts"].map((s) => `https://us.businessesforsale.com/us/search/businesses-for-sale-in-${s}`),
+    urls: NE_STATE_SLUGS.map((s) => `https://us.businessesforsale.com/us/search/businesses-for-sale-in-${s}`),
+    pagesPerRun: 5,
   },
   "bbn-states": {
     key: "bbn-states",
     firm: "BusinessBroker.net",
     marketplace: true,
-    urls: ["new-york", "new-jersey", "connecticut", "pennsylvania", "massachusetts"].map((s) => `https://www.businessbroker.net/state/${s}-businesses-for-sale.aspx`),
+    urls: NE_STATE_SLUGS.map((s) => `https://www.businessbroker.net/state/${s}-businesses-for-sale.aspx`),
+    pagesPerRun: 5,
   },
+
+  // ── Northeast marketplace search pages (Cloudflare: needs SCRAPINGBEE_API_KEY / ZENROWS_API_KEY on Vercel) ──
+  "bizbuysell-ne": {
+    key: "bizbuysell-ne", firm: "BizBuySell", marketplace: true, linkPattern: BBS_LINK, playwright: "fallback", maxDetails: 4, pagesPerRun: 3,
+    urls: NE_STATE_SLUGS.map((s) => `https://www.bizbuysell.com/${s}-businesses-for-sale/`),
+  },
+  "loopnet-ne": {
+    key: "loopnet-ne", firm: "LoopNet", marketplace: true, playwright: "fallback", maxDetails: 4, pagesPerRun: 3,
+    urls: NE_STATE_SLUGS.map((s) => `https://www.loopnet.com/biz/${s}-businesses-for-sale/`),
+  },
+  viking: { key: "viking", firm: "Viking Mergers & Acquisitions", url: "https://www.vikingmergers.com/businesses-for-sale/", linkPattern: /\/listing\/[^/]+\/?$/, maxDetails: 8 },
 };
 
 export interface ScrapedListing extends ParsedListing {

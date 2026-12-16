@@ -8,7 +8,7 @@ import { summarize } from "./parse";
 import { robotsAllows } from "./robots";
 import { fetchLinkedText, locationFromDocs } from "./extractors/location-deep";
 import { isNonDealListing, parseDetailPage, extractListingLinks, extractListings, listingFromDetailPage, loadPage, SCRAPERS, unblockerConfigured, ScrapeContext, type ScrapedListing, type ScraperConfig } from "./scrapers";
-import { isValidDealDetailUrl } from "./deal-url";
+import { isBareHomepage, isValidDealDetailUrl } from "./deal-url";
 import { domainOf, platformName } from "./sources";
 import { ensureConfig, loadMandate } from "./mandate";
 import type { SourceRunResult } from "./types";
@@ -90,11 +90,15 @@ function clearlyOutOfMandate(l: ScrapedListing) {
   return s.fitBadge === "Out of Box" && (s.sizeFit === "fail" || s.sectorFit === "fail");
 }
 
-async function collectListings(ctx: ScrapeContext, cfg: ScraperConfig, urls: string[], knownFirms: KnownFirms, r: SourceRunResult): Promise<ScrapedListing[]> {
+async function collectListings(ctx: ScrapeContext, cfg: ScraperConfig, urls: string[], knownFirms: KnownFirms, r: SourceRunResult, deadline = Infinity): Promise<ScrapedListing[]> {
   const all: ScrapedListing[] = [];
   const errors: string[] = [];
   let okPages = 0;
   for (const url of urls) {
+    if (okPages > 0 && Date.now() > deadline) {
+      errors.push(`time budget reached — ${urls.length - urls.indexOf(url)} pages left for the next run`);
+      break;
+    }
     if (!(await robotsAllows(url))) {
       errors.push(`${url} disallowed by robots.txt`);
       continue;
@@ -160,7 +164,7 @@ async function runSource(
   hardDeadline: number,
 ): Promise<SourceRunResult & { incomplete?: boolean }> {
   const cfg = src.scraperKey ? SCRAPERS[src.scraperKey] : genericConfig(src);
-  const urls = cfg?.urls ?? [cfg?.url ?? src.url].filter((u): u is string => Boolean(u));
+  const urls = rotatePages(cfg?.urls ?? [cfg?.url ?? src.url].filter((u): u is string => Boolean(u)), cfg?.pagesPerRun);
   const r: SourceRunResult = { source: src.name, url: urls[0] ?? "", ok: false, method: "skipped", listingsFound: 0, newDeals: 0, duplicates: 0, newTitles: [] };
   if (!cfg || !urls.length) {
     r.error = !cfg ? `No scraper registered for key "${src.scraperKey}"` : "Source has no URL";
@@ -173,11 +177,10 @@ async function runSource(
   }
   try {
     // Global Buyer-Mandate / Non-Deal rejection filter: buy-side searches, date labels and phone numbers are never saved
-    const listings = (await collectListings(ctx, cfg, urls, knownFirms, r)).filter((l) => !isNonDealListing(l) && isValidDealDetailUrl(l.listingUrl, src.url));
+    const listings = (await collectListings(ctx, cfg, urls, knownFirms, r, hardDeadline - 15_000)).filter((l) => !isNonDealListing(l) && isValidDealDetailUrl(l.listingUrl, src.url));
     r.listingsFound = listings.length;
     const detailCap = cfg.maxDetails ?? 12;
     let detailBudget = detailCap;
-    let deferred = 0;
     for (const l of listings) {
       if (Date.now() > hardDeadline) {
         // Out of time on this serverless invocation: re-queue; saved listings are skipped as duplicates next step.
@@ -191,16 +194,12 @@ async function runSource(
         continue;
       }
       let merged: ScrapedListing = l;
-      if (!l.syntheticUrl && detailCap > 0) {
-        // over the cap: leave it unsaved so a later run imports it with full detail-page fields
-        if (detailBudget <= 0) {
-          deferred++;
-          continue;
-        }
+      // Stage 2 (capped per run): over the cap the card's own title, figures, location and deep link are saved as-is
+      if (!l.syntheticUrl && detailBudget > 0) {
         if (await robotsAllows(l.listingUrl)) {
           detailBudget--;
           const enriched = await enrichFromDetail(ctx, cfg, l, src.url ?? urls[0], knownFirms, hardDeadline);
-          if (!enriched || isNonDealListing(enriched)) continue; // redirects to a directory page, or not a deal
+          if (!enriched || isNonDealListing(enriched)) continue; // redirects to the bare homepage, or not a deal
           merged = enriched;
           if (await findWebsiteDuplicate(src.id, identity, { ...merged, brokerFirm: cfg.marketplace ? merged.brokerFirm : cfg.firm })) {
             r.duplicates++;
@@ -271,7 +270,6 @@ async function runSource(
       if (r.newTitles!.length < LIMITS.newTitlesPerSource) r.newTitles!.push(merged.title.slice(0, 160));
     }
     r.ok = true;
-    if (deferred && !r.error) r.error = `${deferred} more new listings will be imported on the next run (detail-page cap).`;
     if (!listings.length && !r.error) r.error = "Page loaded but no listing cards with financials were found (layout may have changed or listings are gated).";
   } catch (e) {
     r.error = (e as Error).message.slice(0, 400);
@@ -358,7 +356,18 @@ export async function runStep(logId: string, budgetMs = STEP_BUDGET_MS): Promise
 
 const DETAIL_TIMEOUT_MS = 15_000;
 
-/** Stage 2: the listing's own page is authoritative; card values fill gaps. Null = the link is not a listing page. */
+/** A slice of a long page list, rotating by day, so every page is covered across consecutive runs. */
+function rotatePages(urls: string[], perRun?: number): string[] {
+  if (!perRun || urls.length <= perRun) return urls;
+  const start = (Math.floor(Date.now() / 86_400_000) * perRun) % urls.length;
+  return Array.from({ length: perRun }, (_, i) => urls[(start + i) % urls.length]);
+}
+
+/**
+ * Stage 2: the listing's own page is authoritative; card values fill gaps. Non-destructive: a 403, timeout, SPA
+ * shell or unconfirmed canonical keeps the card's title, figures, location and deep link. Null only when the link
+ * redirects to the site's bare homepage.
+ */
 async function enrichFromDetail(ctx: ScrapeContext, cfg: ScraperConfig, l: ScrapedListing, sourceUrl: string, knownFirms: KnownFirms, hardDeadline: number): Promise<ScrapedListing | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -368,8 +377,10 @@ async function enrichFromDetail(ctx: ScrapeContext, cfg: ScraperConfig, l: Scrap
         timer = setTimeout(() => reject(new Error("detail page timeout")), Math.max(5_000, Math.min(DETAIL_TIMEOUT_MS, hardDeadline - Date.now())));
       }),
     ]);
-    const detail = parseDetailPage(page.html, page.url ?? l.listingUrl, sourceUrl, knownFirms);
-    if (!detail.url) return null;
+    const finalUrl = page.url ?? l.listingUrl;
+    if (finalUrl !== l.listingUrl && isBareHomepage(finalUrl)) return null;
+    const detail = parseDetailPage(page.html, finalUrl, sourceUrl, knownFirms);
+    if (!detail.url) return l; // landed on a directory / soft-block page: trust the card, not this page
     const { text, parsed: d } = detail;
     const title = detail.title ?? l.title;
     const pick = <T,>(a: T | null, b: T | null) => (a ?? b) as T | null;

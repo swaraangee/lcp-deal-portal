@@ -4,11 +4,12 @@ import { ensureConfig } from "@/lib/mandate";
 import { loadPage, NEEDS_API_KEY, ScrapeContext, SCRAPERS, unblockerConfigured } from "@/lib/scrapers";
 import { isLoginUrl } from "@/lib/source-failure";
 import { toDirectoryRow } from "@/lib/source-directory";
+import { isRootSourceUrl } from "@/lib/deal-url";
+import { findListingsPath } from "@/lib/listings-path";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const CANDIDATES = ["/businesses-for-sale", "/business-for-sale", "/listings", "/current-listings", "/active-listings", "/buy"];
 const COMPLETED_ONLY = /(completed|closed|recent)[\s-]*(transactions?|deals)|tombstones?/i;
 const ACTIVE = /(businesses|companies)[\s-]*for[\s-]*sale|active[\s-]*listings|current[\s-]*(listings|opportunities)|opportunities/i;
 
@@ -32,15 +33,12 @@ export async function POST(req: Request) {
     let ok: boolean | null = null;
     const data: { url?: string } = {};
     try {
-      if (isLoginUrl(url)) {
-        const origin = new URL(url).origin;
-        for (const c of CANDIDATES) {
-          try {
-            const { html } = await loadPage(ctx, origin + c, "never");
-            if (!/log ?in|sign ?in/i.test(html.slice(0, 3000)) || ACTIVE.test(html)) { url = origin + c; data.url = url; summary.remapped++; break; }
-          } catch { /* next candidate */ }
-        }
-        if (!data.url) { note = "Email Alerts Only — listings require login"; summary.emailOnly++; }
+      // root-only or login URL (and no tuned page list of its own): find the live listings page first
+      const tuned = SCRAPERS[s.scraperKey ?? ""];
+      if (isRootSourceUrl(url) && !tuned?.url && !tuned?.urls) {
+        const found = await findListingsPath(ctx, url, 22_000);
+        if (found.url) { url = found.url; data.url = url; summary.remapped++; }
+        else if (isLoginUrl(url)) { note = "Email Alerts Only — listings require login"; summary.emailOnly++; }
       }
       if (!note) {
         const { html, method } = await loadPage(ctx, url, SCRAPERS[s.scraperKey ?? ""]?.playwright ?? "never");
