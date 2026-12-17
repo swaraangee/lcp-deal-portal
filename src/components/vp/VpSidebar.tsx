@@ -3,22 +3,26 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Flame, Globe, LayoutDashboard, ListChecks, Menu, Sparkles, Table2, X } from "lucide-react";
+import { BriefcaseBusiness, FileUp, Flame, Globe, LayoutDashboard, ListChecks, Mail, Menu, ScrollText, Sparkles, X } from "lucide-react";
 import { cx } from "@/lib/format";
 import { ThemeToggle } from "@/components/Theme";
 import { PortalSwitch, SignOut } from "@/components/Sidebar";
 import { VpMark, VpWordmark } from "./VpBrand";
+import { VpPlaybookButton } from "./VpPlaybook";
 
-export type VpCounts = { fresh: number; hot: number; openItems: number };
+export type VpCounts = { fresh: number; hot: number; openItems: number; email: number };
 type BadgeKey = keyof VpCounts;
 
 const NAV: { href: string; label: string; icon: typeof Flame; badge?: BadgeKey }[] = [
   { href: "/vp", label: "Summary", icon: LayoutDashboard },
   { href: "/vp/fresh", label: "Fresh Dealflow", icon: Sparkles, badge: "fresh" },
-  { href: "/vp/deals", label: "All Deals", icon: Table2 },
+  { href: "/vp/deals", label: "Deal Pipeline", icon: BriefcaseBusiness },
   { href: "/vp/hot", label: "Hot Deals", icon: Flame, badge: "hot" },
+  { href: "/vp/email", label: "Email Dealflow", icon: Mail, badge: "email" },
   { href: "/vp/open-items", label: "Open Items", icon: ListChecks, badge: "openItems" },
   { href: "/vp/sources", label: "Source Directory", icon: Globe },
+  { href: "/vp/logs", label: "Refresh Logs", icon: ScrollText },
+  { href: "/vp/import", label: "Import Master", icon: FileUp },
 ];
 
 /** Value Partners sidebar. Desktop: fixed 224px column. Mobile: top bar + slide-over. */
@@ -28,7 +32,7 @@ export function VpSidebar({ user, counts, canSwitch }: { user: string; counts: V
   useEffect(() => setOpen(false), [path]);
 
   const nav = (large: boolean) => (
-    <nav className="flex-1 space-y-0.5 p-2.5">
+    <nav className="scroll-thin flex-1 space-y-0.5 overflow-y-auto p-2.5">
       {NAV.map(({ href, label, icon: Icon, badge }) => {
         const active = href === "/vp" ? path === "/vp" : path.startsWith(href);
         const n = badge ? counts[badge] : 0;
@@ -49,7 +53,7 @@ export function VpSidebar({ user, counts, canSwitch }: { user: string; counts: V
             {n > 0 && (
               <span
                 className={cx("num shrink-0 rounded-full px-1.5 py-px text-[10.5px] font-semibold leading-4", badge === "hot" ? "bg-neg text-white" : "bg-accent text-on-accent")}
-                title={badge === "fresh" ? "Unreviewed (Screening) deals" : badge === "hot" ? "HOT deals" : "Open items not done"}
+                title={badge === "fresh" ? "Unreviewed (New / Screening) deals" : badge === "hot" ? "HOT deals" : badge === "email" ? "New deal emails (not Out of Box)" : "Open items not done"}
               >
                 {n > 99 ? "99+" : n}
               </span>
@@ -62,7 +66,10 @@ export function VpSidebar({ user, counts, canSwitch }: { user: string; counts: V
 
   const footer = (
     <>
-      {canSwitch && <PortalSwitch href="/" label="LCP portal" collapsed={false} />}
+      <div className="shrink-0 border-t border-line px-3 py-2">
+        <VpPlaybookButton />
+      </div>
+      {canSwitch && <PortalSwitch current="VP" collapsed={false} />}
       <SignOut user={user} collapsed={false} action="/api/auth/logout?portal=vp" />
     </>
   );
@@ -107,7 +114,7 @@ export function VpSidebar({ user, counts, canSwitch }: { user: string; counts: V
           </Link>
         </div>
         {nav(false)}
-        <div className="px-4 pb-2 text-[10.5px] leading-snug text-faint">Great Neck, NY · Principal Buyer</div>
+        <div className="px-4 pb-2 text-[10.5px] leading-snug text-faint">Value Partners · Great Neck, NY</div>
         {footer}
       </aside>
     </>

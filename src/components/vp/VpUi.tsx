@@ -57,6 +57,7 @@ const SECTIONS: { title: string; fields: FieldDef[] }[] = [
       { key: "unitsOrSf", label: "Units or SF", kind: "num" },
       { key: "bbl", label: "BBL", kind: "text" },
       { key: "driveTimeMin", label: "Drive time (min)", kind: "num" },
+      { key: "yearBuilt", label: "Year built", kind: "num" },
       { key: "listingUrl", label: "Listing URL", kind: "text", wide: true },
     ],
   },
@@ -65,7 +66,7 @@ const SECTIONS: { title: string; fields: FieldDef[] }[] = [
     fields: [
       { key: "status", label: "Status", kind: "select", options: VP_STATUSES },
       { key: "liveOrArchive", label: "Live / Archive", kind: "select", options: VP_LIVE },
-      { key: "mandateFit", label: "Mandate fit", kind: "select", options: VP_FITS },
+      { key: "mandateFit", label: "Mandate fit (blank = score with playbook)", kind: "select", options: ["", ...VP_FITS] },
       { key: "gateReason", label: "Gate reason", kind: "text" },
       { key: "dateIn", label: "Date in", kind: "date" },
       { key: "lastContact", label: "Last contact", kind: "date" },
@@ -86,7 +87,7 @@ const SECTIONS: { title: string; fields: FieldDef[] }[] = [
       { key: "askPrice", label: "Ask price ($)", kind: "num" },
       { key: "targetPrice", label: "Target price ($)", kind: "num", internal: true },
       { key: "walkAwayPrice", label: "Walk-away price ($)", kind: "num", internal: true },
-      { key: "priceBasis", label: "Price basis", kind: "select", options: ["", ...VP_PRICE_BASIS] },
+      { key: "priceBasis", label: "Price basis", kind: "text", wide: true },
       { key: "noi", label: "NOI ($)", kind: "num" },
       { key: "capAtAsk", label: "Cap at ask (%)", kind: "num" },
       { key: "freeMarketPct", label: "Free market (%)", kind: "num" },
@@ -123,7 +124,7 @@ export function VpDealEditor({ deal, onClose, onSaved }: { deal: VpDealDTO | nul
   useEffect(() => {
     const f: Record<string, string> = {};
     for (const s of SECTIONS) for (const fd of s.fields) f[fd.key] = toInput(deal?.[fd.key], fd.kind);
-    if (!deal) Object.assign(f, { asset: "Multifamily", region: "Unknown", status: "Screening", liveOrArchive: "Live", mandateFit: "Needs Info", dateIn: new Date().toISOString().slice(0, 10) });
+    if (!deal) Object.assign(f, { asset: "Multifamily", region: "Unknown", status: "New", liveOrArchive: "Live", mandateFit: "", dateIn: new Date().toISOString().slice(0, 10) });
     setForm(f);
   }, [deal]);
   useEffect(() => {
@@ -184,6 +185,7 @@ export function VpDealEditor({ deal, onClose, onSaved }: { deal: VpDealDTO | nul
                       <textarea value={form[fd.key] ?? ""} onChange={(e) => setForm({ ...form, [fd.key]: e.target.value })} rows={2} className={cx(input, "h-auto py-1.5")} />
                     ) : (
                       <input
+                        list={fd.key === "priceBasis" ? "vp-price-basis" : undefined}
                         type={fd.kind === "date" ? "date" : "text"}
                         inputMode={fd.kind === "num" ? "decimal" : undefined}
                         value={form[fd.key] ?? ""}
@@ -198,6 +200,11 @@ export function VpDealEditor({ deal, onClose, onSaved }: { deal: VpDealDTO | nul
             </fieldset>
           ))}
         </div>
+        <datalist id="vp-price-basis">
+          {VP_PRICE_BASIS.map((o) => (
+            <option key={o} value={o} />
+          ))}
+        </datalist>
         <div className="flex justify-end gap-2 border-t border-line px-5 py-3">
           <button type="button" onClick={onClose} className="h-8 rounded-md border border-line px-3 text-[12px] text-ink-2 hover:bg-line-2">Cancel</button>
           <button type="submit" disabled={busy} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-accent px-3.5 text-[12px] font-medium text-on-accent hover:bg-accent-deep disabled:opacity-60">

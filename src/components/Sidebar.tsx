@@ -129,7 +129,7 @@ export function Sidebar({ user, activeSources, newEmailDeals: serverEmailDeals, 
               </button>
             </div>
             <NavLinks path={path} collapsed={false} large activeSources={activeSources} newEmailDeals={newEmailDeals} freshDeals={freshDeals} />
-            {canSwitch && <PortalSwitch href="/vp" label="VP portal" collapsed={false} />}
+            {canSwitch && <PortalSwitch current="LCP" collapsed={false} />}
             <SignOut user={user} collapsed={false} />
           </aside>
         </div>
@@ -175,7 +175,7 @@ export function Sidebar({ user, activeSources, newEmailDeals: serverEmailDeals, 
             </RailTip>
           </div>
         )}
-        {canSwitch && <PortalSwitch href="/vp" label="VP portal" collapsed={collapsed} />}
+        {canSwitch && <PortalSwitch current="LCP" collapsed={collapsed} />}
         <SignOut user={user} collapsed={collapsed} />
       </aside>
     </>
@@ -233,20 +233,39 @@ function NavLinks({ path, collapsed, large, activeSources, newEmailDeals, freshD
   );
 }
 
-/** Subtle footer link to the other portal — only for users whose portal scope is BOTH. */
-export function PortalSwitch({ href, label, collapsed }: { href: string; label: string; collapsed: boolean }) {
+/** Portal switcher (LCP | Value Partners) in the sidebar footer — shown to users whose portal scope is BOTH. */
+export function PortalSwitch({ current, collapsed }: { current: "LCP" | "VP"; collapsed: boolean }) {
+  const other = current === "LCP" ? { href: "/vp", label: "Value Partners" } : { href: "/", label: "LCP" };
+  if (collapsed) {
+    return (
+      <div className="flex shrink-0 justify-center border-t border-line py-2">
+        <RailTip label={`Switch to ${other.label}`}>
+          <Link href={other.href} aria-label={`Switch to ${other.label}`} className="rounded-md p-1.5 text-muted hover:bg-line-2 hover:text-ink">
+            <ArrowLeftRight size={14} strokeWidth={1.75} />
+          </Link>
+        </RailTip>
+      </div>
+    );
+  }
+  const opts = [
+    { key: "LCP", href: "/", label: "LCP" },
+    { key: "VP", href: "/vp", label: "Value Partners" },
+  ] as const;
   return (
-    <div className={cx("shrink-0 border-t border-line", collapsed ? "flex justify-center py-2" : "px-3 py-2")}>
-      <RailTip label={collapsed ? `Switch to ${label}` : null}>
-        <Link
-          href={href}
-          aria-label={`Switch to ${label}`}
-          className={cx("flex items-center gap-2 rounded-md text-[11.5px] text-muted transition-colors hover:bg-line-2 hover:text-ink", collapsed ? "p-1.5" : "px-2 py-1.5")}
-        >
-          <ArrowLeftRight size={14} strokeWidth={1.75} className="shrink-0" />
-          {!collapsed && <span className="truncate">Switch to {label}</span>}
-        </Link>
-      </RailTip>
+    <div className="shrink-0 border-t border-line px-3 py-2">
+      <div role="tablist" aria-label="Portal" className="flex h-7 items-center rounded-md border border-line bg-alabaster p-0.5 text-[11.5px]">
+        {opts.map((o) => (
+          <Link
+            key={o.key}
+            href={o.href}
+            role="tab"
+            aria-selected={current === o.key}
+            className={cx("flex h-full flex-1 items-center justify-center rounded px-2 transition-colors", current === o.key ? "bg-surface font-medium text-ink shadow-[0_0_0_1px_var(--color-line)]" : "text-muted hover:text-ink")}
+          >
+            {o.label}
+          </Link>
+        ))}
+      </div>
     </div>
   );
 }

@@ -1,12 +1,15 @@
 /** Value Partners data access. Server-only: touches only the Vp* models, never LCP tables. */
-import type { VpDeal } from "@prisma/client";
+import type { Prisma, VpDeal } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { VP_ARCHIVE_STATUSES, VP_ASSETS, VP_FITS, VP_LIVE, VP_PRICE_BASIS, VP_REGIONS, VP_STATUSES, oneOf, type VpDealDTO } from "./constants";
+import { VP_ARCHIVE_STATUSES, VP_ASSETS, VP_FITS, VP_LIVE, VP_REGIONS, VP_STATUSES, oneOf, type VpDealDTO } from "./constants";
+import { scoreVpDeal } from "./scoring";
 import { VP_SOURCE_SEED } from "./sources-seed";
 
 export function toVpDTO(d: VpDeal): VpDealDTO {
   const iso = (x: Date | null) => (x ? x.toISOString() : null);
-  return { ...d, dateIn: d.dateIn.toISOString(), lastContact: iso(d.lastContact), soldDate: iso(d.soldDate), updatedAt: d.updatedAt.toISOString() };
+  const { importMeta: _meta, ...rest } = d;
+  void _meta;
+  return { ...rest, dateIn: iso(d.dateIn), lastContact: iso(d.lastContact), soldDate: iso(d.soldDate), updatedAt: d.updatedAt.toISOString(), createdAt: d.createdAt.toISOString() };
 }
 
 /** Seeds the Source Directory on first use (only when the VP source table is empty). */
@@ -22,7 +25,7 @@ export async function nextDealCode(): Promise<string> {
   return `VP-${max + 1}`;
 }
 
-const STR = ["property", "submarket", "brokerFirm", "brokerContact", "brokerEmail", "j51Or421a", "whyKilledOrIssue", "latestNote", "nextStep", "buyer", "saleSource", "sellerBasis", "bbl", "listingUrl", "sourceName", "gateReason"] as const;
+const STR = ["property", "submarket", "brokerFirm", "brokerContact", "brokerEmail", "j51Or421a", "whyKilledOrIssue", "latestNote", "nextStep", "buyer", "saleSource", "sellerBasis", "bbl", "listingUrl", "sourceName", "gateReason", "priceBasis"] as const;
 const NUM = ["unitsOrSf", "askPrice", "targetPrice", "walkAwayPrice", "noi", "capAtAsk", "freeMarketPct", "occupancyPct", "soldPrice"] as const;
 const DATES = ["dateIn", "lastContact", "soldDate"] as const;
 
@@ -39,6 +42,7 @@ export function vpDealData(body: Record<string, unknown>): { data: Record<string
     if (v != null && !Number.isFinite(v)) return { data, error: `${k} must be a number` };
     data[k] = v;
   }
+  if ("yearBuilt" in body) data.yearBuilt = body.yearBuilt === "" || body.yearBuilt == null ? null : Math.round(Number(body.yearBuilt)) || null;
   if ("driveTimeMin" in body) data.driveTimeMin = body.driveTimeMin === "" || body.driveTimeMin == null ? null : Math.round(Number(body.driveTimeMin)) || null;
   for (const k of DATES) {
     if (!(k in body)) continue;
@@ -47,9 +51,11 @@ export function vpDealData(body: Record<string, unknown>): { data: Record<string
     if (k === "dateIn" && !t) continue;
     data[k] = t;
   }
-  const enums: [string, readonly string[], boolean][] = [["asset", VP_ASSETS, false], ["region", VP_REGIONS, false], ["status", VP_STATUSES, false], ["liveOrArchive", VP_LIVE, false], ["mandateFit", VP_FITS, false], ["priceBasis", VP_PRICE_BASIS, true]];
+  const enums: [string, readonly string[], boolean][] = [["asset", VP_ASSETS, false], ["region", VP_REGIONS, false], ["status", VP_STATUSES, false], ["liveOrArchive", VP_LIVE, false], ["mandateFit", VP_FITS, false]];
+  // priceBasis is free text: the master workbook carries detailed basis notes beyond the four manual values (VP_PRICE_BASIS)
   for (const [k, list, nullable] of enums) {
     if (!(k in body)) continue;
+    if (k === "mandateFit" && (body[k] === "" || body[k] == null)) continue; // blank = let the playbook score it
     if (nullable && (body[k] === "" || body[k] == null)) data[k] = null;
     else if (oneOf(list, body[k])) data[k] = body[k];
     else return { data, error: `${k} must be one of: ${list.join(", ")}` };
@@ -61,4 +67,24 @@ export function vpDealData(body: Record<string, unknown>): { data: Record<string
   }
   if ("property" in data && !data.property) return { data, error: "Property is required" };
   return { data };
+}
+
+/** Playbook fit + gate reason for a deal row (status is never changed here). */
+export function scoreFields(d: Parameters<typeof scoreVpDeal>[0]): { mandateFit: string; gateReason: string } {
+  const s = scoreVpDeal(d);
+  return { mandateFit: s.fit, gateReason: s.gateReason };
+}
+
+/** Re-scores every deal's mandate fit + gate reason against the playbook. Status, notes and prices are untouched. */
+export async function rescoreAll(): Promise<{ scored: number; byFit: Record<string, number> }> {
+  const deals = await prisma.vpDeal.findMany();
+  const byFit: Record<string, number> = {};
+  const ops: Prisma.PrismaPromise<unknown>[] = [];
+  for (const d of deals) {
+    const s = scoreFields(d);
+    byFit[s.mandateFit] = (byFit[s.mandateFit] ?? 0) + 1;
+    if (s.mandateFit !== d.mandateFit || s.gateReason !== d.gateReason) ops.push(prisma.vpDeal.update({ where: { id: d.id }, data: s }));
+  }
+  for (let i = 0; i < ops.length; i += 100) await prisma.$transaction(ops.slice(i, i + 100));
+  return { scored: deals.length, byFit };
 }

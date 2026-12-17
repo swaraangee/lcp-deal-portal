@@ -296,9 +296,9 @@ model VpDeal {
   region           String        @default("Unknown") /// Brooklyn | Manhattan | Bronx | Queens | Staten Island | New Jersey | Connecticut | Westchester / Hudson Valley | Long Island | Unknown
   submarket        String?
   unitsOrSf        Float? /// units for multifamily / mixed-use, SF for retail / industrial
-  status           String        @default("Screening") /// HOT | Active | Screening | Confirm | Watch | Killed / Passed | Lost / Off Market | Archived | Duplicate
+  status           String        @default("New") /// New | HOT | Active | Screening | Confirm | Watch | Reviewed | Killed / Passed | Lost / Off Market | Archived | Duplicate
   liveOrArchive    String        @default("Live") /// Live | Archive
-  dateIn           DateTime      @default(now())
+  dateIn           DateTime?     @default(now()) /// null = blank "Date In" in the imported master (never faked)
   lastContact      DateTime?
   brokerFirm       String?
   brokerContact    String?
@@ -327,6 +327,9 @@ model VpDeal {
   mandateFit       String        @default("Needs Info") /// Strong Fit | Partial Fit | Needs Info | Out of Box
   gateReason       String?
   isHot            Boolean       @default(false)
+  yearBuilt        Int? /// pre-1974 + 6 units + no free-market count ⇒ presumed stabilized (Needs Info)
+  /// Raw master-sheet columns with no dedicated field (Days Quiet, Sold vs Ask, partial sold dates, …) — kept verbatim
+  importMeta       Json?
   refreshLogId     String? /// refresh run that brought the deal in (Fresh Dealflow groups by it)
   refreshLog       VpRefreshLog? @relation(fields: [refreshLogId], references: [id], onDelete: SetNull)
   createdAt        DateTime      @default(now())
@@ -335,6 +338,7 @@ model VpDeal {
   @@index([status])
   @@index([liveOrArchive])
   @@index([dateIn])
+  @@index([listingUrl])
 }
 
 model VpSource {
@@ -366,14 +370,61 @@ model VpOpenItem {
 }
 
 model VpRefreshLog {
-  id             String   @id @default(cuid())
-  timestamp      DateTime @default(now())
-  emailsImported Int      @default(0)
-  sourcesScanned Int      @default(0)
-  newDealsAdded  Int      @default(0)
-  errors         String?
-  notes          String?
-  deals          VpDeal[]
+  id               String    @id @default(cuid())
+  /// web = VpSource websites · email = VP acquisitions inbox. Each run of the 8:00 AM job writes one row per kind.
+  kind             String    @default("web")
+  trigger          String    @default("manual") /// cron | manual
+  status           String    @default("running") /// running | success | partial | failed | skipped
+  timestamp        DateTime  @default(now()) /// started at
+  finishedAt       DateTime?
+  emailsImported   Int       @default(0)
+  sourcesScanned   Int       @default(0)
+  sourcesSucceeded Int       @default(0)
+  listingsFound    Int       @default(0)
+  newDealsAdded    Int       @default(0)
+  autoKilled       Int       @default(0)
+  duplicates       Int       @default(0)
+  errors           String?
+  notes            String?
+  details          String? /// JSON: per-source results
+  deals            VpDeal[]
+
+  @@index([timestamp])
+}
+
+/// VP acquisitions inbox (acquisitions@valuep.com) — mirrors LCP EmailDeal, with real-estate fields.
+model VpEmailDeal {
+  id               String    @id @default(cuid())
+  messageId        String    @unique
+  subject          String
+  senderName       String?
+  senderEmail      String?
+  receivedAt       DateTime
+  snippet          String?
+  bodyText         String?
+  attachments      String? /// JSON string[]
+  isDeal           Boolean   @default(false)
+  flagReason       String?
+  extractedProperty String?
+  brokerFirm       String?
+  asset            String?
+  region           String?
+  submarket        String?
+  unitsOrSf        Float?
+  askPrice         Float?
+  noi              Float?
+  capAtAsk         Float?
+  mandateFit       String    @default("Needs Info")
+  gateReason       String?
+  status           String    @default("New") /// New | Promoted | Dismissed
+  promotedDealId   String?
+  actedBy          String?
+  actedAt          DateTime?
+  mailbox          String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([status, isDeal, receivedAt])
 }
 
 /// "What Moses should know" bullets on the VP Summary page.
@@ -382,5 +433,24 @@ model VpBrief {
   text      String
   position  Int      @default(0)
   createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// BROKER DIRECTORY tab of the master workbook — who sent us what. Deal counts are computed live from VpDeal.brokerFirm.
+model VpBroker {
+  id          String    @id @default(cuid())
+  firm        String    @unique
+  contacts    String?
+  emails      String?
+  notes       String?
+  lastDealIn  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+/// VP-only key/value state (inbox UID cursors, refresh lock) — never shares LCP's AppMeta.
+model VpMeta {
+  key       String   @id
+  value     String
   updatedAt DateTime @updatedAt
 }

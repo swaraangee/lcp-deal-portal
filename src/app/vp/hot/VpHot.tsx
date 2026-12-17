@@ -42,7 +42,7 @@ export function VpHot({ initial, openItems }: { initial: VpDealDTO[]; openItems:
         )}
         <div className="grid gap-3 xl:grid-cols-2">
           {deals.map((d) => {
-            const quiet = daysQuiet(d);
+            const quiet = daysQuiet(d) ?? 0;
             const ppu = askPerUnit(d);
             const tva = targetVsAsk(d);
             const items = openItems.filter((i) => i.dealCode === d.dealCode);

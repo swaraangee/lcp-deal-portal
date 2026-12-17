@@ -15,7 +15,7 @@ export default async function VpSummaryPage() {
     prisma.vpDeal.count({ where: { mandateFit: "Needs Info", liveOrArchive: "Live" } }),
     prisma.vpOpenItem.count({ where: { done: false } }),
     prisma.vpBrief.findMany({ orderBy: [{ position: "asc" }, { createdAt: "asc" }] }),
-    prisma.vpRefreshLog.findFirst({ orderBy: { timestamp: "desc" } }),
+    prisma.vpRefreshLog.findFirst({ where: { kind: "web", status: { not: "running" } }, orderBy: { timestamp: "desc" } }),
     prisma.vpDeal.count({ where: { liveOrArchive: "Live" } }),
   ]);
   const status = Object.fromEntries(byStatus.map((r) => [r.status, r._count._all]));
@@ -23,7 +23,7 @@ export default async function VpSummaryPage() {
   const total = byStatus.reduce((s, r) => s + r._count._all, 0);
   const kpis: { label: string; value: number; href: string; tone?: string }[] = [
     { label: "HOT", value: status.HOT ?? 0, href: "/vp/hot", tone: "text-neg" },
-    { label: "Screening", value: status.Screening ?? 0, href: "/vp/fresh", tone: "text-accent-deep" },
+    { label: "New / Screening", value: (status.New ?? 0) + (status.Screening ?? 0), href: "/vp/fresh", tone: "text-accent-deep" },
     { label: "Needs Info", value: needsInfo, href: "/vp/deals?fit=Needs%20Info" },
     { label: "Open Items", value: openItems, href: "/vp/open-items" },
     { label: "Live Deals", value: live, href: "/vp/deals" },

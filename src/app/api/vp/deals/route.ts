@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { nextDealCode, toVpDTO, vpDealData } from "@/lib/vp/data";
+import { nextDealCode, scoreFields, toVpDTO, vpDealData } from "@/lib/vp/data";
 
 export const dynamic = "force-dynamic";
 
@@ -9,12 +9,17 @@ export async function GET() {
   return NextResponse.json(deals.map(toVpDTO));
 }
 
-/** Add a deal by hand (broker email, call, OM). New deals start in Screening so they show up in Fresh Dealflow. */
+/** Add a deal by hand (broker email, call, OM). New deals start as New (Fresh Dealflow); fit is scored by the playbook unless given. */
 export async function POST(req: Request) {
   const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
   if (!String(body.property ?? "").trim()) return NextResponse.json({ error: "Property is required" }, { status: 400 });
-  const { data, error } = vpDealData({ status: "Screening", ...body });
+  const { data, error } = vpDealData({ status: "New", ...body });
   if (error) return NextResponse.json({ error }, { status: 400 });
+  if (!data.mandateFit) {
+    const s = scoreFields(data as Parameters<typeof scoreFields>[0]);
+    data.mandateFit = s.mandateFit;
+    data.gateReason ??= s.gateReason;
+  }
   for (let attempt = 0; attempt < 3; attempt++) {
     const dealCode = typeof body.dealCode === "string" && /^VP-\d+$/i.test(body.dealCode.trim()) && attempt === 0 ? body.dealCode.trim().toUpperCase() : await nextDealCode();
     try {
