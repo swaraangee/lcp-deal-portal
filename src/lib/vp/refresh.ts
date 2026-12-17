@@ -12,7 +12,7 @@ import { robotsAllows } from "@/lib/robots";
 import { ScrapeContext, loadPage } from "@/lib/scrapers";
 import { addressKey, extractCreFacts, type CreFacts } from "./extract";
 import { haversineMiles, scoreVpDeal, VP_HQ } from "./scoring";
-import { nextDealCode } from "./data";
+import { ensureVpSources, nextDealCode } from "./data";
 import { scanVpInbox, vpImapAccounts, VP_INBOX_HINT } from "./email";
 import { acquireVpLock, releaseVpLock } from "./meta";
 
@@ -126,6 +126,7 @@ export async function runVpRefresh(trigger: "cron" | "manual", opts: { budgetMs?
 }
 
 async function runWeb(trigger: string, deadline: number): Promise<NonNullable<VpRunResult["web"]>> {
+  await ensureVpSources(); // seed + one-time catalog fixes, so the cron never scans known-broken URLs
   const log = await prisma.vpRefreshLog.create({ data: { kind: "web", trigger } });
   const sources = await prisma.vpSource.findMany({ where: { status: "Active", listingsUrl: { not: null } }, orderBy: { lastRunAt: { sort: "asc", nulls: "first" } } });
   const existing = await prisma.vpDeal.findMany({ select: { property: true, listingUrl: true } });

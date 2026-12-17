@@ -74,7 +74,8 @@ export function VpPlaybookButton({ className }: { className?: string }) {
                 <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">Information hold → Needs Info (never kill on missing data)</h3>
                 <ul className="list-disc space-y-1 pl-4 text-ink-2">
                   <li>Pre-1974, 6+ units, no free-market count → &quot;Presumed stabilized — verify DHCR&quot;</li>
-                  <li>Missing NOI, address, ask, free-market %, or occupancy</li>
+                  <li>Missing NOI, address, ask, or free-market %</li>
+                  <li>Occupancy not listed is a note only — it never holds a deal back from Strong / Partial Fit</li>
                 </ul>
               </section>
               <section>

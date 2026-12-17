@@ -155,6 +155,8 @@ export interface VpScore {
   verdict: "Hard Kill" | "Information Hold" | "Clears Yield" | "Price Gap / Reprice";
   kills: string[];
   holds: string[];
+  /** Soft notes (e.g. occupancy not listed) — shown in the gate reason, never affect the fit. */
+  flags: string[];
   yield: YieldCheck | null;
   /** One-line reason for the gateReason column. */
   gateReason: string;
@@ -232,7 +234,9 @@ export function scoreVpDeal(d: VpScoreInput): VpScore {
   if (d.noi == null && d.capAtAsk == null) holds.push("Missing NOI");
   if (!d.property || !RX.address.test(d.property)) holds.push("Missing address");
   if (d.askPrice == null) holds.push("Missing ask");
-  if (d.occupancyPct == null) holds.push("Missing occupancy");
+  // Soft flags: noted in the gate reason, never change the fit (the master workbook has no occupancy column)
+  const flags: string[] = [];
+  if (d.occupancyPct == null) flags.push("Occupancy not listed — confirm with rent roll");
 
   const y = quickYield(d);
   let fit: VpFit;
@@ -243,6 +247,7 @@ export function scoreVpDeal(d: VpScoreInput): VpScore {
   else [fit, verdict] = ["Partial Fit", "Price Gap / Reprice"];
 
   const yieldNote = y ? `${y.capPct.toFixed(2)}% cap → ${y.label}${!y.clears && y.repricePrice ? ` (clears at ${money(y.repricePrice)})` : ""}` : null;
-  const gateReason = (kills.length ? `HARD KILL: ${kills.join("; ")}` : holds.length ? `${holds.join("; ")}${yieldNote ? ` · ${yieldNote}` : ""}` : yieldNote ?? "Price Gap / Reprice").slice(0, 400);
-  return { fit, verdict, kills, holds, yield: y, gateReason, suggestedStatus: kills.length ? "Killed / Passed" : "Screening" };
+  const base = kills.length ? `HARD KILL: ${kills.join("; ")}` : holds.length ? `${holds.join("; ")}${yieldNote ? ` · ${yieldNote}` : ""}` : yieldNote ?? "Price Gap / Reprice";
+  const gateReason = (kills.length || !flags.length ? base : `${base} · Note: ${flags.join("; ")}`).slice(0, 400);
+  return { fit, verdict, kills, holds, flags, yield: y, gateReason, suggestedStatus: kills.length ? "Killed / Passed" : "Screening" };
 }

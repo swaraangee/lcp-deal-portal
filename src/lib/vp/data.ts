@@ -3,7 +3,8 @@ import type { Prisma, VpDeal } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { VP_ARCHIVE_STATUSES, VP_ASSETS, VP_FITS, VP_LIVE, VP_REGIONS, VP_STATUSES, oneOf, type VpDealDTO } from "./constants";
 import { scoreVpDeal } from "./scoring";
-import { VP_SOURCE_SEED } from "./sources-seed";
+import { VP_SOURCE_CATALOG_VERSION, VP_SOURCE_FIXES, VP_SOURCE_SEED } from "./sources-seed";
+import { readVpMeta, writeVpMeta } from "./meta";
 
 export function toVpDTO(d: VpDeal): VpDealDTO {
   const iso = (x: Date | null) => (x ? x.toISOString() : null);
@@ -12,11 +13,23 @@ export function toVpDTO(d: VpDeal): VpDealDTO {
   return { ...rest, dateIn: iso(d.dateIn), lastContact: iso(d.lastContact), soldDate: iso(d.soldDate), updatedAt: d.updatedAt.toISOString(), createdAt: d.createdAt.toISOString() };
 }
 
-/** Seeds the Source Directory on first use (only when the VP source table is empty). */
+/**
+ * Seeds the Source Directory on first use (only when the VP source table is empty), then applies catalog fixes once
+ * (tracked in VpMeta) to rows that still carry the original seeded URL.
+ */
 export async function ensureVpSources(): Promise<void> {
-  if ((await prisma.vpSource.count()) > 0) return;
-  await prisma.vpSource.createMany({ data: VP_SOURCE_SEED, skipDuplicates: true });
+  if ((await prisma.vpSource.count()) === 0) {
+    await prisma.vpSource.createMany({ data: VP_SOURCE_SEED, skipDuplicates: true });
+    await writeVpMeta(CATALOG_KEY, VP_SOURCE_CATALOG_VERSION);
+    return;
+  }
+  if (((await readVpMeta<number>(CATALOG_KEY)) ?? 1) >= VP_SOURCE_CATALOG_VERSION) return;
+  for (const f of VP_SOURCE_FIXES) {
+    await prisma.vpSource.updateMany({ where: { name: f.name, listingsUrl: f.oldUrl }, data: { listingsUrl: f.listingsUrl, status: f.status, lastError: null } });
+  }
+  await writeVpMeta(CATALOG_KEY, VP_SOURCE_CATALOG_VERSION);
 }
+const CATALOG_KEY = "sourceCatalogVersion";
 
 /** Next VP-### code: one past the highest existing number (VP-701 for an empty book). */
 export async function nextDealCode(): Promise<string> {
