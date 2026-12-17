@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { vpPasswordIsSeparate } from "@/lib/auth";
 import { LoginForm } from "../LoginForm";
+import { SwitchPortal } from "../SwitchPortal";
 import { VpMark } from "@/components/vp/VpBrand";
 
 export const dynamic = "force-dynamic";
@@ -14,6 +15,7 @@ export default async function VpLoginPage({ searchParams }: { searchParams: Prom
   return (
     <div className="vp-theme flex min-h-screen items-center justify-center bg-[#0c1a30] px-4 [background-image:radial-gradient(1200px_600px_at_50%_-10%,#1b2f4f_0%,transparent_60%)]">
       <div className="w-full max-w-[400px]">
+        <SwitchPortal className="text-[#9fb0c8] hover:text-white" />
         <div className="intro mb-6 flex items-center gap-3" style={{ "--i": 0 } as React.CSSProperties}>
           <VpMark size={36} />
           <div className="leading-tight">
