@@ -409,3 +409,37 @@ html[data-reveal] .rise {
     transition-duration: 1ms !important;
   }
 }
+
+/*
+ * Value Partners portal (/vp/*, /login/vp): navy / slate / gold. Same token names, so every shared component
+ * re-themes; only the values change. Light: slate page, navy ink, antique-gold accent. Dark: deep navy + warm gold.
+ */
+.vp-theme {
+  --color-alabaster: #f4f5f7;
+  --color-ink: #0f1f3d;
+  --color-ink-2: #2a3a56;
+  --color-muted: #56657d;
+  --color-logo: #0f1f3d;
+  --color-accent: #a88445;
+  --color-accent-deep: #7c5f2a;
+  --color-accent-soft: #faf5ea;
+  --color-accent-line: #e6d6b3;
+  --color-on-accent: #ffffff;
+  --color-vp-navy: #0f1f3d;
+}
+.dark .vp-theme {
+  --color-alabaster: #080d16;
+  --color-surface: #0f1726;
+  --color-ink: #e9edf3;
+  --color-ink-2: #c4cddb;
+  --color-muted: #93a1b6;
+  --color-line: #1f2a3d;
+  --color-line-2: #151e2e;
+  --color-line-strong: #33415a;
+  --color-logo: #e9edf3;
+  --color-accent: #d4b072;
+  --color-accent-deep: #e6c891;
+  --color-accent-soft: #241d10;
+  --color-accent-line: #5a4826;
+  --color-on-accent: #0f1726;
+}

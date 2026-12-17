@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Loader2, Lock, ShieldAlert } from "lucide-react";
 import { LOGIN_REVEAL_KEY } from "@/components/Reveal";
 
-export function LoginForm({ next }: { next: string }) {
+export function LoginForm({ next, portal = "LCP" }: { next: string; portal?: "LCP" | "VP" }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [err, setErr] = useState<{ text: string; restricted: boolean } | null>(null);
@@ -22,7 +22,7 @@ export function LoginForm({ next }: { next: string }) {
     e.preventDefault();
     setBusy(true);
     setErr(null);
-    const res = await fetch("/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password }) });
+    const res = await fetch("/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password, portal }) });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) {
       setBusy(false);
@@ -43,7 +43,7 @@ export function LoginForm({ next }: { next: string }) {
     <form onSubmit={submit} className="mt-5 space-y-3.5">
       <label className="intro block" style={{ "--i": 4 } as React.CSSProperties}>
         <span className="mb-1 block text-[11px] text-muted">Work email</span>
-        <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" placeholder="you@legacycp1.com" required className={input} />
+        <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" placeholder={portal === "VP" ? "you@company.com" : "you@legacycp1.com"} required className={input} />
       </label>
       <label className="intro block" style={{ "--i": 5 } as React.CSSProperties}>
         <span className="mb-1 block text-[11px] text-muted">Team password</span>

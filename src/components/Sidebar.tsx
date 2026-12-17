@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { BriefcaseBusiness, Globe, Sparkles, KeyRound, LogOut, Mail, Menu, PanelLeftClose, PanelLeftOpen, ScrollText, Target, UsersRound, X } from "lucide-react";
+import { ArrowLeftRight, BriefcaseBusiness, Globe, Sparkles, KeyRound, LogOut, Mail, Menu, PanelLeftClose, PanelLeftOpen, ScrollText, Target, UsersRound, X } from "lucide-react";
 import { cx } from "@/lib/format";
 import { ThemeToggle } from "./Theme";
 
@@ -30,7 +30,7 @@ export const FRESH_BADGE_EVENT = "lcp:fresh-badge";
  * Desktop: collapsible sidebar — the collapse / expand button sits at the top beside the logo; collapsed, it becomes a
  * 68px icon rail with hover tooltips. State persisted in localStorage. Mobile (< 768px): top bar + slide-over menu.
  */
-export function Sidebar({ user, activeSources, newEmailDeals: serverEmailDeals, freshDeals: serverFresh }: { user: string; activeSources: number | null; newEmailDeals: number | null; freshDeals: number | null }) {
+export function Sidebar({ user, activeSources, newEmailDeals: serverEmailDeals, freshDeals: serverFresh, canSwitch = false }: { user: string; activeSources: number | null; newEmailDeals: number | null; freshDeals: number | null; canSwitch?: boolean }) {
   const [liveFresh, setLiveFresh] = useState<number | null>(null);
   useEffect(() => setLiveFresh(null), [serverFresh]);
   useEffect(() => {
@@ -97,7 +97,7 @@ export function Sidebar({ user, activeSources, newEmailDeals: serverEmailDeals, 
     };
   }, [mobileOpen]);
 
-  if (path === "/login") return null;
+  if (path.startsWith("/login")) return null;
 
   return (
     <>
@@ -129,6 +129,7 @@ export function Sidebar({ user, activeSources, newEmailDeals: serverEmailDeals, 
               </button>
             </div>
             <NavLinks path={path} collapsed={false} large activeSources={activeSources} newEmailDeals={newEmailDeals} freshDeals={freshDeals} />
+            {canSwitch && <PortalSwitch href="/vp" label="VP portal" collapsed={false} />}
             <SignOut user={user} collapsed={false} />
           </aside>
         </div>
@@ -174,6 +175,7 @@ export function Sidebar({ user, activeSources, newEmailDeals: serverEmailDeals, 
             </RailTip>
           </div>
         )}
+        {canSwitch && <PortalSwitch href="/vp" label="VP portal" collapsed={collapsed} />}
         <SignOut user={user} collapsed={collapsed} />
       </aside>
     </>
@@ -231,9 +233,27 @@ function NavLinks({ path, collapsed, large, activeSources, newEmailDeals, freshD
   );
 }
 
-function SignOut({ user, collapsed }: { user: string; collapsed: boolean }) {
+/** Subtle footer link to the other portal — only for users whose portal scope is BOTH. */
+export function PortalSwitch({ href, label, collapsed }: { href: string; label: string; collapsed: boolean }) {
   return (
-    <form action="/api/auth/logout" method="post" className={cx("flex shrink-0 items-center border-t border-line", collapsed ? "justify-center py-2" : "justify-between gap-2 px-4 py-2.5")}>
+    <div className={cx("shrink-0 border-t border-line", collapsed ? "flex justify-center py-2" : "px-3 py-2")}>
+      <RailTip label={collapsed ? `Switch to ${label}` : null}>
+        <Link
+          href={href}
+          aria-label={`Switch to ${label}`}
+          className={cx("flex items-center gap-2 rounded-md text-[11.5px] text-muted transition-colors hover:bg-line-2 hover:text-ink", collapsed ? "p-1.5" : "px-2 py-1.5")}
+        >
+          <ArrowLeftRight size={14} strokeWidth={1.75} className="shrink-0" />
+          {!collapsed && <span className="truncate">Switch to {label}</span>}
+        </Link>
+      </RailTip>
+    </div>
+  );
+}
+
+export function SignOut({ user, collapsed, action = "/api/auth/logout" }: { user: string; collapsed: boolean; action?: string }) {
+  return (
+    <form action={action} method="post" className={cx("flex shrink-0 items-center border-t border-line", collapsed ? "justify-center py-2" : "justify-between gap-2 px-4 py-2.5")}>
       {!collapsed && (
         <div className="min-w-0 leading-tight">
           <div className="text-[10px] uppercase tracking-[0.12em] text-faint">Signed in</div>
@@ -250,7 +270,7 @@ function SignOut({ user, collapsed }: { user: string; collapsed: boolean }) {
 }
 
 /** Tooltip bubble to the right of a rail item; shown on hover / keyboard focus of the enclosing `.group`. */
-function Tip({ children }: { children: React.ReactNode }) {
+export function Tip({ children }: { children: React.ReactNode }) {
   return (
     <span
       role="tooltip"
@@ -261,7 +281,7 @@ function Tip({ children }: { children: React.ReactNode }) {
   );
 }
 
-function RailTip({ label, children }: { label: string | null; children: React.ReactNode }) {
+export function RailTip({ label, children }: { label: string | null; children: React.ReactNode }) {
   if (!label) return <>{children}</>;
   return (
     <span className="group relative inline-flex">

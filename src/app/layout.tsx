@@ -1,13 +1,8 @@
 import type { Metadata } from "next";
 import { Inter, Newsreader } from "next/font/google";
-import { Sidebar } from "@/components/Sidebar";
 import { Toaster } from "@/components/ui";
 import { themeScript } from "@/components/Theme";
-import { RevealCurtain, revealScript } from "@/components/Reveal";
-import { currentUser } from "@/lib/session";
-import { activeSourceCount } from "@/lib/mandate";
-import { newRelevantCount } from "@/lib/email-deals";
-import { freshDealCount } from "@/lib/deals";
+import { revealScript } from "@/components/Reveal";
 import "./globals.css";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
@@ -18,8 +13,11 @@ export const metadata: Metadata = {
   description: "Legacy Capital Partners — internal deal sourcing & pipeline intelligence",
 };
 
-export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const [user, activeSources, newEmailDeals, freshDeals] = await Promise.all([currentUser(), activeSourceCount(), newRelevantCount(), freshDealCount()]);
+/**
+ * Shell shared by both portals and the login pages. Each portal brings its own sidebar + data in its layout:
+ * (lcp)/layout.tsx for Legacy Capital Partners, vp/layout.tsx for Value Partners.
+ */
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={`${inter.variable} ${newsreader.variable}`} suppressHydrationWarning>
       <head>
@@ -29,12 +27,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <script dangerouslySetInnerHTML={{ __html: revealScript }} />
       </head>
       <body className="bg-alabaster font-sans text-[13px] leading-5 text-ink">
-        <div className="flex min-h-screen flex-col md:flex-row">
-          <Sidebar user={user} activeSources={activeSources} newEmailDeals={newEmailDeals} freshDeals={freshDeals} />
-          <main className="min-w-0 flex-1">{children}</main>
-        </div>
+        {children}
         <Toaster />
-        <RevealCurtain />
       </body>
     </html>
   );

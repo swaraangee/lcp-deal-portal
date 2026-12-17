@@ -8,7 +8,7 @@
  */
 export const LOGIN_REVEAL_KEY = "lcp.reveal"; // set by the login form right before it enters the portal
 
-export const revealScript = `(function(){try{var r=document.documentElement,s=sessionStorage;if(window.matchMedia("(prefers-reduced-motion: reduce)").matches)return;var login=location.pathname==="/login";var a=null;if(login){if(!s.getItem("lcp.loginIntro")){s.setItem("lcp.loginIntro","1");a="data-login-intro";}}else if(s.getItem("${LOGIN_REVEAL_KEY}")||!s.getItem("lcp.entered")){s.removeItem("${LOGIN_REVEAL_KEY}");a="data-reveal";}if(!login)s.setItem("lcp.entered","1");if(a){r.setAttribute(a,"");setTimeout(function(){r.removeAttribute(a);},1600);}}catch(e){}})();`;
+export const revealScript = `(function(){try{var r=document.documentElement,s=sessionStorage;if(window.matchMedia("(prefers-reduced-motion: reduce)").matches)return;var login=location.pathname.indexOf("/login")===0;var a=null;if(login){if(!s.getItem("lcp.loginIntro")){s.setItem("lcp.loginIntro","1");a="data-login-intro";}}else if(s.getItem("${LOGIN_REVEAL_KEY}")||!s.getItem("lcp.entered")){s.removeItem("${LOGIN_REVEAL_KEY}");a="data-reveal";}if(!login)s.setItem("lcp.entered","1");if(a){r.setAttribute(a,"");setTimeout(function(){r.removeAttribute(a);},1600);}}catch(e){}})();`;
 
 /** Full-screen curtain shown only while html[data-reveal] is set (display: none otherwise). */
 export function RevealCurtain() {

@@ -12,6 +12,50 @@ export const SESSION_MAX_AGE = 60 * 60 * 24 * 30; // 30 days
 /** The only people allowed into the portal (compared case-insensitively). */
 export const ALLOWED_EMAILS = ["ms@legacycp1.com", "nf@legacycp1.com", "sp@legacycp1.com"] as const;
 
+/**
+ * Portal scope. LCP = Legacy Capital Partners deal portal (/, /fresh, … and its APIs); VP = Value Partners real
+ * estate portal (/vp/*, /api/vp/*); BOTH = either, with a portal switcher in the sidebar footer.
+ * The scope is looked up from the email on every request (not baked into the cookie), so changing it takes effect
+ * at once. Defaults: the team above has BOTH. Overrides / extra users via env:
+ *   PORTAL_ACCESS="someone@valuepartners.com=VP,nf@legacycp1.com=LCP"
+ * An email listed there is allowed to sign in (same TEAM_ACCESS_PASSWORD) even if it isn't in ALLOWED_EMAILS.
+ */
+export type Portal = "LCP" | "VP";
+export type PortalScope = Portal | "BOTH";
+const DEFAULT_SCOPE: PortalScope = "BOTH";
+
+function scopeOverrides(): Map<string, PortalScope> {
+  const m = new Map<string, PortalScope>();
+  for (const part of (process.env.PORTAL_ACCESS ?? "").split(/[,;\n]/)) {
+    const [e, s] = part.split("=").map((x) => x?.trim());
+    const scope = s?.toUpperCase();
+    if (e && (scope === "LCP" || scope === "VP" || scope === "BOTH")) m.set(normalizeEmail(e), scope);
+  }
+  return m;
+}
+
+/** The portal scope of an allowed email, or null if the email may not sign in at all. */
+export function portalScope(raw: unknown): PortalScope | null {
+  const email = normalizeEmail(raw);
+  if (!email) return null;
+  const o = scopeOverrides().get(email);
+  if (o) return o;
+  return (ALLOWED_EMAILS as readonly string[]).includes(email) ? DEFAULT_SCOPE : null;
+}
+
+export function canAccess(scope: PortalScope | null, portal: Portal): boolean {
+  return scope === "BOTH" || scope === portal;
+}
+
+/** Landing page for a portal. */
+export const PORTAL_HOME: Record<Portal, string> = { LCP: "/", VP: "/vp" };
+export const PORTAL_LOGIN: Record<Portal, string> = { LCP: "/login/lcp", VP: "/login/vp" };
+
+/** Which portal a path belongs to: /vp/* and /api/vp/* are Value Partners, everything else is LCP. */
+export function portalOfPath(pathname: string): Portal {
+  return /^\/(api\/)?vp(\/|$)/.test(pathname) ? "VP" : "LCP";
+}
+
 export const ACCESS_RESTRICTED_MESSAGE = "Access restricted to authorized Legacy Capital Partners team members.";
 
 export function normalizeEmail(raw: unknown): string {
@@ -19,7 +63,7 @@ export function normalizeEmail(raw: unknown): string {
 }
 
 export function isAllowedEmail(raw: unknown): boolean {
-  return (ALLOWED_EMAILS as readonly string[]).includes(normalizeEmail(raw));
+  return portalScope(raw) !== null;
 }
 
 export function teamPassword(): string {

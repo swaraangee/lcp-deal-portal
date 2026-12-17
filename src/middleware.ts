@@ -1,9 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { authMode, SESSION_COOKIE, sessionEmail } from "@/lib/auth";
+import { authMode, canAccess, PORTAL_HOME, PORTAL_LOGIN, portalOfPath, portalScope, SESSION_COOKIE, sessionEmail } from "@/lib/auth";
 import { EMAIL_COOKIE, EMAIL_NOT_CONFIGURED, emailPassword, hasEmailAccess, isProtectedEmailApi } from "@/lib/email-access";
 
 /** Paths reachable without a session. /api/cron and /api/email-scan validate CRON_SECRET (or the session) themselves. */
-const PUBLIC = [/^\/login\/?$/, /^\/api\/auth\//, /^\/api\/cron\//, /^\/api\/email-scan\/?$/];
+const PUBLIC = [/^\/login(\/(lcp|vp))?\/?$/, /^\/api\/auth\//, /^\/api\/cron\//, /^\/api\/email-scan\/?$/];
 
 export async function middleware(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
@@ -13,19 +13,28 @@ export async function middleware(req: NextRequest) {
 
   const mode = authMode();
   const isApi = pathname.startsWith("/api/");
+  const portal = portalOfPath(pathname);
   if (mode === "open-dev") return (await emailGate(req, null)) ?? NextResponse.next();
 
   if (mode === "misconfigured") {
     if (isApi) return NextResponse.json({ error: "TEAM_ACCESS_PASSWORD is not configured on the server." }, { status: 503 });
-    return NextResponse.redirect(new URL("/login?error=config", req.url));
+    return NextResponse.redirect(new URL(`${PORTAL_LOGIN[portal]}?error=config`, req.url));
   }
 
   const email = await sessionEmail(req.cookies.get(SESSION_COOKIE)?.value);
-  if (email) return (await emailGate(req, email)) ?? NextResponse.next();
+  if (email) {
+    // Portal separation: an LCP-only session never reaches /vp/*, a VP-only session never reaches LCP routes.
+    const scope = portalScope(email);
+    if (!canAccess(scope, portal)) {
+      if (isApi) return NextResponse.json({ error: `Your account does not have access to the ${portal === "VP" ? "Value Partners" : "LCP"} portal.` }, { status: 403 });
+      return NextResponse.redirect(new URL(PORTAL_HOME[scope === "VP" ? "VP" : "LCP"], req.url));
+    }
+    return (await emailGate(req, email)) ?? NextResponse.next();
+  }
 
   if (isApi) return NextResponse.json({ error: "Sign in required" }, { status: 401 });
-  const login = new URL("/login", req.url);
-  if (pathname !== "/") login.searchParams.set("next", `${pathname}${search}`);
+  const login = new URL(portal === "VP" ? PORTAL_LOGIN.VP : "/login", req.url);
+  if (pathname !== PORTAL_HOME[portal]) login.searchParams.set("next", `${pathname}${search}`);
   return NextResponse.redirect(login);
 }
 
