@@ -5,7 +5,7 @@
  */
 import { after, NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { authMode, canAccess, portalScope, SESSION_COOKIE, sessionEmail } from "@/lib/auth";
+import { authMode, canAccess, SESSION_COOKIE, sessionInfo, sessionScope } from "@/lib/auth";
 import { isCronAuth } from "@/lib/cron-refresh";
 import { runVpRefresh } from "./refresh";
 
@@ -32,8 +32,7 @@ export function chainVp(req: Request, lcpResponse: Response): void {
 export async function handleVpCron(req: Request): Promise<Response> {
   const cron = isCronAuth(req) || vercelHeader(req);
   if (!cron && authMode() !== "open-dev") {
-    const email = await sessionEmail((await cookies()).get(SESSION_COOKIE)?.value);
-    if (!email || !canAccess(portalScope(email), "VP")) return NextResponse.json({ error: "Unauthorized — cron token or VP sign-in required" }, { status: 401 });
+    if (!canAccess(sessionScope(await sessionInfo((await cookies()).get(SESSION_COOKIE)?.value)), "VP")) return NextResponse.json({ error: "Unauthorized — cron token or VP sign-in required" }, { status: 401 });
   }
   const trigger = new URL(req.url).searchParams.get("t") === "manual" || !cron ? "manual" : "cron";
   return NextResponse.json(await runVpRefresh(trigger, { budgetMs: 270_000 }));

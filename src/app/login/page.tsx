@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { LoginForm } from "./LoginForm";
 
 export const dynamic = "force-dynamic";
@@ -31,6 +32,9 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           )}
         </div>
         <p className="intro mt-4 text-center text-[11px] text-faint" style={{ "--i": 8 } as React.CSSProperties}>Great Neck, NY · acquisitions@legacycp1.com</p>
+        <p className="intro mt-2 text-center text-[11.5px]" style={{ "--i": 9 } as React.CSSProperties}>
+          <Link href="/login/vp" className="text-muted underline-offset-2 transition-colors hover:text-ink hover:underline">Value Partners Real Estate? Sign in here →</Link>
+        </p>
       </div>
     </div>
   );

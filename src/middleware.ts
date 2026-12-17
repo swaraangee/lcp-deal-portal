@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { authMode, canAccess, PORTAL_HOME, PORTAL_LOGIN, portalOfPath, portalScope, SESSION_COOKIE, sessionEmail } from "@/lib/auth";
+import { authMode, canAccess, PORTAL_HOME, PORTAL_LOGIN, portalOfPath, SESSION_COOKIE, sessionInfo, sessionScope } from "@/lib/auth";
 import { EMAIL_COOKIE, EMAIL_NOT_CONFIGURED, emailPassword, hasEmailAccess, isProtectedEmailApi } from "@/lib/email-access";
 
 /** Paths reachable without a session. /api/cron and /api/email-scan validate CRON_SECRET (or the session) themselves. */
@@ -21,15 +21,17 @@ export async function middleware(req: NextRequest) {
     return NextResponse.redirect(new URL(`${PORTAL_LOGIN[portal]}?error=config`, req.url));
   }
 
-  const email = await sessionEmail(req.cookies.get(SESSION_COOKIE)?.value);
-  if (email) {
-    // Portal separation: an LCP-only session never reaches /vp/*, a VP-only session never reaches LCP routes.
-    const scope = portalScope(email);
+  const session = await sessionInfo(req.cookies.get(SESSION_COOKIE)?.value);
+  const scope = sessionScope(session);
+  if (session && scope) {
+    const email = session.email;
+    // Portal separation: an LCP-only session never reaches /vp/*; a VP-only scope or a VP_TEAM_PASSWORD
+    // session never reaches LCP routes.
     if (!canAccess(scope, portal)) {
       if (isApi) return NextResponse.json({ error: `Your account does not have access to the ${portal === "VP" ? "Value Partners" : "LCP"} portal.` }, { status: 403 });
       return NextResponse.redirect(new URL(PORTAL_HOME[scope === "VP" ? "VP" : "LCP"], req.url));
     }
-    return (await emailGate(req, email)) ?? NextResponse.next();
+    return (await emailGate(req, session.vpOnly ? null : email)) ?? NextResponse.next();
   }
 
   if (isApi) return NextResponse.json({ error: "Sign in required" }, { status: 401 });

@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import Link from "next/link";
+import { vpPasswordIsSeparate } from "@/lib/auth";
 import { LoginForm } from "../LoginForm";
 import { VpMark } from "@/components/vp/VpBrand";
 
@@ -27,10 +29,13 @@ export default async function VpLoginPage({ searchParams }: { searchParams: Prom
               Sign-in is disabled: <code>TEAM_ACCESS_PASSWORD</code> is not set on the server.
             </div>
           ) : (
-            <LoginForm next={next} portal="VP" />
+            <LoginForm next={next} portal="VP" passwordLabel={vpPasswordIsSeparate() ? "Value Partners password" : "Team password"} />
           )}
         </div>
-        <p className="intro mt-4 text-center text-[11px] tracking-[0.04em] text-[#9fb0c8]" style={{ "--i": 8 } as React.CSSProperties}>Value Partners · Great Neck, NY · Principal Buyer</p>
+        <p className="intro mt-4 text-center text-[11px] tracking-[0.04em] text-[#9fb0c8]" style={{ "--i": 8 } as React.CSSProperties}>Value Partners Real Estate · Great Neck, NY · acquisitions@valuep.com</p>
+        <p className="intro mt-2 text-center text-[11.5px]" style={{ "--i": 9 } as React.CSSProperties}>
+          <Link href="/login/lcp" className="text-[#c9a96a]/80 underline-offset-2 transition-colors hover:text-[#e6c891] hover:underline">Legacy Capital Partners? Sign in here →</Link>
+        </p>
       </div>
     </div>
   );

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Loader2, Lock, ShieldAlert } from "lucide-react";
 import { LOGIN_REVEAL_KEY } from "@/components/Reveal";
 
-export function LoginForm({ next, portal = "LCP" }: { next: string; portal?: "LCP" | "VP" }) {
+export function LoginForm({ next, portal = "LCP", passwordLabel = "Team password" }: { next: string; portal?: "LCP" | "VP"; passwordLabel?: string }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [err, setErr] = useState<{ text: string; restricted: boolean } | null>(null);
@@ -46,7 +46,7 @@ export function LoginForm({ next, portal = "LCP" }: { next: string; portal?: "LC
         <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" placeholder={portal === "VP" ? "you@company.com" : "you@legacycp1.com"} required className={input} />
       </label>
       <label className="intro block" style={{ "--i": 5 } as React.CSSProperties}>
-        <span className="mb-1 block text-[11px] text-muted">Team password</span>
+        <span className="mb-1 block text-[11px] text-muted">{passwordLabel}</span>
         <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required className={input} />
       </label>
       {err && (

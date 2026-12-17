@@ -70,6 +70,17 @@ export function teamPassword(): string {
   return (process.env.TEAM_ACCESS_PASSWORD ?? "").trim();
 }
 
+/** Value Partners sign-in password: VP_TEAM_PASSWORD when set, otherwise the shared team password. */
+export function vpPassword(): string {
+  return (process.env.VP_TEAM_PASSWORD ?? "").trim() || teamPassword();
+}
+
+/** True when /login/vp has its own password (VP_TEAM_PASSWORD set and different from TEAM_ACCESS_PASSWORD). */
+export function vpPasswordIsSeparate(): boolean {
+  const vp = (process.env.VP_TEAM_PASSWORD ?? "").trim();
+  return Boolean(vp) && vp !== teamPassword();
+}
+
 /** Without a password: production fails closed, local development stays open. */
 export function authMode(): "enforced" | "open-dev" | "misconfigured" {
   if (teamPassword()) return "enforced";
@@ -95,15 +106,27 @@ function b64urlDecode(s: string): string | null {
   }
 }
 
-async function sign(email: string, password: string): Promise<string> {
+async function sign(email: string, password: string, grant = ""): Promise<string> {
   const key = await crypto.subtle.importKey("raw", enc.encode(password), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  return toHex(await crypto.subtle.sign("HMAC", key, enc.encode(`lcp-session-v2|${email}`)));
+  return toHex(await crypto.subtle.sign("HMAC", key, enc.encode(`lcp-session-v2|${email}${grant}`)));
 }
 
-/** Cookie value for a signed-in (already verified) email. */
+/** VP-only sessions carry this marker before the signature: "<b64url(email)>.vp-<HMAC(VP_TEAM_PASSWORD, …|VP)>". */
+const VP_ONLY = "vp-";
+
+/** Cookie value for a signed-in (already verified) email — a full team session. */
 export async function sessionToken(email: string, password = teamPassword()): Promise<string> {
   const e = normalizeEmail(email);
   return `${b64urlEncode(e)}.${await sign(e, password)}`;
+}
+
+/**
+ * Session from a VP_TEAM_PASSWORD sign-in: valid for the Value Partners portal only, signed with the VP password
+ * (rotating VP_TEAM_PASSWORD signs these out; it never grants LCP access).
+ */
+export async function vpOnlySessionToken(email: string): Promise<string> {
+  const e = normalizeEmail(email);
+  return `${b64urlEncode(e)}.${VP_ONLY}${await sign(e, vpPassword(), "|VP")}`;
 }
 
 /** Constant-time string comparison. */
@@ -115,12 +138,34 @@ export function safeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-/** The signed-in email if the cookie is genuine and the email is still allowed, else null. */
+/**
+ * The signed-in email of a FULL team session (team password), else null. VP-only sessions return null here, so
+ * every LCP check built on this (manual daily refresh, inbox scan, Email Dealflow unlock) rejects them.
+ */
 export async function sessionEmail(cookieValue: string | undefined): Promise<string | null> {
+  const s = await sessionInfo(cookieValue);
+  return s && !s.vpOnly ? s.email : null;
+}
+
+/** Any genuine session: full team session, or VP-only (VP_TEAM_PASSWORD sign-in). */
+export async function sessionInfo(cookieValue: string | undefined): Promise<{ email: string; vpOnly: boolean } | null> {
   if (!cookieValue || !teamPassword()) return null;
   const dot = cookieValue.indexOf(".");
   if (dot <= 0) return null;
   const email = b64urlDecode(cookieValue.slice(0, dot));
   if (!email || !isAllowedEmail(email)) return null;
-  return safeEqual(cookieValue.slice(dot + 1), await sign(email, teamPassword())) ? email : null;
+  const sig = cookieValue.slice(dot + 1);
+  if (sig.startsWith(VP_ONLY)) {
+    // only while a separate VP password exists; if VP_TEAM_PASSWORD is removed these sessions end
+    return vpPasswordIsSeparate() && safeEqual(sig.slice(VP_ONLY.length), await sign(email, vpPassword(), "|VP")) ? { email, vpOnly: true } : null;
+  }
+  return safeEqual(sig, await sign(email, teamPassword())) ? { email, vpOnly: false } : null;
+}
+
+/** Effective portal scope of a session: a VP-only session can never reach LCP. */
+export function sessionScope(s: { email: string; vpOnly: boolean } | null): PortalScope | null {
+  if (!s) return null;
+  const scope = portalScope(s.email);
+  if (!s.vpOnly) return scope;
+  return canAccess(scope, "VP") ? "VP" : null;
 }

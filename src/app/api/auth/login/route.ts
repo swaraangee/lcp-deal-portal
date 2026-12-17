@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { ACCESS_RESTRICTED_MESSAGE, canAccess, normalizeEmail, PORTAL_HOME, portalScope, safeEqual, SESSION_COOKIE, SESSION_MAX_AGE, sessionToken, teamPassword, type Portal } from "@/lib/auth";
+import { ACCESS_RESTRICTED_MESSAGE, canAccess, normalizeEmail, PORTAL_HOME, portalScope, safeEqual, SESSION_COOKIE, SESSION_MAX_AGE, sessionToken, teamPassword, vpOnlySessionToken, vpPassword, vpPasswordIsSeparate, type Portal } from "@/lib/auth";
 
 const slow = () => new Promise((r) => setTimeout(r, 800)); // slow down guessing
 
@@ -15,9 +15,11 @@ export async function POST(req: Request) {
     await slow();
     return NextResponse.json({ error: portal === "VP" ? "Access restricted to authorized Value Partners team members." : ACCESS_RESTRICTED_MESSAGE }, { status: 403 });
   }
-  if (!safeEqual(String(body.password ?? ""), teamPassword())) {
+  // /login/vp checks VP_TEAM_PASSWORD when it is set (else the shared team password); /login/lcp the team password
+  const expected = portal === "VP" ? vpPassword() : teamPassword();
+  if (!safeEqual(String(body.password ?? ""), expected)) {
     await slow();
-    return NextResponse.json({ error: "Incorrect team password." }, { status: 401 });
+    return NextResponse.json({ error: portal === "VP" && vpPasswordIsSeparate() ? "Incorrect Value Partners password." : "Incorrect team password." }, { status: 401 });
   }
   if (!canAccess(scope, portal)) {
     return NextResponse.json({ error: portal === "VP" ? "This account has access to the LCP portal only — sign in at /login/lcp." : "This account has access to the Value Partners portal only — sign in at /login/vp." }, { status: 403 });
@@ -25,7 +27,9 @@ export async function POST(req: Request) {
 
   const res = NextResponse.json({ ok: true, email, scope, home: PORTAL_HOME[portal] });
   const secure = process.env.NODE_ENV === "production";
-  res.cookies.set(SESSION_COOKIE, await sessionToken(email), { httpOnly: true, secure, sameSite: "lax", path: "/", maxAge: SESSION_MAX_AGE });
+  // A separate VP password yields a VP-only session: it can never open LCP routes.
+  const token = portal === "VP" && vpPasswordIsSeparate() ? await vpOnlySessionToken(email) : await sessionToken(email);
+  res.cookies.set(SESSION_COOKIE, token, { httpOnly: true, secure, sameSite: "lax", path: "/", maxAge: SESSION_MAX_AGE });
   res.cookies.delete("lcp_user"); // legacy display-name cookie from the shared-password gate
   return res;
 }
