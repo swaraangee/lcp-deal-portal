@@ -3,6 +3,8 @@
  * permits). Pure fetch + parse, no caching: submarket-data.ts caches them at runtime and
  * scripts/vp-submarket-snapshot.ts uses the same code to build the checked-in baseline.
  */
+import type { Sale } from "./submarket-types";
+
 export const STATE_FIPS: Record<string, "NY" | "NJ" | "CT"> = { "36": "NY", "34": "NJ", "09": "CT" };
 
 /** Monthly rents ending at Zori.month: [months skipped after `start`, then one value per month (null = gap)] */
@@ -158,4 +160,94 @@ export async function fetchPermits(today = new Date()): Promise<Permits> {
     }
   }
   throw new Error("No recent building-permit file");
+}
+
+// ── Closed multifamily sales ────────────────────────────────────────────────────
+
+async function rows<T>(url: string, params: Record<string, string>): Promise<T[]> {
+  const body = await text(`${url}?${new URLSearchParams(params)}`);
+  const j = JSON.parse(body) as unknown;
+  if (!Array.isArray(j)) throw new Error(`unexpected answer from ${new URL(url).host}`);
+  return j as T[];
+}
+const num = (v: string | undefined) => Number((v ?? "").replace(/,/g, "")) || 0;
+export const titleCase = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim().replace(/(^|[\s/-])([a-z])/g, (_, a, b) => a + b.toUpperCase());
+
+/** Below these a recorded price is almost always a family, partial or related-party transfer, not a market sale. */
+export const MIN_PRICE = 250_000;
+export const MIN_PER_UNIT = 25_000;
+export const MIN_UNITS = 5;
+const NYC = "https://data.cityofnewyork.us/resource/";
+const BORO_COUNTY: Record<string, string> = { "1": "36061", "2": "36005", "3": "36047", "4": "36081", "5": "36085" };
+
+interface NycRow { borough: string; neighborhood: string; building_class_category: string; block: string; lot: string; address: string; zip_code?: string; residential_units?: string; commercial_units?: string; total_units?: string; gross_square_feet?: string; sale_price: string; sale_date: string }
+
+/**
+ * NYC Department of Finance rolling sales: rental apartment buildings of 5+ units over the trailing 12 months. A deal
+ * covering several buildings is recorded once per lot, each time at the full price, so lots sharing a price and date
+ * are joined into one sale when they are also near each other, number three or more, or share an unround price.
+ */
+export async function fetchNycSales(): Promise<Sale[]> {
+  const rental = /^(07|08|14) /;
+  const all = await rows<NycRow>(`${NYC}usep-8jbt.json`, {
+    $select: "borough,neighborhood,building_class_category,block,lot,address,zip_code,residential_units,commercial_units,total_units,gross_square_feet,sale_price,sale_date",
+    $where: `sale_price::number >= ${MIN_PRICE} and not (building_class_category like '01%' or building_class_category like '02%' or building_class_category like '09%' or building_class_category like '10%' or building_class_category like '12%' or building_class_category like '13%' or building_class_category like '15%' or building_class_category like '17%')`,
+    $limit: "20000",
+  });
+  const deals = new Map<string, NycRow[]>();
+  for (const r of all) {
+    if (/,\s*\S/.test(r.address)) continue; // an apartment number: one unit, not the building
+    const k = `${r.sale_price}|${r.sale_date}`;
+    deals.set(k, [...(deals.get(k) ?? []), r]);
+  }
+  const groups: NycRow[][] = [];
+  for (const g of deals.values()) {
+    if (g.length > 2 || num(g[0].sale_price) % 50_000) groups.push(g);
+    else {
+      const near = g.length === 2 && (g[0].zip_code === g[1].zip_code || g[0].neighborhood === g[1].neighborhood);
+      groups.push(...(near ? [g] : g.map((r) => [r])));
+    }
+  }
+  const out: Sale[] = [];
+  for (const g of groups) {
+    // a package that includes other property types has no usable price per unit
+    if (!g.every((r) => rental.test(r.building_class_category))) continue;
+    const add = (f: keyof NycRow) => g.reduce((t, r) => t + num(r[f]), 0);
+    const units = add("total_units");
+    const price = num(g[0].sale_price);
+    if (add("residential_units") < MIN_UNITS || add("commercial_units") > add("residential_units") || price / units < MIN_PER_UNIT) continue;
+    const zips = g.map((r) => r.zip_code ?? "");
+    const zip = zips.sort((a, b) => zips.filter((z) => z === b).length - zips.filter((z) => z === a).length)[0];
+    const lead = [...g].sort((a, b) => num(b.total_units) - num(a.total_units))[0];
+    const sf = g.every((r) => num(r.gross_square_feet) > 0) ? add("gross_square_feet") : null;
+    out.push({ address: titleCase(lead.address), lots: g.length, date: lead.sale_date.slice(0, 10), price, units, sf, county: BORO_COUNTY[lead.borough], zip, bbls: [lead, ...g.filter((r) => r !== lead)].map((r) => r.borough + r.block.padStart(5, "0") + r.lot.padStart(4, "0")) });
+  }
+  if (out.length < 100) throw new Error("NYC sales file looks incomplete");
+  // map points come from the city's lot file; without them, address reports fall back to the ZIP
+  const at = new Map<string, [number, number]>();
+  const lots = out.map((s) => s.bbls![0]);
+  const chunks = Array.from({ length: Math.ceil(lots.length / 400) }, (_, i) => lots.slice(i * 400, i * 400 + 400));
+  await Promise.all(chunks.map(async (c) => {
+    const found = await rows<{ bbl: string; latitude?: string; longitude?: string }>(`${NYC}64uk-42ks.json`, { $select: "bbl,latitude,longitude", $where: `bbl in(${c.join(",")})`, $limit: "500" }).catch(() => []);
+    for (const f of found) if (f.latitude && f.longitude) at.set(f.bbl.split(".")[0], [Number(Number(f.latitude).toFixed(4)), Number(Number(f.longitude).toFixed(4))]);
+  }));
+  return out.map((s) => ({ ...s, at: at.get(s.bbls![0]) }));
+}
+
+/** Connecticut OPM real estate sales: apartment property, no "non-use" flag. Published yearly, so the newest 12 months lag. */
+export async function fetchCtSales(townOf: Record<string, { id: string; county: string }>): Promise<Sale[]> {
+  const url = "https://data.ct.gov/resource/5mzw-sjtu.json";
+  const [{ d }] = await rows<{ d: string }>(url, { $select: "max(daterecorded) as d" });
+  const from = `${Number(d.slice(0, 4)) - 1}${d.slice(4, 10)}`;
+  const list = await rows<{ town: string; address?: string; daterecorded: string; saleamount: string; geo_coordinates?: { coordinates: [number, number] } }>(url, {
+    $select: "town,address,daterecorded,saleamount,geo_coordinates",
+    $where: `propertytype='Apartments' and nonusecode is null and daterecorded > '${from}' and saleamount::number >= ${MIN_PRICE}`,
+    $limit: "5000",
+  });
+  if (list.length < 20) throw new Error("Connecticut sales file looks incomplete");
+  return list.flatMap((r) => {
+    const t = townOf[r.town.toLowerCase()];
+    const c = r.geo_coordinates?.coordinates;
+    return t && r.address ? [{ address: `${titleCase(r.address)}, ${r.town}`, lots: 1, date: r.daterecorded.slice(0, 10), price: num(r.saleamount), units: null, sf: null, county: t.county, town: t.id, at: c && c[1] > 40 ? ([Number(c[1].toFixed(4)), Number(c[0].toFixed(4))] as [number, number]) : undefined }] : [];
+  });
 }

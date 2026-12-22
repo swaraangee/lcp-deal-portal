@@ -134,7 +134,11 @@ the ACS 5-year and HUD FMR releases (update the years at the top of the script f
 npx tsx scripts/vp-submarket-snapshot.ts
 npx tsx scripts/vp-submarket-tracts.ts     # Census tracts for exact-address reports
 npx tsx scripts/vp-submarket-history.ts    # rent, permit and vacancy history for the charts; metro and state totals
+npx tsx scripts/vp-submarket-market.ts     # crime figures (yearly) and New Jersey sales (`… sales`, monthly)
 ```
+Crime: FBI city, metro and state tables, NY State county totals and NYPD complaints by precinct, all saved. Sales: NYC Finance and
+Connecticut are read live; New Jersey deeds are saved, so re-run the script monthly to keep them current. Sold and tracked
+VP deals are matched in from the database (read-only; target and walk-away prices are never loaded).
 Picking an exact address sends that address to the Census Bureau's geocoder (free, no key); nothing is sent while typing.
 
 Optional keys: `CENSUS_API_KEY`, `BLS_API_KEY` (see `.env.example`).

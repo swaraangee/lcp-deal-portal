@@ -81,7 +81,7 @@ export interface Metric {
   /** second line: context for the headline value */
   detail?: string;
   /** set when the value is a stand-in, not a direct reading */
-  basis?: "Proxy";
+  basis?: "Proxy" | "Estimate" | "Published";
   src: Src | null;
 }
 export interface BedroomRow {
@@ -131,6 +131,48 @@ export interface SupplyTrend {
   sources: { what: string; basis: "Proxy" | "Published"; src: Src }[];
   notes: string[];
 }
+export type CrimeLevel = "Low" | "Moderate" | "High";
+export interface CrimeReport {
+  /** against the state, same year; null = no usable figure */
+  level: CrimeLevel | null;
+  /** average of the violent and property ratios to the state (1 = same rate) */
+  index: number | null;
+  basis: "Published" | "Estimate" | "Proxy";
+  /** what the figures cover, in words */
+  covers: string;
+  /** offenses per 1,000 residents. First column is the area; `level` rates the area against that column */
+  columns: { label: string; covers: string; violent: number; property: number; level: CrimeLevel | null }[];
+  sources: { what: string; basis: "Published" | "Estimate" | "Proxy"; src: Src }[];
+  notes: string[];
+}
+export interface SaleRow {
+  address: string;
+  /** "Oct 20, 2026", or a month alone when that is all the record has */
+  date: string;
+  units: number | null;
+  price: number;
+  perUnit: number | null;
+  perSf: number | null;
+  /** VP deals only: recorded NOI ÷ sale price, % */
+  cap: number | null;
+  source: string;
+}
+export interface SalesReport {
+  /** where the sales are, in words */
+  covers: string;
+  /** set when the area itself had too few sales, so a wider area is shown */
+  widened: boolean;
+  /** Proxy = the sales cover more than the area asked for */
+  basis: "Published" | "Proxy";
+  period: string;
+  /** the newest public records are more than a few months old */
+  dated: boolean;
+  count: number;
+  kpis: Metric[];
+  rows: SaleRow[];
+  sources: { what: string; basis: "Published" | "Estimate"; src: Src }[];
+  notes: string[];
+}
 export interface SubmarketReport {
   id: string;
   label: string;
@@ -142,6 +184,8 @@ export interface SubmarketReport {
   kpis: Metric[];
   profile: Metric[];
   comparison: Comparison;
+  crime: CrimeReport;
+  sales: SalesReport;
   rentTrend: RentTrend | null;
   supplyTrend: SupplyTrend;
   bedrooms: BedroomRow[];
@@ -206,4 +250,61 @@ export function parseAddressId(id: string): { miles: string; address: string } |
 export interface AreaMiss {
   error: string;
   options: AreaOption[];
+}
+
+/** [violent offenses, property offenses, residents] for one year */
+export type Offenses = [violent: number, property: number, residents: number];
+/** Saved crime figures (submarket-crime.ts). */
+export interface CrimeData {
+  builtOn: string;
+  /** FBI year used for cities, metros, New Jersey and Connecticut */
+  year: number;
+  /** year of the New York county totals */
+  nyCountyYear: number;
+  /** state abbreviation → year → offenses */
+  states: Record<string, Record<string, Offenses>>;
+  metros: Record<string, Offenses>;
+  /** area id ("town-…" / "place-…") → offenses reported by that municipality's police */
+  towns: Record<string, Offenses>;
+  /** New York counties outside the city, all agencies */
+  nyCounties: Record<string, Offenses>;
+  nyc: Offenses;
+  /** NYPD complaints by precinct: [violent, property, residents] */
+  precincts: Record<string, Offenses>;
+  /** New York City tract → precinct */
+  tractPrecinct: Record<string, string>;
+  /** New York City ZIP → [precinct, residents] */
+  zipPrecincts: Record<string, [string, number][]>;
+  /** ZIP outside New York City → area id of the municipality holding most of its land */
+  zipTown: Record<string, string>;
+}
+
+/** One closed sale from public records; a multi-building deal at one price is a single record. */
+export interface Sale {
+  address: string;
+  lots: number;
+  /** YYYY-MM-DD */
+  date: string;
+  price: number;
+  units: number | null;
+  sf: number | null;
+  county: string;
+  zip?: string;
+  /** area id of the municipality */
+  town?: string;
+  at?: [lat: number, lon: number];
+  bbls?: string[];
+}
+export interface SalesData {
+  builtOn: string;
+  nyc: Sale[];
+  nj: Sale[];
+  ct: Sale[];
+}
+
+const placeKey = (g: Geo) => `${g.county}|${g.name}`;
+/** County-subdivision code → area id. NY/NJ municipalities appear in the ACS as both place and town; the place wins. */
+export function townIds(geos: Geo[]): Map<string, string> {
+  const places = new Map(geos.filter((g) => g.kind === "place").map((g) => [placeKey(g), `place-${g.code}`]));
+  return new Map(geos.filter((g) => g.kind === "town").map((g) => [g.code, places.get(placeKey(g)) ?? `town-${g.code}`]));
 }

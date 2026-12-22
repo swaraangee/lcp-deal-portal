@@ -1,6 +1,7 @@
 /**
  * Value Partners · Submarket Analysis engine (server only). Free public data for NY, NJ and CT:
  *   Census ACS 5-year + Population Estimates, BLS LAUS, Zillow ZORI, HUD Small Area FMR, Census building permits.
+ *   Crime and closed sales are in submarket-market.ts.
  *
  * Every feed has a checked-in baseline (submarket-baseline.ts, built from the agencies' bulk files), so the page
  * works with no API keys and when a source is down. ZORI, BLS and permits are re-read live and cached. The Census
@@ -10,13 +11,16 @@
 import { unstable_cache } from "next/cache";
 import { BASELINE_JSON } from "./submarket-baseline";
 import { HOODS, slug } from "./submarket-hoods";
-import { fetchLaus, fetchPermits, fetchZori, STATE_FIPS, type LausPoint, type RentSeries, type Zori } from "./submarket-sources";
-import { ACS_FIELDS, addressId, ASSUMED_SF, parseAddressId, type AcsRow, type AreaMiss, type AreaOption, type Baseline, type BedroomRow, type Comparison, type Geo, type History, type Metric, type Src, type SubmarketReport, type SupplyTrend, type RentTrend, type Tract } from "./submarket-types";
+import { crimeReport, placeDeal, salesPeriod, salesReport, vpDeals, type DealRow, type Place, type PlacedDeal, type SalesFeed } from "./submarket-market";
+import { fetchCtSales, fetchLaus, fetchNycSales, fetchPermits, fetchZori, STATE_FIPS, type LausPoint, type RentSeries, type Zori } from "./submarket-sources";
+import { ACS_FIELDS, addressId, ASSUMED_SF, parseAddressId, townIds, type AcsRow, type AreaMiss, type AreaOption, type Baseline, type BedroomRow, type CrimeData, type Sale, type SalesData, type Comparison, type Geo, type History, type Metric, type Src, type SubmarketReport, type SupplyTrend, type RentTrend, type Tract } from "./submarket-types";
 
 let parsed: Baseline | null = null;
+let towns = new Map<string, string>();
 function baseline(): Baseline {
   if (parsed) return parsed;
   const b = JSON.parse(BASELINE_JSON) as Baseline;
+  towns = townIds(b.geos);
   // NY/NJ cities and boroughs appear twice in the ACS (as a place and as a county subdivision): keep the place
   const places = new Set(b.geos.filter((g) => g.kind === "place").map((g) => `${g.county}|${g.name}`));
   b.geos = b.geos.filter((g) => g.kind !== "town" || !places.has(`${g.county}|${g.name}`));
@@ -42,6 +46,8 @@ interface Area {
   /** exact-address areas: what the Census and rent figures actually cover */
   acsGeo?: string;
   rentGeo?: string;
+  /** the municipality the address is in */
+  town?: string;
   location?: SubmarketReport["location"];
 }
 interface Entry extends AreaOption {
@@ -217,6 +223,8 @@ interface Located {
   lat: number;
   lon: number;
   tract: string;
+  /** county-subdivision code */
+  sub: string;
 }
 
 /** Census Bureau geocoder (free, no key). Only called when someone picks the exact-address option. */
@@ -232,7 +240,7 @@ async function geocode(address: string): Promise<Located[]> {
     seen.add(m.matchedAddress);
     // "50 ROCKLAND RD, NORWALK, CT, 06854" → "50 Rockland Rd, Norwalk, CT 06854"
     const address = m.matchedAddress.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase()).replace(/\b(\d+)(St|Nd|Rd|Th)\b/g, (_, n, s) => n + s.toLowerCase()).replace(/, (Ny|Nj|Ct), (\d{5})$/, (_, s, z) => `, ${s.toUpperCase()} ${z}`);
-    return [{ address, lat: m.coordinates.y, lon: m.coordinates.x, tract }];
+    return [{ address, lat: m.coordinates.y, lon: m.coordinates.x, tract, sub: m.geographies["County Subdivisions"]?.[0]?.GEOID ?? "" }];
   });
 }
 
@@ -241,6 +249,11 @@ const loadTracts = () => (tracts ??= import("./submarket-tracts").then((m) => JS
 
 let history: Promise<History> | null = null;
 const loadHistory = () => (history ??= import("./submarket-history").then((m) => JSON.parse(m.HISTORY_JSON) as History));
+
+let crimeData: Promise<CrimeData> | null = null;
+const loadCrime = () => (crimeData ??= import("./submarket-crime").then((m) => JSON.parse(m.CRIME_JSON) as CrimeData));
+let salesData: Promise<SalesData> | null = null;
+const loadSales = () => (salesData ??= import("./submarket-sales").then((m) => JSON.parse(m.SALES_JSON) as SalesData));
 
 function milesBetween(aLat: number, aLon: number, bLat: number, bLon: number): number {
   const x = (bLon - aLon) * Math.cos(((aLat + bLat) / 2) * (Math.PI / 180));
@@ -252,7 +265,7 @@ async function resolveAddress(id: string, miles: string, typed: string): Promise
   const nearest = () => matchAddress(typed).slice(0, 4).map(option);
   let found: Located[];
   try {
-    found = await unstable_cache(() => geocode(address), ["vp-submarket-geocode-v1", address.toLowerCase()], { revalidate: 7 * 86_400 })();
+    found = await unstable_cache(() => geocode(address), ["vp-submarket-geocode-v2", address.toLowerCase()], { revalidate: 7 * 86_400 })();
   } catch (e) {
     console.warn("[vp/submarket] geocoder:", e instanceof Error ? e.message : e);
     return { error: "The Census address service isn't responding, so the exact location can't be found right now. Try again shortly, or use the nearest area.", options: nearest() };
@@ -280,6 +293,7 @@ async function resolveAddress(id: string, miles: string, typed: string): Promise
     zoriCounty: zip?.oldCounty ?? county,
     acsGeo: around,
     rentGeo: zip ? `ZIP ${zipCode}` : undefined,
+    town: towns.get(at.sub),
     location: { address: at.address, lat: at.lat, lon: at.lon, miles, tracts: near.length, homeTract: at.tract },
   };
 }
@@ -528,6 +542,94 @@ function supplyTrend(area: Area, hist: History, live: Baseline["permits"], jobs:
   };
 }
 
+// ── Crime and sales ─────────────────────────────────────────────────────────────
+
+const townInfo = (id: string) => {
+  const g = idx().byId.get(id);
+  return g ? { name: bare(g.name), pop: g.cur[0] ?? 0 } : null;
+};
+const townsOf = (county: string) => [...new Set([...towns].filter(([c]) => c.startsWith(county)).map(([, id]) => id))];
+
+function placeOf(area: Area, crime: CrimeData): Place {
+  const nyc = area.counties.every((c) => BOROUGH[c]);
+  const zips = area.zips.map((z) => z.code);
+  const whole = /^(ct)?county-/.test(area.id);
+  const list = nyc ? [] : area.id.startsWith("ctcounty-") ? area.geos.map((g) => `town-${g.code}`) : whole ? [] : /^(town|place)-/.test(area.id) ? [area.id] : area.town ? [area.town] : [...new Set(zips.flatMap((z) => crime.zipTown[z] ?? []))];
+  const around = nyc && zips.length === 1 ? HOODS.filter(([, , z]) => z.includes(zips[0]) && z.length > 5).sort((a, b) => a[2].length - b[2].length)[0] : undefined; // the smallest that holds it
+  return {
+    id: area.id,
+    label: area.label,
+    hood: around && { id: `hood-${slug(around[0])}`, label: around[0], zips: around[2].split(" ") },
+    counties: area.counties,
+    countyLabel: area.counties.map((c) => BOROUGH[c] ?? countyName(c)).join(" + "),
+    zips,
+    towns: list,
+    state: STATE_FIPS[area.counties[0].slice(0, 2)],
+    nyc,
+    whole,
+    location: area.location,
+  };
+}
+
+const REGION: Record<string, { county?: string; st: string }> = { Brooklyn: { county: "36047", st: "NY" }, Manhattan: { county: "36061", st: "NY" }, Bronx: { county: "36005", st: "NY" }, Queens: { county: "36081", st: "NY" }, "Staten Island": { county: "36085", st: "NY" }, "New Jersey": { st: "NJ" }, Connecticut: { st: "CT" }, "Westchester / Hudson Valley": { st: "NY" }, "Long Island": { st: "NY" } };
+/** Where a VP deal is, from its address, submarket and region. Anything ambiguous stays unplaced rather than guessed. */
+export function whereIs(d: DealRow): Pick<PlacedDeal, "county" | "zip" | "town" | "hood"> {
+  const region = REGION[d.region];
+  const boro = { "1": "36061", "2": "36005", "3": "36047", "4": "36081", "5": "36085" }[d.bbl?.replace(/\D/g, "").match(/^([1-5])\d{9}$/)?.[1] ?? ""];
+  const spot = (id: string | undefined) => {
+    const g = id ? idx().byId.get(id) : undefined;
+    return g ? { county: g.county, zip: g.kind === "zip" ? g.code : undefined, town: g.kind === "town" || g.kind === "place" ? id : undefined } : null;
+  };
+  const hood = d.submarket ? rankAreas(clean(d.submarket), undefined, true).find((e) => e.id.startsWith("hood-"))?.id : undefined;
+  const zip = [...d.property.matchAll(/\b(\d{5})\b/g)].map((m) => m[1]).reverse().find((z) => idx().byId.has(`zip-${z}`) && !d.property.startsWith(z));
+  const byZip = spot(zip && `zip-${zip}`);
+  if (byZip) return { ...byZip, hood };
+  const county = boro ?? region?.county;
+  if (county) return { county, hood };
+  // outside the city: a town named after a comma in the address, or in the submarket column
+  const st = region?.st ?? d.property.match(/\b(NY|NJ|CT)\b/)?.[1];
+  if (!st) return { hood };
+  const names = [...d.property.split(",").slice(1), d.submarket ?? ""].map((p) => clean(p).replace(/ (ny|nj|ct)$/, "")).filter((p) => p.length > 2);
+  for (const n of names) {
+    const hits = rankAreas(n, st, true).filter((e) => /^(town|place|county)-/.test(e.id));
+    if (hits.length === 1) return { ...spot(hits[0].id), hood };
+  }
+  return { hood };
+}
+
+async function salesFeed(place: Place, fallbacks: string[]): Promise<SalesFeed | null> {
+  const src = (name: string, url: string, data: Sale[], updated: string, mode: Src["mode"]): SalesFeed => ({ data, src: { name, url, period: salesPeriod(data), updated, geo: "", mode } });
+  if (place.state === "NY" && !place.nyc) return null;
+  const saved = await loadSales();
+  if (place.state === "NJ") return src("NJ Treasury SR-1A sales", "https://www.nj.gov/treasury/taxation/lpt/statdata.shtml", saved.nj, `Snapshot ${day(saved.builtOn)}`, "baseline");
+  const nyc = place.nyc;
+  const ctTowns = () => Object.fromEntries(baseline().geos.filter((g) => g.kind === "town" && g.state === "CT").map((g) => [bare(g.name).toLowerCase(), { id: `town-${g.code}`, county: g.county }]));
+  const f = nyc ? await feed("sales-nyc", "NYC property sales", DAY, fetchNycSales, () => saved.nyc, fallbacks) : await feed("sales-ct", "Connecticut property sales", 7 * DAY, () => fetchCtSales(ctTowns()), () => saved.ct, fallbacks);
+  const updated = `${f.mode === "live" ? "Checked" : "Snapshot"} ${day(f.mode === "live" ? f.at : saved.builtOn)}`;
+  return nyc ? src("NYC Finance Rolling Sales", "https://data.cityofnewyork.us/City-Government/NYC-Citywide-Rolling-Calendar-Sales/usep-8jbt", f.data, updated, f.mode) : src("CT OPM Real Estate Sales", "https://data.ct.gov/Housing-and-Development/Real-Estate-Sales-2001-2024-GL/5mzw-sjtu", f.data, updated, f.mode);
+}
+
+async function market(area: Area, hist: History, fallbacks: string[]): Promise<Pick<SubmarketReport, "crime" | "sales">> {
+  const crime = await loadCrime();
+  const place = placeOf(area, crime);
+  const today = new Date().toISOString().slice(0, 10);
+  const since = `${Number(today.slice(0, 4)) - 1}${today.slice(4)}`;
+  const [tractList, sales, deals] = await Promise.all([
+    place.nyc ? loadTracts() : [],
+    salesFeed(place, fallbacks),
+    vpDeals(new Date(since)).then((rows) => rows.map((d) => placeDeal(d, whereIs, since))).catch((e) => {
+      console.warn("[vp/submarket] VP deals:", e instanceof Error ? e.message : e);
+      return null;
+    }),
+  ]);
+  const metro = hist.regions.find((r) => r.counties.includes(area.counties[0]));
+  const countyPop = sum(area.counties.map((c) => idx().byId.get(`county-${c}`)?.cur[0] ?? 0));
+  return {
+    crime: crimeReport(place, crime, tractList, townInfo, townsOf, metro, countyPop, `Snapshot ${day(crime.builtOn)}`),
+    sales: salesReport(place, sales, deals, (id) => townInfo(id)?.name ?? id, today),
+  };
+}
+
 export async function submarketReport(id: string): Promise<SubmarketReport | AreaMiss> {
   const exact = parseAddressId(id);
   const area = exact ? await resolveAddress(id, exact.miles, exact.address) : resolve(id);
@@ -538,11 +640,12 @@ export async function submarketReport(id: string): Promise<SubmarketReport | Are
   const fallbacks: string[] = [];
   const censusKey = process.env.CENSUS_API_KEY?.trim();
   const lausSet = area.counties.every((c) => CORE_COUNTIES.includes(c)) ? CORE_COUNTIES : area.counties;
-  const [zori, permits, laus, acsLive] = await Promise.all([
+  const [zori, permits, laus, acsLive, extra] = await Promise.all([
     feed("zori", "Zillow ZORI", DAY, fetchZori, () => hist.zori, fallbacks),
     feed("permits", "Census building permits", 3 * DAY, () => fetchPermits(), () => b.permits, fallbacks),
     feed(`laus-${lausSet.join("-")}`, "BLS", 3 * DAY, () => fetchLaus(lausSet), () => b.laus, fallbacks),
     censusKey && !area.location ? feed(`acs-${id}`, "Census API", 7 * DAY, () => newerAcs(area, censusKey), () => null, fallbacks) : null,
+    market(area, hist, fallbacks),
   ]);
 
   const cur = acsLive?.data?.cur ?? combine(area.geos.map((g) => g.cur));
@@ -662,6 +765,7 @@ export async function submarketReport(id: string): Promise<SubmarketReport | Are
     kpis,
     profile,
     comparison: await compare(area, hist),
+    ...extra,
     rentTrend: rentTrend(rents, zori.data, zoriSrc),
     supplyTrend: supplyTrend(area, hist, permits.data, jobs, bps, pepSrc, bls),
     bedrooms,

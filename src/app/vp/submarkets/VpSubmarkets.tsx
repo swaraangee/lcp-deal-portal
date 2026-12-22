@@ -5,7 +5,7 @@ import { Loader2, MapPin, Printer, Search } from "lucide-react";
 import { cx } from "@/lib/format";
 import { Button } from "@/components/ui";
 import { RentGrowthChart, RentPathChart, SupplyChart } from "./SubmarketCharts";
-import { ASSUMED_SF, addressId, CORE_MARKETS, parseAddressId, RADII, type AreaMiss, type AreaOption, type Metric, type Src, type SubmarketReport } from "@/lib/vp/submarket-types";
+import { ASSUMED_SF, addressId, CORE_MARKETS, parseAddressId, RADII, type AreaMiss, type AreaOption, type CrimeLevel, type Metric, type Src, type SubmarketReport } from "@/lib/vp/submarket-types";
 
 /**
  * This page is always light (it is also the printed memo): the wrapper pins the light tokens whatever the portal
@@ -21,14 +21,19 @@ html,body,.vp-theme,.vp-submarket{background:#fff!important;min-height:0!importa
 .vp-submarket .keep{break-inside:avoid}
 .vp-submarket .overflow-x-auto{overflow:visible}
 .vp-submarket table{min-width:0!important}
-.vp-submarket .rents th,.vp-submarket .rents td{padding-left:7px;padding-right:7px;white-space:nowrap}
+.vp-submarket .rents th,.vp-submarket .rents td{padding-left:5px;padding-right:5px;white-space:nowrap}
+.vp-submarket .sales th,.vp-submarket .sales td{padding-left:5px;padding-right:5px;line-height:1.3}
+.vp-submarket .sales .np,.vp-submarket .sales .from{font-size:8.5px;white-space:nowrap}
+.vp-submarket tr{break-inside:avoid}
+.vp-submarket thead{display:table-header-group}
 .vp-submarket th{padding-top:4px;padding-bottom:4px;font-size:9.5px}
 .vp-submarket td{padding-top:4px;padding-bottom:4px;font-size:10.5px}
+.vp-submarket td.lead{font-size:14px}
 .vp-submarket td .src>*{display:inline}
 .vp-submarket td .src>*+*::before{content:" · "}
 .vp-submarket .src{font-size:9px;line-height:1.35}
 .vp-submarket section>div:first-child{padding-top:7px;padding-bottom:7px}
-.vp-submarket li{font-size:10px;line-height:1.4}
+.vp-submarket li{font-size:9.5px;line-height:1.35}
 .vp-submarket figure,.vp-submarket .recharts-wrapper{break-inside:avoid}
 .vp-submarket .chart-legend{margin-bottom:2px}
 }`;
@@ -60,7 +65,7 @@ function Source({ src, className }: { src: Src; className?: string }) {
   );
 }
 
-type Tag = "Published" | "Proxy" | "Estimate" | "Forecast";
+type Tag = "Published" | "Proxy" | "Estimate" | "Forecast" | "Not published";
 function Basis({ basis }: { basis?: Tag }) {
   return basis ? <span className="ml-1.5 whitespace-nowrap rounded border border-line bg-line-2 px-1 py-px text-[10px] font-medium text-muted">{basis}</span> : null;
 }
@@ -69,11 +74,11 @@ const CARD = "rounded-lg border border-line bg-surface";
 const TH = "px-3 py-2 text-right text-[11px] font-medium text-muted first:pl-4 first:text-left last:pr-4";
 const TD = "num px-3 py-2.5 text-right text-[12.5px] text-ink first:pl-4 first:text-left last:pr-4";
 
-function Section({ title, hint, tags = [], children }: { title: string; hint?: string; tags?: Tag[]; children: React.ReactNode }) {
+function Section({ title, hint, tags = [], lead, children }: { title: string; hint?: string; tags?: Tag[]; lead?: boolean; children: React.ReactNode }) {
   return (
-    <section className={cx(CARD, "keep overflow-hidden")}>
+    <section className={cx(CARD, "keep overflow-hidden", lead && "border-accent-line")}>
       <div className="border-b border-line px-4 py-3">
-        <h2 className="text-[14px] font-semibold text-ink">{title}{tags.map((t) => <Basis key={t} basis={t} />)}</h2>
+        <h2 className={cx("font-semibold text-ink", lead ? "text-[18px] tracking-tight" : "text-[14px]")}>{title}{tags.map((t) => <Basis key={t} basis={t} />)}</h2>
         {hint && <p className="mt-0.5 text-[11.5px] text-muted">{hint}</p>}
       </div>
       {children}
@@ -290,7 +295,7 @@ export function VpSubmarkets({ initialArea }: { initialArea: string }) {
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h1 className="font-serif text-[23px] font-medium leading-tight tracking-tight md:text-[27px]">Submarket Analysis</h1>
-            <p className="mt-1 text-[12px] text-muted">Demographics, jobs, rents and supply from public data for NY, NJ and CT</p>
+            <p className="mt-1 text-[12px] text-muted">Rents, sales, crime, supply and demographics for NY, NJ and CT</p>
           </div>
           <Button variant="primary" onClick={print} disabled={!report || loading || !!error}>
             <Printer size={14} /> Print / Export Report
@@ -373,19 +378,13 @@ function Report({ r, loading, onPick }: { r: SubmarketReport; loading: boolean; 
         </p>
       )}
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-6 print:grid-cols-3 print:gap-2">
-        {r.kpis.map((m) => (
-          <div key={m.key} className={cx(CARD, "keep flex flex-col p-4 print:p-2.5")}>
-            <div className="text-[12px] font-medium text-muted">{m.label}</div>
-            <div className="num mt-1.5 text-[25px] font-semibold leading-none tracking-tight print:text-[20px]">{show(m)}</div>
-            <div className="mt-1.5 text-[11.5px] leading-[1.45] text-ink-2">{m.value == null ? "Not published for this area" : m.detail}</div>
-            {m.src && <Source src={m.src} className="mt-3 border-t border-line-2 pt-2.5 print:mt-1.5 print:pt-1.5" />}
-          </div>
-        ))}
-      </div>
-
-      <CompareTable r={r} />
+      <Rents r={r} />
+      <Cards items={["rent-growth", "vacancy", "inventory", "employment"].flatMap((k) => r.kpis.filter((m) => m.key === k))} />
       <RentCharts r={r} />
+      <Sales r={r} />
+      <Crime r={r} />
+
+      <MetricTable title="Supply & pipeline" tags={["Proxy"]} hint="Public stand-ins for absorption, starts and deliveries. Permit and delivery figures cover the whole county." rows={r.supply} />
       <Section title="Supply, permits and vacancy pipeline" tags={["Proxy"]} hint={`County-wide figures for ${r.supplyTrend.sources[0].src.geo}.`}>
         <div className="px-4 py-3">
           <SupplyChart s={r.supplyTrend} />
@@ -394,43 +393,8 @@ function Report({ r, loading, onPick }: { r: SubmarketReport; loading: boolean; 
         <Sources items={r.supplyTrend.sources} />
       </Section>
 
-      <Section title="Rents & concessions by bedroom count" tags={["Estimate"]} hint={`Average rent and $/SF are modeled estimates. $/SF assumes ${ASSUMED_SF.map(n0).join(" / ")} SF for studio / 1BR / 2BR / 3BR. HUD and Census columns are published figures.`}>
-        <div className="overflow-x-auto">
-          <table className="rents w-full min-w-[860px] border-collapse">
-            <thead className="border-b border-line bg-line-2">
-              <tr>
-                <th className={TH}>Unit type</th>
-                <th className={TH}>Avg rent (est.)</th>
-                <th className={TH}>$/SF (est.)</th>
-                <th className={TH}>HUD FMR</th>
-                <th className={TH}>Median paid</th>
-                <th className={TH}>Growth per year</th>
-                <th className={TH}>Renter units</th>
-                <th className={TH}>Vacancy</th>
-                <th className={TH}>Concessions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {r.bedrooms.map((b) => (
-                <tr key={b.label} className={cx("border-b border-line-2 last:border-0", b.label === "All units" && "bg-alabaster font-medium")}>
-                  <td className={TD}>{b.label}</td>
-                  <td className={cx(TD, "font-semibold")}>{usd(b.marketRent)}</td>
-                  <td className={TD}>{b.psf == null ? "—" : `$${b.psf.toFixed(2)}`}</td>
-                  <td className={TD}>{usd(b.hudFmr)}</td>
-                  <td className={TD}>{acsMoney(b.acsRent)}</td>
-                  <td className={TD}>{b.acsRent != null && b.acsRent >= 3501 ? "—" : pct(b.growth)}</td>
-                  <td className={TD}>{b.renterUnits == null ? "—" : n0(b.renterUnits)}</td>
-                  <td className={cx(TD, b.vacancy == null && "text-muted")}>{b.vacancy == null ? "Not published" : `${b.vacancy.toFixed(1)}%`}</td>
-                  <td className={cx(TD, "text-muted")}>Not published</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <Sources items={r.bedroomSources.map((x, i) => ({ what: x.column, basis: i === 0 ? ("Estimate" as const) : ("Published" as const), src: x.src }))} />
-      </Section>
-
-      <MetricTable title="Supply & pipeline" tags={["Proxy"]} hint="Public stand-ins for absorption, starts and deliveries. Permit and delivery figures cover the whole county." rows={r.supply} />
+      <CompareTable r={r} />
+      <Cards items={r.kpis.filter((m) => m.key === "population" || m.key === "households")} />
       <MetricTable title="Market profile" tags={["Published"]} rows={r.profile} />
 
       {r.unemployment.length > 0 && (
@@ -455,6 +419,175 @@ function Report({ r, loading, onPick }: { r: SubmarketReport; loading: boolean; 
         </ul>
       </Section>
     </>
+  );
+}
+
+function Cards({ items }: { items: Metric[] }) {
+  return (
+    <div className={cx("grid grid-cols-2 gap-3 print:gap-2", items.length > 2 && "xl:grid-cols-4 print:grid-cols-4")}>
+      {items.map((m) => <Card key={m.key} m={m} />)}
+    </div>
+  );
+}
+
+function Card({ m }: { m: Metric }) {
+  return (
+    <div className={cx(CARD, "keep flex flex-col p-4 print:p-2.5")}>
+      <div className="text-[12px] font-medium text-muted">{m.label}<Basis basis={m.basis} /></div>
+      {m.value == null
+        ? <div className="mt-1.5 text-[17px] font-medium leading-[25px] text-muted print:text-[14px] print:leading-[20px]">Not published</div>
+        : <div className="num mt-1.5 text-[25px] font-semibold leading-none tracking-tight print:text-[20px]">{show(m)}</div>}
+      {m.detail && <div className="mt-1.5 text-[11.5px] leading-[1.45] text-ink-2 print:text-[9.5px]">{m.detail}</div>}
+      {m.src && <Source src={m.src} className="mt-3 border-t border-line-2 pt-2.5 print:mt-1.5 print:pt-1.5" />}
+    </div>
+  );
+}
+
+const NotPublished = () => <span className="np font-normal text-muted">Not published</span>;
+
+function Rents({ r }: { r: SubmarketReport }) {
+  const all = r.bedrooms.find((b) => b.label === "All units")?.renterUnits;
+  const share = (n: number | null) => (n != null && all ? (n / all) * 100 : null);
+  const listed = r.bedrooms.filter((b) => b.label !== "All units").reduce((t, b) => t + (b.renterUnits ?? 0), 0);
+  const rest = all ? 100 - (listed / all) * 100 : 0;
+  return (
+    <Section lead title="Rents & Unit Mix" tags={["Estimate"]} hint={`Average rent and $/SF are modeled estimates. $/SF assumes ${ASSUMED_SF.map(n0).join(" / ")} SF for studio / 1BR / 2BR / 3BR. HUD and Census columns are published figures.`}>
+      <div className="overflow-x-auto">
+        <table className="rents w-full min-w-[980px] border-collapse">
+          <thead className="border-b border-line bg-line-2">
+            <tr>{["Unit type", "Avg rent (est.)", "$/SF (est.)", "Unit mix", "Renter units", "HUD FMR", "Median paid", "Growth per year", "Vacancy", "Concessions"].map((h) => <th key={h} className={TH}>{h}</th>)}</tr>
+          </thead>
+          <tbody>
+            {r.bedrooms.map((b) => {
+              const mix = b.label === "All units" ? null : share(b.renterUnits);
+              return (
+                <tr key={b.label} className={cx("border-b border-line-2 last:border-0", b.label === "All units" && "bg-alabaster font-medium")}>
+                  <td className={cx(TD, "text-[13.5px] font-semibold")}>{b.label}</td>
+                  <td className={cx(TD, "lead text-[18px] font-semibold tracking-tight text-accent")}>{usd(b.marketRent)}</td>
+                  <td className={cx(TD, "font-medium")}>{b.psf == null ? "—" : `$${b.psf.toFixed(2)}`}</td>
+                  <td className={TD}>
+                    {b.label === "All units" ? "100%" : mix == null ? "—" : (
+                      <span className="inline-flex items-center gap-2">
+                        <span aria-hidden className="h-1.5 w-16 overflow-hidden rounded-full bg-line print:w-8"><span className="block h-full rounded-full bg-accent" style={{ width: `${mix}%` }} /></span>
+                        <span className="w-8">{mix.toFixed(0)}%</span>
+                      </span>
+                    )}
+                  </td>
+                  <td className={TD}>{b.renterUnits == null ? "—" : n0(b.renterUnits)}</td>
+                  <td className={TD}>{usd(b.hudFmr)}</td>
+                  <td className={TD}>{acsMoney(b.acsRent)}</td>
+                  <td className={TD}>{b.acsRent != null && b.acsRent >= 3501 ? "—" : pct(b.growth)}</td>
+                  <td className={TD}>{b.vacancy == null ? <NotPublished /> : `${b.vacancy.toFixed(1)}%`}</td>
+                  <td className={TD}><NotPublished /></td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {rest >= 0.5 && <p className="border-t border-line-2 px-4 py-2 text-[11.5px] text-muted print:text-[9.5px]">Rentals with four or more bedrooms make up the other {rest.toFixed(0)}%.</p>}
+      <Sources items={r.bedroomSources.map((x, i) => ({ what: x.column, basis: i === 0 ? ("Estimate" as const) : ("Published" as const), src: x.src }))} />
+    </Section>
+  );
+}
+
+const Notes = ({ items }: { items: string[] }) => (
+  <ul className="list-disc space-y-1 border-t border-line-2 py-2.5 pl-8 pr-4 text-[11.5px] leading-[1.5] text-muted">
+    {items.map((n) => <li key={n} className="max-w-[110ch]">{n}</li>)}
+  </ul>
+);
+
+const LEVEL: Record<CrimeLevel, string> = { Low: "border-pos text-pos", Moderate: "border-warn text-warn", High: "border-neg text-neg" };
+const Level = ({ level, big }: { level: CrimeLevel; big?: boolean }) => <span className={cx("inline-block whitespace-nowrap rounded border bg-surface font-semibold", LEVEL[level], big ? "px-3 py-1 text-[18px] print:text-[15px]" : "px-1.5 py-px text-[11px]")}>{level}{big && " crime"}</span>;
+
+function Crime({ r }: { r: SubmarketReport }) {
+  const { level, index, basis, covers, columns, sources, notes } = r.crime;
+  const state = columns.at(-1)?.label;
+  const gap = index == null ? 0 : Math.round((index - 1) * 100);
+  return (
+    <Section title="Crime & Safety" tags={level ? [basis] : ["Not published"]} hint={covers ? `Reported offenses per 1,000 residents. ${covers}.` : undefined}>
+      {level ? (
+        <>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-3">
+            <Level level={level} big />
+            <span className="text-[12.5px] text-ink-2">{gap === 0 ? `About the same rate as ${state}` : `About ${Math.abs(gap)}% ${gap > 0 ? "above" : "below"} the rate for ${state}`}, violent and property crime weighted equally</span>
+          </div>
+          <div className="overflow-x-auto border-t border-line">
+            <table className="w-full min-w-[560px] border-collapse">
+              <thead className="border-b border-line bg-line-2 align-bottom">
+                <tr>
+                  <th className={TH}>Offenses per 1,000 residents</th>
+                  {columns.map((c) => <th key={c.label} className={cx(TH, "max-w-[190px]")}><div className="text-[12px] font-semibold text-ink print:text-[10px]">{c.label}</div><div className="font-normal">{c.covers}</div></th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {([["Violent crime", "violent"], ["Property crime", "property"]] as const).map(([label, k]) => (
+                  <tr key={k} className="border-b border-line-2">
+                    <td className={cx(TD, "font-medium")}>{label}</td>
+                    {columns.map((c, i) => <td key={c.label} className={cx(TD, i === 0 && "font-semibold")}>{c[k].toFixed(1)}</td>)}
+                  </tr>
+                ))}
+                <tr>
+                  <td className={cx(TD, "font-medium")}>{r.label} against each</td>
+                  {columns.map((c) => <td key={c.label} className={TD}>{c.level ? <Level level={c.level} /> : ""}</td>)}
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </>
+      ) : <p className="px-4 py-3 text-[12.5px] text-ink-2">{notes[0]}</p>}
+      {level && <Notes items={notes} />}
+      <Sources items={sources} />
+    </Section>
+  );
+}
+
+const SHOWN = 12;
+function Sales({ r }: { r: SubmarketReport }) {
+  const x = r.sales;
+  const [all, setAll] = useState(false);
+  const averaged = x.kpis.some((m) => m.key !== "cap" && m.value != null);
+  return (
+    <Section title={`Recent Multifamily Sales & Cap Rates (${x.dated ? "Latest 12 Months Published" : "Last 12 Months"})`} tags={x.count ? [x.basis] : ["Not published"]} hint={x.count ? `${n0(x.count)} ${x.count === 1 ? "sale" : "sales"} in ${x.covers}, ${x.period}.` : undefined}>
+      {(x.widened || x.dated) && (
+        <p className="border-b border-line px-4 py-2 text-[12px] text-ink-2">
+          {x.dated && <><span className="font-medium text-warn">Older period.</span> The newest sales the state has published run {x.period}, not the last 12 months. </>}
+          {x.widened && <><span className="font-medium text-warn">Wider area shown.</span> Fewer than three sales were found closer in, so these cover {x.covers}.</>}
+        </p>
+      )}
+      <div className="keep grid gap-3 p-4 sm:grid-cols-3 print:grid-cols-3 print:gap-2 print:p-2.5">{x.kpis.map((m) => <Card key={m.key} m={m} />)}</div>
+      {x.rows.length > 0 ? (
+        <div className="overflow-x-auto border-t border-line">
+          <table className="sales w-full min-w-[900px] border-collapse">
+            <thead className="border-b border-line bg-line-2">
+              <tr>{["Address", "Sale date", "Units", "Sale price", "$/Unit", "$/SF", "Cap rate", "Source"].map((h) => <th key={h} className={cx(TH, h === "Source" && "text-left!")}>{h}</th>)}</tr>
+            </thead>
+            <tbody>
+              {x.rows.map((s, i) => (
+                <tr key={`${s.address}-${s.date}-${i}`} className={cx("border-b border-line-2 last:border-0", i >= SHOWN && "print:hidden", i >= SHOWN && !all && "hidden")}>
+                  <td className={cx(TD, "font-medium")}>{s.address}</td>
+                  <td className={cx(TD, "whitespace-nowrap")}>{s.date}</td>
+                  <td className={TD}>{s.units == null ? <NotPublished /> : n0(s.units)}</td>
+                  <td className={cx(TD, "font-semibold")}>{usd(s.price)}</td>
+                  <td className={TD}>{s.perUnit == null ? <NotPublished /> : usd(s.perUnit)}</td>
+                  <td className={TD}>{s.perSf == null ? <NotPublished /> : usd(s.perSf)}</td>
+                  <td className={cx(TD, "whitespace-nowrap")}>{s.cap == null ? <NotPublished /> : <>{s.cap.toFixed(1)}%<Basis basis="Estimate" /></>}</td>
+                  <td className={cx(TD, "text-left! text-[11px] text-muted")}><span className="from">{s.source}</span></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : <p className="border-t border-line px-4 py-3 text-[12.5px] text-ink-2">No closed multifamily sales with a price were found for {x.covers}.</p>}
+      {x.count > SHOWN && (
+        <div className="flex flex-wrap items-center gap-3 border-t border-line-2 px-4 py-2 text-[11.5px] text-muted">
+          <span className="hidden print:inline">Newest {SHOWN} of {n0(x.count)} sales.{averaged && " Averages use all of them."}</span>
+          <span className="print:hidden">Newest {all ? x.rows.length : SHOWN} of {n0(x.count)} sales.{averaged && " Averages use all of them."}</span>
+          <Button className="no-print" onClick={() => setAll((v) => !v)}>{all ? "Show fewer" : `Show ${x.rows.length}`}</Button>
+        </div>
+      )}
+      <div className="keep"><Notes items={x.notes} /><Sources items={x.sources} /></div>
+    </Section>
   );
 }
 
