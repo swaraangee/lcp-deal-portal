@@ -24,7 +24,7 @@ export const ACS_FIELDS = [
 ] as const;
 export type AcsRow = (number | null)[];
 
-export type GeoKind = "county" | "town" | "place" | "zip";
+export type GeoKind = "county" | "town" | "place" | "zip" | "tract";
 export interface Geo {
   kind: GeoKind;
   code: string;
@@ -102,6 +102,8 @@ export interface SubmarketReport {
   label: string;
   sub: string;
   definition: string;
+  /** exact-address reports only */
+  location?: { address: string; lat: number; lon: number; miles: string; tracts: number };
   generatedAt: string;
   kpis: Metric[];
   profile: Metric[];
@@ -130,3 +132,19 @@ export const CORE_MARKETS: { id: string; label: string }[] = [
 
 /** Assumed average unit sizes (SF) behind the $/SF column: no free public source publishes unit sizes. */
 export const ASSUMED_SF = [500, 700, 950, 1250] as const;
+
+/** Census tract: id, latitude, longitude, current ACS row, earlier ACS row redrawn to today's tract lines. */
+export type Tract = [id: string, lat: number, lon: number, cur: AcsRow, base: AcsRow | null];
+
+/** Exact-address reports: "addr:<miles>:<address>" */
+export const RADII = ["0.5", "1", "3"] as const;
+export const addressId = (address: string, miles: string = "1") => `addr:${miles}:${address.replace(/\s+/g, " ").trim()}`;
+export function parseAddressId(id: string): { miles: string; address: string } | null {
+  const m = id.match(/^addr:(0\.5|1|3):(.{5,200})$/);
+  return m ? { miles: m[1], address: m[2] } : null;
+}
+/** Why an address could not be pinpointed, with areas or addresses to choose instead. */
+export interface AreaMiss {
+  error: string;
+  options: AreaOption[];
+}

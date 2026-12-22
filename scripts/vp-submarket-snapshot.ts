@@ -8,7 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import readXlsx from "read-excel-file/node";
 import { fetchLaus, fetchPermits, fetchZori, STATE_FIPS } from "../src/lib/vp/submarket-sources";
-import { ACS_FIELDS, type AcsRow, type Baseline, type Geo } from "../src/lib/vp/submarket-types";
+import type { Baseline, Geo } from "../src/lib/vp/submarket-types";
+import { acs, get, lines } from "./vp-submarket-acs";
 
 const YEAR = 2024; // ACS 5-year vintage (2020-2024)
 const BASE = YEAR - 5; // the previous non-overlapping period (2015-2019)
@@ -17,42 +18,12 @@ const HUD_FY = "FY2026"; // coverage year stated on HUD's open-data item
 const C = "https://www2.census.gov/";
 const HUD = "https://services.arcgis.com/VTyQ9soqVukalItT/arcgis/rest/services/HUD_PDR_Small_Area_Fair_Market_Rents/FeatureServer/1/query";
 
-const get = async (url: string) => {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(`${r.status} ${url}`);
-  return r;
-};
-const lines = async (url: string) => (await (await get(url)).text()).replace(/^\uFEFF/, "").split(/\r?\n/);
-const acsUrl = (y: number, t: string) => (y >= 2022 ? `${C}programs-surveys/acs/summary_file/${y}/table-based-SF/data/5YRData/acsdt5y${y}-${t}.dat` : `${C}programs-surveys/acs/summary_file/${y}/prototype/5YRData/acsdt5y${y}-${t}.dat`);
-
 /** GEO_ID → "050:36047" style key */
 function keyOf(id: string): string | null {
   const [p, code] = id.split("US");
   if (/^(0500000|0600000|1600000)$/.test(p) && STATE_FIPS[code.slice(0, 2)]) return `${p.slice(0, 3)}:${code}`;
   if (/^860(0000|Z\d00)$/.test(p) && /^(0[678]|1[0-4])/.test(code)) return `860:${code}`;
   return null;
-}
-
-async function acs(year: number): Promise<Map<string, AcsRow>> {
-  const out = new Map<string, AcsRow>();
-  const tables = [...new Set(ACS_FIELDS.map((f) => f.split("_")[0]))];
-  await Promise.all(tables.map(async (table) => {
-    const cols = ACS_FIELDS.map((f, i) => [i, f] as const).filter(([, f]) => f.startsWith(`${table}_`));
-    const ls = await lines(acsUrl(year, table.toLowerCase()));
-    const head = ls[0].split("|");
-    const at = cols.map(([i, f]) => [i, head.indexOf(f.replace("_", "_E"))] as const);
-    if (at.some(([, j]) => j < 0)) throw new Error(`${table} ${year}: unexpected columns ${ls[0].slice(0, 200)}`);
-    for (const l of ls.slice(1)) {
-      const r = l.split("|");
-      const k = keyOf(r[0]);
-      if (!k) continue;
-      const row = out.get(k) ?? ACS_FIELDS.map(() => null);
-      for (const [i, j] of at) row[i] = r[j] === "" || r[j] == null || Number(r[j]) < 0 || Number.isNaN(Number(r[j])) ? null : Number(r[j]);
-      out.set(k, row);
-    }
-    console.log(year, table, out.size);
-  }));
-  return out;
 }
 
 /** For each `from` code, the `to` code sharing the most land area. */
@@ -103,7 +74,7 @@ async function housingUnits() {
 }
 
 async function main() {
-  const [cur, base] = await Promise.all([acs(YEAR), acs(BASE)]);
+  const [cur, base] = await Promise.all([acs(YEAR, keyOf), acs(BASE, keyOf)]);
   const names = new Map<string, string>();
   for (const l of await lines(`${C}programs-surveys/acs/summary_file/${YEAR}/table-based-SF/documentation/Geos${YEAR}5YR.txt`)) {
     const r = l.split("|");

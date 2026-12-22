@@ -1,10 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2, Printer, Search } from "lucide-react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Loader2, MapPin, Printer, Search } from "lucide-react";
 import { cx } from "@/lib/format";
 import { Button } from "@/components/ui";
-import { CORE_MARKETS, type AreaOption, type Metric, type Src, type SubmarketReport } from "@/lib/vp/submarket-types";
+import { addressId, CORE_MARKETS, parseAddressId, RADII, type AreaMiss, type AreaOption, type Metric, type Src, type SubmarketReport } from "@/lib/vp/submarket-types";
 
 /**
  * This page is always light (it is also the printed memo): the wrapper pins the light tokens whatever the portal
@@ -77,6 +77,9 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
 }
 
 type Found = { areas: AreaOption[]; hint?: string };
+/** A street address gets an "exact address" choice first; its nearest areas follow. */
+const isExact = (a: AreaOption) => a.id.startsWith("addr:");
+const withExact = (f: (Found & { q: string }) | null): AreaOption[] => (!f ? [] : f.hint && /^\d+[\w/-]*\s/.test(f.q) ? [{ id: addressId(f.q.slice(0, 200)), label: f.q, sub: "Exact address" }, ...f.areas] : f.areas);
 
 function AreaSearch({ onPick }: { onPick: (id: string) => void }) {
   const [q, setQ] = useState("");
@@ -119,12 +122,12 @@ function AreaSearch({ onPick }: { onPick: (id: string) => void }) {
     const fresh = found?.q === term;
     const hit = fresh ? found : await lookup(term);
     if (!hit) return;
-    const { areas } = hit;
+    const areas = withExact({ ...hit, q: term });
     if (areas.length) return pick(areas[fresh ? Math.min(at, areas.length - 1) : 0]);
     setFound({ ...hit, q: term });
     setOpen(true);
   };
-  const areas = found?.areas ?? [];
+  const areas = withExact(found);
   return (
     <form onSubmit={submit} className="relative w-full max-w-[460px]" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setOpen(false)}>
       <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
@@ -153,16 +156,18 @@ function AreaSearch({ onPick }: { onPick: (id: string) => void }) {
       />
       {open && found && (
         <div className="absolute inset-x-0 top-11 z-30 overflow-hidden rounded-md border border-line bg-surface shadow-[0_12px_32px_-12px_rgb(11_21_38/0.3)]">
-          {found.hint && <p role="status" className="border-b border-line-2 px-3 py-2 text-[11.5px] text-muted">{found.hint}</p>}
           <ul id="submarket-options" role="listbox" className="py-1">
             {areas.length === 0 && <li className="px-3 py-2 text-[12.5px] text-muted">No match in NY, NJ or CT. Try a ZIP or a nearby city.</li>}
             {areas.map((a, i) => (
-              <li key={a.id} id={`submarket-option-${i}`} role="option" aria-selected={i === at}>
+              <Fragment key={a.id}>
+                {found.hint && i === (isExact(areas[0]) ? 1 : 0) && <li role="presentation" className={cx("px-3 py-2 text-[11.5px] text-muted", i > 0 && "mt-1 border-t border-line-2")}>{found.hint}</li>}
+              <li id={`submarket-option-${i}`} role="option" aria-selected={i === at}>
                 <button type="button" tabIndex={-1} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(a)} onMouseEnter={() => setAt(i)} className={cx("flex w-full items-baseline justify-between gap-3 px-3 py-2 text-left", i === at && "bg-accent-soft")}>
-                  <span className="text-[13px] text-ink">{a.label}</span>
-                  <span className="truncate text-[11px] text-muted">{a.sub}</span>
+                  <span className="flex min-w-0 items-center gap-1.5 text-[13px] text-ink">{isExact(a) && <MapPin size={13} className="shrink-0 text-accent" />}<span className="truncate">{a.label}</span></span>
+                  <span className={cx("text-[11px] text-muted", isExact(a) ? "shrink-0" : "truncate")}>{a.sub}</span>
                 </button>
               </li>
+              </Fragment>
             ))}
           </ul>
         </div>
@@ -174,7 +179,7 @@ function AreaSearch({ onPick }: { onPick: (id: string) => void }) {
 export function VpSubmarkets({ initialArea }: { initialArea: string }) {
   const [area, setArea] = useState(initialArea);
   const [report, setReport] = useState<SubmarketReport | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<AreaMiss | null>(null);
   const [attempt, setAttempt] = useState(0);
   const loading = !error && report?.id !== area;
   const title = useRef("");
@@ -185,10 +190,11 @@ export function VpSubmarkets({ initialArea }: { initialArea: string }) {
     fetch(`/api/vp/submarket?area=${encodeURIComponent(area)}`, { signal: ctl.signal })
       .then(async (res) => {
         const body = await res.json().catch(() => null);
-        if (!res.ok || !body) throw new Error(body?.error ?? "The report couldn't be loaded.");
+        if (ctl.signal.aborted) return;
+        if (!res.ok || !body) return setError({ error: body?.error ?? "The report couldn't be loaded.", options: body?.options ?? [] });
         setReport(body as SubmarketReport);
       })
-      .catch((e: Error) => !ctl.signal.aborted && setError(e.message || "The report couldn't be loaded."));
+      .catch(() => !ctl.signal.aborted && setError({ error: "The report couldn't be loaded. Check your connection.", options: [] }));
     return () => ctl.abort();
   }, [area, attempt]);
 
@@ -214,7 +220,7 @@ export function VpSubmarkets({ initialArea }: { initialArea: string }) {
             <h1 className="font-serif text-[23px] font-medium leading-tight tracking-tight md:text-[27px]">Submarket Analysis</h1>
             <p className="mt-1 text-[12px] text-muted">Demographics, jobs, rents and supply from public data for NY, NJ and CT</p>
           </div>
-          <Button variant="primary" onClick={print} disabled={!report || loading}>
+          <Button variant="primary" onClick={print} disabled={!report || loading || !!error}>
             <Printer size={14} /> Print / Export Report
           </Button>
         </div>
@@ -233,8 +239,11 @@ export function VpSubmarkets({ initialArea }: { initialArea: string }) {
       <div className="px-4 py-5 md:px-8 print:p-0">
         {error ? (
           <div role="alert" className={cx(CARD, "flex flex-wrap items-center justify-between gap-3 px-4 py-4 text-[13px] text-ink-2")}>
-            {error}
-            <Button onClick={() => setAttempt((n) => n + 1)}>Try again</Button>
+            <span className="max-w-[80ch]">{error.error}</span>
+            <div className="flex flex-wrap gap-2">
+              {error.options.map((o) => <Button key={o.id} onClick={() => go(o.id)}>{o.label}</Button>)}
+              <Button variant="ghost" onClick={() => setAttempt((n) => n + 1)}>Try again</Button>
+            </div>
           </div>
         ) : !report ? (
           <div role="status" className="flex items-center gap-2 py-16 text-[13px] text-muted">
@@ -242,7 +251,7 @@ export function VpSubmarkets({ initialArea }: { initialArea: string }) {
           </div>
         ) : (
           <div aria-busy={loading} className={cx("space-y-4 transition-opacity print:space-y-2.5", loading && "pointer-events-none opacity-50")}>
-            <Report r={report} loading={loading} />
+            <Report r={report} loading={loading} onPick={go} />
           </div>
         )}
       </div>
@@ -250,7 +259,7 @@ export function VpSubmarkets({ initialArea }: { initialArea: string }) {
   );
 }
 
-function Report({ r, loading }: { r: SubmarketReport; loading: boolean }) {
+function Report({ r, loading, onPick }: { r: SubmarketReport; loading: boolean; onPick: (id: string) => void }) {
   const made = new Date(r.generatedAt).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "America/New_York" });
   return (
     <>
@@ -263,8 +272,29 @@ function Report({ r, loading }: { r: SubmarketReport; loading: boolean }) {
           </h2>
           <p className="mt-0.5 max-w-[80ch] text-[12px] text-muted">{r.definition}</p>
         </div>
-        <div className="text-[11.5px] text-muted">Report date {made}</div>
+        <div className="flex flex-wrap items-center gap-3 text-[11.5px] text-muted">
+          {r.location && (
+            <>
+              <a href={`https://www.google.com/maps/search/?api=1&query=${r.location.lat.toFixed(6)},${r.location.lon.toFixed(6)}`} target="_blank" rel="noreferrer" className="no-print inline-flex items-center gap-1 font-medium text-ink-2 underline decoration-line-strong underline-offset-2 hover:decoration-accent">
+                <MapPin size={12} /> Check on map
+              </a>
+              <div className="no-print flex overflow-hidden rounded-md border border-line bg-surface" role="group" aria-label="Radius around the address">
+                {RADII.map((m) => (
+                  <button key={m} type="button" aria-pressed={r.location!.miles === m} onClick={() => onPick(addressId(parseAddressId(r.id)?.address ?? r.location!.address, m))} className={cx("h-8 px-3 text-[12px] font-medium", r.location!.miles === m ? "bg-accent text-on-accent" : "text-ink-2 hover:bg-line-2")}>
+                    {m === "0.5" ? "½" : m} mi
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+          Report date {made}
+        </div>
       </div>
+      {r.location && r.location.tracts < 6 && (
+        <p className="rounded-md border border-line bg-surface px-3 py-2 text-[12px] text-ink-2">
+          <span className="font-medium text-warn">Small sample.</span> Only {r.location.tracts} Census {r.location.tracts === 1 ? "tract falls" : "tracts fall"} in this radius, so growth and vacancy can swing widely.{r.location.miles !== "3" && " Compare with a wider radius before relying on them."}
+        </p>
+      )}
       {r.fallbacks.length > 0 && (
         <p className="rounded-md border border-line bg-surface px-3 py-2 text-[12px] text-ink-2">
           <span className="font-medium text-warn">Saved figures in use.</span> {r.fallbacks.join(", ")} could not be reached, so the last saved snapshot is shown.

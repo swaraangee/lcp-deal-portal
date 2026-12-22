@@ -132,5 +132,8 @@ agencies' bulk files, which is also the fallback when a live source is down. Reb
 the ACS 5-year and HUD FMR releases (update the years at the top of the script first):
 ```bash
 npx tsx scripts/vp-submarket-snapshot.ts
+npx tsx scripts/vp-submarket-tracts.ts     # Census tracts for exact-address reports
 ```
+Picking an exact address sends that address to the Census Bureau's geocoder (free, no key); nothing is sent while typing.
+
 Optional keys: `CENSUS_API_KEY`, `BLS_API_KEY` (see `.env.example`).
