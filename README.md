@@ -133,6 +133,7 @@ the ACS 5-year and HUD FMR releases (update the years at the top of the script f
 ```bash
 npx tsx scripts/vp-submarket-snapshot.ts
 npx tsx scripts/vp-submarket-tracts.ts     # Census tracts for exact-address reports
+npx tsx scripts/vp-submarket-history.ts    # rent, permit and vacancy history for the charts; metro and state totals
 ```
 Picking an exact address sends that address to the Census Bureau's geocoder (free, no key); nothing is sent while typing.
 

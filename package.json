@@ -27,7 +27,9 @@
     "playwright": "^1.65.2",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
-    "read-excel-file": "^9.3.29"
+    "react-is": "^19.3.1",
+    "read-excel-file": "^9.3.29",
+    "recharts": "^3.11.3"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.5",

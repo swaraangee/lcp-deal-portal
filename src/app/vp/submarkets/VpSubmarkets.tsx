@@ -4,7 +4,8 @@ import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, MapPin, Printer, Search } from "lucide-react";
 import { cx } from "@/lib/format";
 import { Button } from "@/components/ui";
-import { addressId, CORE_MARKETS, parseAddressId, RADII, type AreaMiss, type AreaOption, type Metric, type Src, type SubmarketReport } from "@/lib/vp/submarket-types";
+import { RentGrowthChart, RentPathChart, SupplyChart } from "./SubmarketCharts";
+import { ASSUMED_SF, addressId, CORE_MARKETS, parseAddressId, RADII, type AreaMiss, type AreaOption, type Metric, type Src, type SubmarketReport } from "@/lib/vp/submarket-types";
 
 /**
  * This page is always light (it is also the printed memo): the wrapper pins the light tokens whatever the portal
@@ -20,6 +21,7 @@ html,body,.vp-theme,.vp-submarket{background:#fff!important;min-height:0!importa
 .vp-submarket .keep{break-inside:avoid}
 .vp-submarket .overflow-x-auto{overflow:visible}
 .vp-submarket table{min-width:0!important}
+.vp-submarket .rents th,.vp-submarket .rents td{padding-left:7px;padding-right:7px;white-space:nowrap}
 .vp-submarket th{padding-top:4px;padding-bottom:4px;font-size:9.5px}
 .vp-submarket td{padding-top:4px;padding-bottom:4px;font-size:10.5px}
 .vp-submarket td .src>*{display:inline}
@@ -27,6 +29,8 @@ html,body,.vp-theme,.vp-submarket{background:#fff!important;min-height:0!importa
 .vp-submarket .src{font-size:9px;line-height:1.35}
 .vp-submarket section>div:first-child{padding-top:7px;padding-bottom:7px}
 .vp-submarket li{font-size:10px;line-height:1.4}
+.vp-submarket figure,.vp-submarket .recharts-wrapper{break-inside:avoid}
+.vp-submarket .chart-legend{margin-bottom:2px}
 }`;
 
 const n0 = (v: number) => Math.round(v).toLocaleString("en-US");
@@ -56,7 +60,8 @@ function Source({ src, className }: { src: Src; className?: string }) {
   );
 }
 
-function Basis({ basis }: { basis?: Metric["basis"] }) {
+type Tag = "Published" | "Proxy" | "Estimate" | "Forecast";
+function Basis({ basis }: { basis?: Tag }) {
   return basis ? <span className="ml-1.5 whitespace-nowrap rounded border border-line bg-line-2 px-1 py-px text-[10px] font-medium text-muted">{basis}</span> : null;
 }
 
@@ -64,11 +69,11 @@ const CARD = "rounded-lg border border-line bg-surface";
 const TH = "px-3 py-2 text-right text-[11px] font-medium text-muted first:pl-4 first:text-left last:pr-4";
 const TD = "num px-3 py-2.5 text-right text-[12.5px] text-ink first:pl-4 first:text-left last:pr-4";
 
-function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+function Section({ title, hint, tags = [], children }: { title: string; hint?: string; tags?: Tag[]; children: React.ReactNode }) {
   return (
     <section className={cx(CARD, "keep overflow-hidden")}>
       <div className="border-b border-line px-4 py-3">
-        <h2 className="text-[14px] font-semibold text-ink">{title}</h2>
+        <h2 className="text-[14px] font-semibold text-ink">{title}{tags.map((t) => <Basis key={t} basis={t} />)}</h2>
         {hint && <p className="mt-0.5 text-[11.5px] text-muted">{hint}</p>}
       </div>
       {children}
@@ -80,6 +85,73 @@ type Found = { areas: AreaOption[]; hint?: string };
 /** A street address gets an "exact address" choice first; its nearest areas follow. */
 const isExact = (a: AreaOption) => a.id.startsWith("addr:");
 const withExact = (f: (Found & { q: string }) | null): AreaOption[] => (!f ? [] : f.hint && /^\d+[\w/-]*\s/.test(f.q) ? [{ id: addressId(f.q.slice(0, 200)), label: f.q, sub: "Exact address" }, ...f.areas] : f.areas);
+
+/** Source, period and label for each measure in a chart or table. */
+function Sources({ items }: { items: { what: string; basis: Tag; src: Src }[] }) {
+  return (
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-3 border-t border-line px-4 py-3 print:grid-cols-[repeat(auto-fit,minmax(118px,1fr))] print:gap-2 print:py-2">
+      {items.map((s) => (
+        <div key={s.what}>
+          <div className="text-[11px] font-semibold text-ink">{s.what}<Basis basis={s.basis} /></div>
+          <Source src={s.src} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const Method = ({ children }: { children: React.ReactNode }) => <p className="mt-2 max-w-[110ch] text-[11.5px] leading-[1.5] text-muted print:text-[9.5px]">{children}</p>;
+
+function RentCharts({ r }: { r: SubmarketReport }) {
+  const t = r.rentTrend;
+  if (!t) return (
+    <Section title="Rent growth and rent per unit">
+      <p className="px-4 py-3 text-[12.5px] text-muted">Zillow has less than five years of rent history here, so no trend or forecast is shown. Try the surrounding city or county.</p>
+    </Section>
+  );
+  const method = <>Growth moves in equal yearly steps from the latest 12 months ({pct(t.latestGrowth)}) to the average since {t.months[0].month.slice(0, 4)} ({pct(t.averageGrowth)} a year). It does not account for new supply, interest rates or rent regulation.</>;
+  return (
+    <>
+      <Section title="Annual rent growth: historical and forecast" hint={`Growth over the 12 months ending each ${t.endMonth}, all unit types. ${t.src.geo}.`} tags={["Forecast"]}>
+        <div className="px-4 py-3"><RentGrowthChart t={t} /><Method><b className="font-semibold text-ink-2">Forecast / Simple Trend Projection.</b> {method}</Method></div>
+        <Sources items={[{ what: "Historical", basis: "Published", src: t.src }, { what: "Projected years", basis: "Forecast", src: { ...t.src, name: "Simple trend on Zillow ZORI", period: `${t.annual.find((a) => a.forecast)!.year} – ${t.annual.at(-1)!.year}` } }]} />
+      </Section>
+      <Section title="Rent per unit: trajectory and 5-year forecast" hint={`Average monthly rent per unit, all unit types, before inflation. ${t.src.geo}.`} tags={["Estimate", "Forecast"]}>
+        <div className="px-4 py-3"><RentPathChart t={t} /><Method><b className="font-semibold text-ink-2">Estimate.</b> {method}</Method></div>
+        <Sources items={[{ what: "Historical", basis: "Published", src: t.src }, { what: "Dashed line", basis: "Estimate", src: { ...t.src, name: "Simple trend on Zillow ZORI", period: `Through ${t.forecast.at(-1)!.month.slice(0, 4)}` } }]} />
+      </Section>
+    </>
+  );
+}
+
+function CompareTable({ r }: { r: SubmarketReport }) {
+  const { columns, rows, src } = r.comparison;
+  const cell = (v: number | null, fmt: Metric["fmt"], label: string) => show({ key: /income/i.test(label) ? "income" : "x", label, value: v, fmt, src: null });
+  return (
+    <Section title={r.location ? "Demographic summary by radius" : "Demographic summary by area"} hint="Every column covers the geography named in its heading, over the same period.">
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[640px] border-collapse">
+          <thead className="border-b border-line bg-line-2 align-bottom">
+            <tr>
+              <th className={TH}>Measure</th>
+              {columns.map((c) => <th key={c.label} className={cx(TH, "max-w-[190px]")}><div className="text-[12px] font-semibold text-ink print:text-[10px]">{c.label}</div><div className="font-normal">{c.covers}</div></th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.label} className="border-b border-line-2 last:border-0">
+                <td className={cx(TD, "font-medium")}>{row.label}</td>
+                {row.values.map((v, i) => <td key={columns[i].label} className={cx(TD, i === 0 && !r.location && "font-semibold")}>{/income/i.test(row.label) && columns[i].approx && v != null && "~"}{cell(v, row.fmt, row.label)}</td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {columns.some((c) => c.approx) && <p className="border-t border-line-2 px-4 py-2 text-[11.5px] text-muted print:text-[9.5px]">~ Estimate: Census publishes no median for this combined area, so it is the household-weighted average of its parts and can sit above or below the true median.</p>}
+      <Sources items={[{ what: "All figures", basis: "Published", src }, ...(columns.some((c) => c.approx) ? [{ what: "Incomes marked ~", basis: "Estimate" as const, src: { ...src, name: "Weighted from Census ACS 5-Year" } }] : [])]} />
+    </Section>
+  );
+}
 
 function AreaSearch({ onPick }: { onPick: (id: string) => void }) {
   const [q, setQ] = useState("");
@@ -312,9 +384,19 @@ function Report({ r, loading, onPick }: { r: SubmarketReport; loading: boolean; 
         ))}
       </div>
 
-      <Section title="Rents & concessions by bedroom count" hint="Average rent and $/SF are modeled estimates of market rent. HUD and Census columns are published figures.">
+      <CompareTable r={r} />
+      <RentCharts r={r} />
+      <Section title="Supply, permits and vacancy pipeline" tags={["Proxy"]} hint={`County-wide figures for ${r.supplyTrend.sources[0].src.geo}.`}>
+        <div className="px-4 py-3">
+          <SupplyChart s={r.supplyTrend} />
+          <Method>{r.supplyTrend.notes.join(" ")}</Method>
+        </div>
+        <Sources items={r.supplyTrend.sources} />
+      </Section>
+
+      <Section title="Rents & concessions by bedroom count" tags={["Estimate"]} hint={`Average rent and $/SF are modeled estimates. $/SF assumes ${ASSUMED_SF.map(n0).join(" / ")} SF for studio / 1BR / 2BR / 3BR. HUD and Census columns are published figures.`}>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[760px] border-collapse">
+          <table className="rents w-full min-w-[860px] border-collapse">
             <thead className="border-b border-line bg-line-2">
               <tr>
                 <th className={TH}>Unit type</th>
@@ -324,6 +406,7 @@ function Report({ r, loading, onPick }: { r: SubmarketReport; loading: boolean; 
                 <th className={TH}>Median paid</th>
                 <th className={TH}>Growth per year</th>
                 <th className={TH}>Renter units</th>
+                <th className={TH}>Vacancy</th>
                 <th className={TH}>Concessions</th>
               </tr>
             </thead>
@@ -337,27 +420,21 @@ function Report({ r, loading, onPick }: { r: SubmarketReport; loading: boolean; 
                   <td className={TD}>{acsMoney(b.acsRent)}</td>
                   <td className={TD}>{b.acsRent != null && b.acsRent >= 3501 ? "—" : pct(b.growth)}</td>
                   <td className={TD}>{b.renterUnits == null ? "—" : n0(b.renterUnits)}</td>
+                  <td className={cx(TD, b.vacancy == null && "text-muted")}>{b.vacancy == null ? "Not published" : `${b.vacancy.toFixed(1)}%`}</td>
                   <td className={cx(TD, "text-muted")}>Not published</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-        <div className="grid gap-3 border-t border-line px-4 py-3 sm:grid-cols-2 xl:grid-cols-4 print:grid-cols-4">
-          {r.bedroomSources.map((s) => (
-            <div key={s.column}>
-              <div className="text-[11px] font-semibold text-ink">{s.column}</div>
-              <Source src={s.src} />
-            </div>
-          ))}
-        </div>
+        <Sources items={r.bedroomSources.map((x, i) => ({ what: x.column, basis: i === 0 ? ("Estimate" as const) : ("Published" as const), src: x.src }))} />
       </Section>
 
-      <MetricTable title="Supply & pipeline" hint="Public stand-ins for absorption, starts and deliveries. Permit and delivery figures cover the whole county." rows={r.supply} />
-      <MetricTable title="Market profile" rows={r.profile} />
+      <MetricTable title="Supply & pipeline" tags={["Proxy"]} hint="Public stand-ins for absorption, starts and deliveries. Permit and delivery figures cover the whole county." rows={r.supply} />
+      <MetricTable title="Market profile" tags={["Published"]} rows={r.profile} />
 
       {r.unemployment.length > 0 && (
-        <Section title="Unemployment trend" hint="Monthly county rate, not seasonally adjusted. Months BLS did not publish are skipped.">
+        <Section title="Unemployment trend" tags={["Published"]} hint="Monthly county rate, not seasonally adjusted. Months BLS did not publish are skipped.">
           <div className="overflow-x-auto">
             <table className="w-full min-w-[760px] border-collapse">
               <thead className="border-b border-line bg-line-2">
@@ -368,6 +445,7 @@ function Report({ r, loading, onPick }: { r: SubmarketReport; loading: boolean; 
               </tbody>
             </table>
           </div>
+          <Sources items={[{ what: "Unemployment rate", basis: "Published", src: r.unemploymentSrc }]} />
         </Section>
       )}
 
@@ -380,9 +458,9 @@ function Report({ r, loading, onPick }: { r: SubmarketReport; loading: boolean; 
   );
 }
 
-function MetricTable({ title, hint, rows }: { title: string; hint?: string; rows: Metric[] }) {
+function MetricTable({ title, hint, tags, rows }: { title: string; hint?: string; tags: Tag[]; rows: Metric[] }) {
   return (
-    <Section title={title} hint={hint}>
+    <Section title={title} hint={hint} tags={tags}>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[640px] border-collapse">
           <thead className="border-b border-line bg-line-2">

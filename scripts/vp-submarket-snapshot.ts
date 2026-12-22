@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import readXlsx from "read-excel-file/node";
-import { fetchLaus, fetchPermits, fetchZori, STATE_FIPS } from "../src/lib/vp/submarket-sources";
+import { fetchLaus, fetchPermits, STATE_FIPS } from "../src/lib/vp/submarket-sources";
 import type { Baseline, Geo } from "../src/lib/vp/submarket-types";
 import { acs, get, lines } from "./vp-submarket-acs";
 
@@ -140,8 +140,8 @@ async function main() {
   const missing = counties.filter((c) => !pep[c]?.units);
   if (missing.length) console.warn("no PEP housing units for", missing);
 
-  const [zori, permits, laus] = await Promise.all([fetchZori(), fetchPermits(), fetchLaus(counties)]);
-  const out: Baseline = { builtOn: new Date().toISOString().slice(0, 10), acsYear: YEAR, acsBase: BASE, acsReleased: "2026-01-29", pepYear: PEP, hudYear: HUD_FY, geos, pep, zori, permits, laus };
+  const [permits, laus] = await Promise.all([fetchPermits(), fetchLaus(counties)]);
+  const out: Baseline = { builtOn: new Date().toISOString().slice(0, 10), acsYear: YEAR, acsBase: BASE, acsReleased: "2026-01-29", pepYear: PEP, hudYear: HUD_FY, geos, pep, permits, laus };
   const json = JSON.stringify(out);
   // A string module (not .json) keeps the type-checker from inferring a 1.6 MB literal type.
   const lit = json.replace(/\\/g, "\\\\").replace(/'/g, "\\'");

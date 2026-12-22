@@ -10,8 +10,8 @@
 import { unstable_cache } from "next/cache";
 import { BASELINE_JSON } from "./submarket-baseline";
 import { HOODS, slug } from "./submarket-hoods";
-import { fetchLaus, fetchPermits, fetchZori, STATE_FIPS, type LausPoint, type RentPair } from "./submarket-sources";
-import { ACS_FIELDS, addressId, ASSUMED_SF, parseAddressId, type AcsRow, type AreaMiss, type AreaOption, type Baseline, type BedroomRow, type Geo, type Metric, type Src, type SubmarketReport, type Tract } from "./submarket-types";
+import { fetchLaus, fetchPermits, fetchZori, STATE_FIPS, type LausPoint, type RentSeries, type Zori } from "./submarket-sources";
+import { ACS_FIELDS, addressId, ASSUMED_SF, parseAddressId, type AcsRow, type AreaMiss, type AreaOption, type Baseline, type BedroomRow, type Comparison, type Geo, type History, type Metric, type Src, type SubmarketReport, type SupplyTrend, type RentTrend, type Tract } from "./submarket-types";
 
 let parsed: Baseline | null = null;
 function baseline(): Baseline {
@@ -239,6 +239,9 @@ async function geocode(address: string): Promise<Located[]> {
 let tracts: Promise<Tract[]> | null = null;
 const loadTracts = () => (tracts ??= import("./submarket-tracts").then((m) => JSON.parse(m.TRACTS_JSON) as Tract[]));
 
+let history: Promise<History> | null = null;
+const loadHistory = () => (history ??= import("./submarket-history").then((m) => JSON.parse(m.HISTORY_JSON) as History));
+
 function milesBetween(aLat: number, aLon: number, bLat: number, bLon: number): number {
   const x = (bLon - aLon) * Math.cos(((aLat + bLat) / 2) * (Math.PI / 180));
   return Math.hypot(x, bLat - aLat) * 69.09;
@@ -277,7 +280,7 @@ async function resolveAddress(id: string, miles: string, typed: string): Promise
     zoriCounty: zip?.oldCounty ?? county,
     acsGeo: around,
     rentGeo: zip ? `ZIP ${zipCode}` : undefined,
-    location: { address: at.address, lat: at.lat, lon: at.lon, miles, tracts: near.length },
+    location: { address: at.address, lat: at.lat, lon: at.lon, miles, tracts: near.length, homeTract: at.tract },
   };
 }
 
@@ -319,7 +322,7 @@ type Feed<T> = { data: T; at: string; mode: "live" | "baseline" };
 async function feed<T>(key: string, name: string, seconds: number, live: () => Promise<T>, fallback: () => T, fallbacks: string[]): Promise<Feed<T>> {
   if (Date.now() - (failedAt.get(key) ?? 0) > 600_000) {
     try {
-      const hit = await unstable_cache(async () => ({ data: await live(), at: new Date().toISOString() }), ["vp-submarket-v1", key], { revalidate: seconds })();
+      const hit = await unstable_cache(async () => ({ data: await live(), at: new Date().toISOString() }), ["vp-submarket-v2", key], { revalidate: seconds })();
       return { ...hit, mode: "live" };
     } catch (e) {
       failedAt.set(key, Date.now());
@@ -375,17 +378,168 @@ function combineLaus(series: LausPoint[][]): LausPoint[] {
   });
 }
 
+// ── Charts and comparison ───────────────────────────────────────────────────────
+
+type RentPath = { path: number[]; geo: string };
+type SrcOf = (geo: string, period?: string) => Src;
+const addMonths = (ym: string, n: number) => {
+  const t = Number(ym.slice(0, 4)) * 12 + Number(ym.slice(5)) - 1 + n;
+  return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, "0")}`;
+};
+
+/**
+ * One unbroken monthly rent path ending at the latest month. Several ZIPs are renter-weighted and linked month to
+ * month using only ZIPs present in both months, so a ZIP entering the index never shows up as a rent jump.
+ */
+function rentPath(z: Zori, parts: [RentSeries, number][]): number[] {
+  const months = (Number(z.month.slice(0, 4)) - Number(z.start.slice(0, 4))) * 12 + Number(z.month.slice(5)) - Number(z.start.slice(5)) + 1;
+  const cols = parts.map(([s, w]) => ({ w: parts.length === 1 ? 1 : w, at: (m: number) => (m < (s[0] ?? 0) ? null : (s[1 + m - (s[0] ?? 0)] ?? null)) }));
+  const avg = (m: number, use: typeof cols) => use.reduce((t, c) => t + c.at(m)! * c.w, 0) / use.reduce((t, c) => t + c.w, 0);
+  const now = cols.filter((c) => c.w > 0 && c.at(months - 1) != null);
+  if (!now.length) return [];
+  const out = [avg(months - 1, now)];
+  for (let m = months - 1; m > 0; m--) {
+    const both = now.filter((c) => c.at(m) != null && c.at(m - 1) != null);
+    if (!both.length) break;
+    out.unshift((out[0] * avg(m - 1, both)) / avg(m, both));
+  }
+  return out;
+}
+
+const FORECAST_YEARS = 5;
+/** History plus a mechanical projection: growth moves in equal steps from the latest 12 months to the long-run average. */
+function rentTrend(paths: RentPath[], z: Zori, src: SrcOf): RentTrend | null {
+  const pick = paths.find((r) => r.path.length > 60); // five full years, or the average means little
+  if (!pick) return null;
+  const { path, geo } = pick;
+  const n = path.length;
+  const latest = path[n - 1] / path[n - 13] - 1;
+  const average = (path[n - 1] / path[0]) ** (12 / (n - 1)) - 1;
+  const endYear = Number(z.month.slice(0, 4));
+  const annual: RentTrend["annual"] = [];
+  for (let i = n - 1, y = endYear; i - 12 >= 0; i -= 12, y--) annual.unshift({ year: y, growth: (path[i] / path[i - 12] - 1) * 100, forecast: false });
+  const forecast: RentTrend["forecast"] = [];
+  let rent = path[n - 1];
+  for (let k = 1; k <= FORECAST_YEARS; k++) {
+    const g = latest + ((average - latest) * k) / FORECAST_YEARS;
+    annual.push({ year: endYear + k, growth: g * 100, forecast: true });
+    for (let m = 1; m <= 12; m++) {
+      rent *= (1 + g) ** (1 / 12);
+      forecast.push({ month: addMonths(z.month, (k - 1) * 12 + m), rent: Math.round(rent) });
+    }
+  }
+  const first = addMonths(z.month, 1 - n);
+  return { src: src(geo, `${mon(first)} – ${mon(z.month)}`), months: path.map((v, i) => ({ month: addMonths(first, i), rent: Math.round(v) })), forecast, annual, endMonth: mon(z.month).split(" ")[0], latestGrowth: latest * 100, averageGrowth: average * 100 };
+}
+
+const baseGeosOf = (county: string): Geo[] => {
+  const g = idx().byId.get(`county-${county}`);
+  return g?.base ? [g] : baseline().geos.filter((t) => t.kind === "town" && t.county === county);
+};
+
+/** Always the saved ACS release for every column, so all geographies share one period. */
+async function compare(area: Area, hist: History): Promise<Comparison> {
+  const b = baseline();
+  const cols: { label: string; covers: string; approx?: boolean; cur: AcsRow; base: AcsRow }[] = [];
+  if (area.location) {
+    const { lat, lon, homeTract } = area.location;
+    const all = await loadTracts();
+    for (const miles of ["0.5", "1", "3"]) {
+      const near = all.filter(([t, a, o]) => milesBetween(lat, lon, a, o) <= Number(miles) || t === homeTract);
+      cols.push({ label: `${miles === "0.5" ? "½" : miles} mile${miles === "3" ? "s" : ""}`, covers: `${near.length} Census ${near.length === 1 ? "tract" : "tracts"}`, approx: near.length > 1, cur: combine(near.map((t) => t[3])), base: combine(near.map((t) => t[4])) });
+    }
+  } else cols.push({ label: area.label, covers: area.geos.length > 1 ? `${area.geos.length} ${area.geos[0].kind === "zip" ? "ZIPs" : "towns"} combined` : area.sub.split(" · ")[0], approx: area.geos.length > 1, cur: combine(area.geos.map((g) => g.cur)), base: combine(area.baseGeos.map((g) => g.base)) });
+
+  if (!/^(ct)?county-/.test(area.id)) {
+    const geos = area.counties.map((c) => idx().byId.get(`county-${c}`)).filter((g): g is Geo => !!g);
+    if (geos.length) cols.push({ label: geos.map((g) => BOROUGH[g.code] ?? g.name).join(" + "), covers: geos[0].state === "CT" ? "Planning region" : "County", approx: geos.length > 1, cur: combine(geos.map((g) => g.cur)), base: combine(area.counties.flatMap(baseGeosOf).map((g) => g.base)) });
+  }
+  const metro = hist.regions.find((r) => r.counties.includes(area.counties[0]));
+  if (metro) cols.push({ label: metro.name, covers: `Metro · ${metro.counties.length} ${metro.code === "14860" ? "planning regions" : metro.counties.length === 1 ? "county" : "counties"}`, cur: metro.cur, base: metro.base });
+  const state = hist.regions.find((r) => r.code === area.counties[0].slice(0, 2));
+  if (state) cols.push({ label: state.name, covers: "State", cur: state.cur, base: state.base });
+
+  const row = (label: string, fmt: Metric["fmt"], f: (c: AcsRow, p: AcsRow) => number | null) => ({ label, fmt, values: cols.map((c) => f(c.cur, c.base)) });
+  return {
+    columns: cols.map(({ label, covers, approx = false }) => ({ label, covers, approx })),
+    rows: [
+      row("Population", "int", (c) => c[0]),
+      row("Population growth, 5 years", "signedPct", (c, p) => change(c[0], p[0])),
+      row("Households", "int", (c) => c[2]),
+      row("Household formation, 5 years", "signedPct", (c, p) => change(c[2], p[2])),
+      row("Median household income", "money", (c) => c[6]),
+      row("Renter-occupied units", "int", (c) => c[3]),
+      row("Share of households renting", "pct", (c) => (c[2] && c[3] != null ? (c[3] / c[2]) * 100 : null)),
+    ],
+    src: { name: "Census ACS 5-Year", url: `https://data.census.gov/table?q=ACS+5-Year+${b.acsYear}`, period: `${b.acsYear - 4}–${b.acsYear}; growth vs ${b.acsBase - 4}–${b.acsBase}`, updated: `Released ${day(b.acsReleased)}`, geo: "As named in each column", mode: "baseline" },
+  };
+}
+
+function supplyTrend(area: Area, hist: History, live: Baseline["permits"], jobs: LausPoint[], bps: Src, pep: Src, bls: (period: string) => Src): SupplyTrend {
+  const oldCt = area.id.startsWith("ctcounty-") ? area.zoriCounty : null;
+  const total = <T,>(m: Record<string, Record<string, T>>, y: number, f: (v: T[]) => number | null): number | null => {
+    const v = area.counties.map((c) => m[c]?.[y]);
+    if (v.length && v.every((x) => x != null)) return f(v as T[]);
+    return oldCt && m[oldCt]?.[y] != null ? f([m[oldCt][y]]) : null; // Connecticut before planning regions
+  };
+  const ytdYear = Number(live.month.slice(0, 4));
+  const monthsOf = new Map<number, LausPoint[]>();
+  for (const p of jobs) monthsOf.set(Number(p[0].slice(0, 4)), [...(monthsOf.get(Number(p[0].slice(0, 4))) ?? []), p]);
+  const years: SupplyTrend["years"] = [];
+  for (let y = ytdYear - 10; y <= ytdYear; y++) {
+    const partial = y === ytdYear && !live.month.endsWith("-12");
+    const now = y === ytdYear ? live.ytd : String(y) === live.year ? live.annual : null;
+    const permits = now && area.counties.every((c) => now[c]) ? sum(area.counties.map((c) => now[c][1])) : total(hist.permits5, y, sum);
+    const after = total(hist.units, y, sum);
+    const before = total(hist.units, y - 1, sum);
+    const pts = monthsOf.get(y) ?? [];
+    years.push({
+      label: partial ? `${y} YTD` : String(y),
+      permits,
+      deliveries: after != null && before != null ? after - before : null,
+      vacancy: total(hist.vacancy, y, (v) => (sum(v.map((x) => x[0])) / sum(v.map((x) => x[0] + x[1] + x[2]))) * 100),
+      unemployment: pts.length >= 10 || (partial && pts.length) ? (sum(pts.map((p) => p[1])) / sum(pts.map((p) => p[1] + p[2]))) * 100 : null,
+    });
+  }
+  const cur = combine(area.counties.map((c) => idx().byId.get(`county-${c}`)?.cur ?? null));
+  const base = combine(area.counties.flatMap(baseGeosOf).map((g) => g.base));
+  const absorption = cur[2] != null && base[2] != null ? (cur[2] - base[2]) / 5 : null;
+  const span = (k: "permits" | "deliveries" | "vacancy" | "unemployment") => {
+    const has = years.filter((y) => y[k] != null);
+    return has.length ? `${has[0].label} – ${has.at(-1)!.label}` : "Not published for this area";
+  };
+  const b = baseline();
+  const acs1: Src = { name: "Census ACS 1-Year", url: "https://data.census.gov/table/ACSDT1Y2024.B25004", period: span("vacancy"), updated: `Snapshot ${day(b.builtOn)}`, geo: bps.geo, mode: "baseline" };
+  return {
+    years,
+    absorption,
+    sources: [
+      { what: "Permits, 5+ unit buildings", basis: "Proxy", src: { ...bps, period: span("permits") } },
+      { what: "Net deliveries", basis: "Proxy", src: { ...pep, period: `Years to July, ${span("deliveries")}` } },
+      { what: "Average absorption", basis: "Proxy", src: { ...acs1, name: "Census ACS 5-Year", period: `${b.acsYear - 4}–${b.acsYear} vs ${b.acsBase - 4}–${b.acsBase}`, updated: `Released ${day(b.acsReleased)}` } },
+      { what: "Rental vacancy", basis: "Published", src: acs1 },
+      { what: "Unemployment", basis: "Published", src: bls(span("unemployment")) },
+    ],
+    notes: [
+      "County-wide stand-ins: permits proxy for construction starts, the yearly change in housing units for net deliveries, and the five-year average change in occupied units for absorption.",
+      ...(years.some((y) => y.vacancy != null) ? ["Census published no standard one-year vacancy figure for 2020."] : ["Census publishes one-year vacancy only for counties of 65,000 or more."]),
+      ...(oldCt ? ["Connecticut moved from counties to planning regions: permits from 2023 and vacancy from 2022 cover the planning regions, earlier years the historic county."] : area.counties[0].startsWith("09") ? ["Connecticut planning regions have no permit figures before 2023 or vacancy figures before 2022."] : []),
+    ],
+  };
+}
+
 export async function submarketReport(id: string): Promise<SubmarketReport | AreaMiss> {
   const exact = parseAddressId(id);
   const area = exact ? await resolveAddress(id, exact.miles, exact.address) : resolve(id);
   if (!area) return { error: "Unknown area. Search for an address, neighborhood, city, ZIP or county in NY, NJ or CT.", options: [] };
   if ("error" in area) return area;
   const b = baseline();
+  const hist = await loadHistory();
   const fallbacks: string[] = [];
   const censusKey = process.env.CENSUS_API_KEY?.trim();
   const lausSet = area.counties.every((c) => CORE_COUNTIES.includes(c)) ? CORE_COUNTIES : area.counties;
   const [zori, permits, laus, acsLive] = await Promise.all([
-    feed("zori", "Zillow ZORI", DAY, fetchZori, () => b.zori, fallbacks),
+    feed("zori", "Zillow ZORI", DAY, fetchZori, () => hist.zori, fallbacks),
     feed("permits", "Census building permits", 3 * DAY, () => fetchPermits(), () => b.permits, fallbacks),
     feed(`laus-${lausSet.join("-")}`, "BLS", 3 * DAY, () => fetchLaus(lausSet), () => b.laus, fallbacks),
     censusKey && !area.location ? feed(`acs-${id}`, "Census API", 7 * DAY, () => newerAcs(area, censusKey), () => null, fallbacks) : null,
@@ -421,20 +575,19 @@ export async function submarketReport(id: string): Promise<SubmarketReport | Are
   const bls = (period: string): Src => ({ name: "BLS Local Area Unemployment (LAUS)", url: "https://www.bls.gov/lau/", period, updated: checked(laus), geo: countyGeo, mode: laus.mode });
 
   // Rent index: the area itself, else its ZIPs (renter-weighted), else the surrounding county
-  const zipPairs = area.zips.map((z) => [zori.data.zip[z.code], z.cur[3] ?? 0] as const).filter((x): x is readonly [RentPair, number] => !!x[0]);
-  const withAgo = zipPairs.filter(([p]) => p[1] != null);
+  const countyLabel = `${BOROUGH[area.zoriCounty] ?? CT_COUNTY[area.zoriCounty] ?? countyName(area.zoriCounty)} (county proxy)`;
+  const zipRents = area.zips.flatMap((g) => (zori.data.zip[g.code] ? [[zori.data.zip[g.code], g.cur[3] ?? 0] as [RentSeries, number]] : []));
   const own = id.startsWith("county-") || id.startsWith("ctcounty-") ? zori.data.county[area.zoriCounty] : area.zoriCity ? zori.data.city[area.zoriCity] : undefined;
   const county = zori.data.county[area.zoriCounty];
-  const countyLabel = `${BOROUGH[area.zoriCounty] ?? CT_COUNTY[area.zoriCounty] ?? countyName(area.zoriCounty)} (county proxy)`;
-  const zipGeo = area.zips.length > 1 ? `${area.label} (${zipPairs.length} of ${area.zips.length} ZIPs)` : (area.rentGeo ?? area.label);
-  type Pick = { v: number | null; geo: string };
-  const firstOf = (...c: Pick[]): Pick => c.find((x) => x.v != null) ?? { v: null, geo: area.label };
-  const rent = firstOf({ v: own?.[0] ?? null, geo: area.label }, { v: weighted(zipPairs.map(([p, w]) => [p[0], w])), geo: zipGeo }, { v: county?.[0] ?? null, geo: countyLabel });
-  const rentYoy = firstOf(
-    { v: change(own?.[0], own?.[1]), geo: area.label },
-    { v: change(weighted(withAgo.map(([p, w]) => [p[0], w])), weighted(withAgo.map(([p, w]) => [p[1], w]))), geo: area.zips.length > 1 ? `${area.label} (${withAgo.length} of ${area.zips.length} ZIPs)` : (area.rentGeo ?? area.label) },
-    { v: change(county?.[0], county?.[1]), geo: countyLabel },
-  );
+  const rents: RentPath[] = [
+    { path: own ? rentPath(zori.data, [[own, 1]]) : [], geo: area.label },
+    { path: rentPath(zori.data, zipRents), geo: area.zips.length > 1 ? `${area.label} (${zipRents.length} of ${area.zips.length} ZIPs)` : (area.rentGeo ?? area.label) },
+    { path: county ? rentPath(zori.data, [[county, 1]]) : [], geo: countyLabel },
+  ];
+  const level = rents.find((r) => r.path.length);
+  const rent = { v: level ? Math.round(level.path.at(-1)!) : null, geo: level?.geo ?? area.label };
+  const yearly = rents.find((r) => r.path.length > 12);
+  const rentYoy = { v: yearly ? change(yearly.path.at(-1), yearly.path.at(-13)) : null, geo: yearly?.geo ?? area.label };
   const zoriSrc = (geo: string, period = mon(zori.data.month)): Src => ({ name: "Zillow Observed Rent Index (ZORI)", url: "https://www.zillow.com/research/data/", period, updated: checked(zori), geo, mode: zori.mode });
 
   const vac = rentalVacancy(cur);
@@ -466,9 +619,9 @@ export async function submarketReport(id: string): Promise<SubmarketReport | Are
   const MIN_UNITS = 2500; // below this the survey sample is too thin for a growth rate
   const bedrooms: BedroomRow[] = ["Studio", "1BR", "2BR", "3BR"].map((label, i) => {
     const market = rent.v != null && fmrAvg ? Math.round((rent.v * fmr[i]!) / fmrAvg) : null;
-    return { label, renterUnits: cur[12 + i], marketRent: market, sf: ASSUMED_SF[i], psf: market ? market / ASSUMED_SF[i] : null, hudFmr: fmr[i], acsRent: cur[8 + i], growth: (cur[12 + i] ?? 0) >= MIN_UNITS ? perYear(cur[8 + i], base[8 + i]) : null };
+    return { label, renterUnits: cur[12 + i], marketRent: market, sf: ASSUMED_SF[i], psf: market ? market / ASSUMED_SF[i] : null, hudFmr: fmr[i], acsRent: cur[8 + i], growth: (cur[12 + i] ?? 0) >= MIN_UNITS ? perYear(cur[8 + i], base[8 + i]) : null, vacancy: null };
   });
-  bedrooms.push({ label: "All units", renterUnits: cur[3], marketRent: rent.v, sf: null, psf: null, hudFmr: null, acsRent: cur[7], growth: perYear(cur[7], base[7]) });
+  bedrooms.push({ label: "All units", renterUnits: cur[3], marketRent: rent.v, sf: null, psf: null, hudFmr: null, acsRent: cur[7], growth: perYear(cur[7], base[7]), vacancy: vac });
   const hudSrc: Src = { name: "HUD Small Area Fair Market Rents", url: "https://www.huduser.gov/portal/datasets/fmr/smallarea/index.html", period: b.hudYear, updated: `Snapshot ${day(b.builtOn)}`, geo: area.zips.length > 1 ? `${area.label} (renter-weighted ZIPs)` : area.zips.length ? (area.rentGeo ?? area.label) : `Main ZIP of ${area.label}`, mode: "baseline" };
 
   // Supply
@@ -508,15 +661,20 @@ export async function submarketReport(id: string): Promise<SubmarketReport | Are
     generatedAt: new Date().toISOString(),
     kpis,
     profile,
+    comparison: await compare(area, hist),
+    rentTrend: rentTrend(rents, zori.data, zoriSrc),
+    supplyTrend: supplyTrend(area, hist, permits.data, jobs, bps, pepSrc, bls),
     bedrooms,
     bedroomSources: [
       { column: "Avg rent, $/SF", src: { ...zoriSrc(rent.geo), name: "Modeled from Zillow ZORI + HUD ratios" } },
       { column: "HUD FMR", src: hudSrc },
-      { column: "Median paid, renter units", src: acs },
+      { column: "Median paid", src: acs },
       { column: "Growth per year", src: acsChange },
+      { column: "Vacancy (all units), renter units", src: acs },
     ],
     supply,
     unemployment: jobs.slice(-12).map((p) => ({ month: mon(p[0]), rate: rate(p) })),
+    unemploymentSrc: bls(jobs.length ? `${mon(jobs.slice(-12)[0][0])} – ${mon(jobs.at(-1)![0])}` : "—"),
     notes,
     fallbacks,
   };

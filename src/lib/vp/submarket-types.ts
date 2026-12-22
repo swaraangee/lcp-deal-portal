@@ -49,7 +49,6 @@ export interface Baseline {
   geos: Geo[];
   /** county → [prior year, latest year] */
   pep: Record<string, { pop: [number, number]; units: [number, number] | null }>;
-  zori: Zori;
   permits: Permits;
   laus: Record<string, LausPoint[]>;
 }
@@ -96,6 +95,41 @@ export interface BedroomRow {
   acsRent: number | null;
   /** per year over the five years between ACS periods, % */
   growth: number | null;
+  /** rental vacancy; published for all units together only */
+  vacancy: number | null;
+}
+/** Side-by-side geographies (radius rings / area, county, metro, state). */
+export interface Comparison {
+  /** approx: medians averaged from smaller areas, because Census publishes none for this shape */
+  columns: { label: string; covers: string; approx: boolean }[];
+  rows: { label: string; fmt: Fmt; values: (number | null)[] }[];
+  src: Src;
+}
+/** Monthly rent history and the simple trend projection built on it. */
+export interface RentTrend {
+  src: Src;
+  months: { month: string; rent: number }[];
+  /** 60 months after the last reading */
+  forecast: { month: string; rent: number }[];
+  /** growth over the 12 months ending in the latest reading's calendar month, by year, % */
+  annual: { year: number; growth: number; forecast: boolean }[];
+  endMonth: string;
+  latestGrowth: number;
+  averageGrowth: number;
+}
+export interface SupplyYear {
+  label: string;
+  permits: number | null;
+  deliveries: number | null;
+  vacancy: number | null;
+  unemployment: number | null;
+}
+export interface SupplyTrend {
+  years: SupplyYear[];
+  /** average yearly change in occupied units, county-wide */
+  absorption: number | null;
+  sources: { what: string; basis: "Proxy" | "Published"; src: Src }[];
+  notes: string[];
 }
 export interface SubmarketReport {
   id: string;
@@ -103,15 +137,19 @@ export interface SubmarketReport {
   sub: string;
   definition: string;
   /** exact-address reports only */
-  location?: { address: string; lat: number; lon: number; miles: string; tracts: number };
+  location?: { address: string; lat: number; lon: number; miles: string; tracts: number; homeTract: string };
   generatedAt: string;
   kpis: Metric[];
   profile: Metric[];
+  comparison: Comparison;
+  rentTrend: RentTrend | null;
+  supplyTrend: SupplyTrend;
   bedrooms: BedroomRow[];
   bedroomSources: { column: string; src: Src }[];
   supply: Metric[];
   /** monthly unemployment rate, oldest first */
   unemployment: { month: string; rate: number }[];
+  unemploymentSrc: Src;
   notes: string[];
   /** feeds that could not be reached, so the baseline was used */
   fallbacks: string[];
@@ -132,6 +170,27 @@ export const CORE_MARKETS: { id: string; label: string }[] = [
 
 /** Assumed average unit sizes (SF) behind the $/SF column: no free public source publishes unit sizes. */
 export const ASSUMED_SF = [500, 700, 950, 1250] as const;
+
+/** Yearly and monthly history plus metro / state totals for the charts and comparison table (submarket-history.ts). */
+export interface History {
+  zori: Zori;
+  /** county → units permitted in 5+ unit buildings, by year. Connecticut: historic counties through 2022, planning regions after */
+  permits5: Record<string, Record<string, number>>;
+  /** county → housing units on July 1, by year (Census Population Estimates) */
+  units: Record<string, Record<string, number>>;
+  /** county → ACS 1-year [vacant for rent, renter-occupied, rented not yet occupied], by year (counties of 65,000+) */
+  vacancy: Record<string, Record<string, [number, number, number]>>;
+  regions: Region[];
+}
+/** A metro area or state. `base` is summed over today's member counties, so growth compares like with like. */
+export interface Region {
+  code: string;
+  name: string;
+  counties: string[];
+  zori?: string;
+  cur: AcsRow;
+  base: AcsRow;
+}
 
 /** Census tract: id, latitude, longitude, current ACS row, earlier ACS row redrawn to today's tract lines. */
 export type Tract = [id: string, lat: number, lon: number, cur: AcsRow, base: AcsRow | null];

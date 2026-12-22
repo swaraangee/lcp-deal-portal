@@ -5,15 +5,18 @@
  */
 export const STATE_FIPS: Record<string, "NY" | "NJ" | "CT"> = { "36": "NY", "34": "NJ", "09": "CT" };
 
-/** [latest rent, rent 12 months earlier] */
-export type RentPair = [number, number | null];
+/** Monthly rents ending at Zori.month: [months skipped after `start`, then one value per month (null = gap)] */
+export type RentSeries = (number | null)[];
 export interface Zori {
-  month: string; // YYYY-MM
-  zip: Record<string, RentPair>;
+  start: string; // YYYY-MM of the first column
+  month: string; // YYYY-MM of the latest column
+  zip: Record<string, RentSeries>;
   /** by county FIPS (Zillow still uses Connecticut's eight historic counties) */
-  county: Record<string, RentPair>;
+  county: Record<string, RentSeries>;
   /** by "STATE|lower-case city name" */
-  city: Record<string, RentPair>;
+  city: Record<string, RentSeries>;
+  /** by "City, ST" as Zillow names the metro */
+  metro: Record<string, RentSeries>;
 }
 /** [month YYYY-MM, unemployed, employed], oldest first */
 export type LausPoint = [string, number, number];
@@ -55,30 +58,34 @@ const ZORI_BASE = "https://files.zillowstatic.com/research/public_csvs/zori/";
 const zoriFile = (level: string) => `${ZORI_BASE}${level}_zori_uc_sfrcondomfr_sm_month.csv`;
 
 export async function fetchZori(): Promise<Zori> {
-  const [zip, county, city] = await Promise.all(["Zip", "County", "City"].map((l) => text(zoriFile(l), 45_000)));
-  const read = (body: string, key: (r: string[], h: string[]) => string) => {
+  const [zip, county, city, metro] = await Promise.all(["Zip", "County", "City", "Metro"].map((l) => text(zoriFile(l), 45_000)));
+  const read = (body: string, key: (r: string[], h: string[]) => string, stateCol = "State") => {
     const lines = body.split(/\r?\n/);
     const h = csv(lines[0]);
     const last = h.length - 1;
-    const st = h.indexOf("State");
-    if (st < 0 || !/^\d{4}-\d{2}-\d{2}$/.test(h[last]) || !/^\d{4}-/.test(h[last - 12])) throw new Error("ZORI file layout changed");
-    const out: Record<string, RentPair> = {};
+    const st = h.indexOf(stateCol);
+    const first = h.findIndex((c) => /^\d{4}-\d{2}-\d{2}$/.test(c));
+    if (st < 0 || first < 0 || !/^\d{4}-\d{2}-\d{2}$/.test(h[last]) || !/^\d{4}-/.test(h[last - 12])) throw new Error("ZORI file layout changed");
+    const out: Record<string, RentSeries> = {};
     for (const line of lines.slice(1)) {
       if (!/,(NY|NJ|CT),/.test(line)) continue;
       const r = csv(line);
       if (!["NY", "NJ", "CT"].includes(r[st])) continue;
-      const now = Number(r[last]);
-      const ago = Number(r[last - 12]);
       const k = key(r, h);
-      if (now > 0 && !(k in out)) out[k] = [Math.round(now), ago > 0 ? Math.round(ago) : null];
+      if (!(Number(r[last]) > 0) || k in out) continue;
+      let from = first;
+      while (!(Number(r[from]) > 0)) from++;
+      out[k] = [from - first, ...r.slice(from, last + 1).map((v) => (Number(v) > 0 ? Math.round(Number(v)) : null))];
     }
-    return { out, month: h[last].slice(0, 7) };
+    return { out, start: h[first].slice(0, 7), month: h[last].slice(0, 7) };
   };
   const z = read(zip, (r) => r[2].padStart(5, "0"));
   const co = read(county, (r, h) => r[h.indexOf("StateCodeFIPS")].padStart(2, "0") + r[h.indexOf("MunicipalCodeFIPS")].padStart(3, "0"));
   const ci = read(city, (r, h) => `${r[h.indexOf("State")]}|${r[2].toLowerCase()}`);
+  const me = read(metro, (r) => r[2], "StateName");
+  if ([co, ci, me].some((x) => x.month !== z.month || x.start !== z.start)) throw new Error("ZORI files cover different months");
   if (!Object.keys(z.out).length) throw new Error("ZORI file had no NY/NJ/CT ZIPs");
-  return { month: z.month, zip: z.out, county: co.out, city: ci.out };
+  return { start: z.start, month: z.month, zip: z.out, county: co.out, city: ci.out, metro: me.out };
 }
 
 // ── BLS Local Area Unemployment Statistics ──────────────────────────────────────
@@ -93,7 +100,7 @@ export async function fetchLaus(counties: string[], key = process.env.BLS_API_KE
     const res = await fetch("https://api.bls.gov/publicAPI/v2/timeseries/data/", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ seriesid: ids.slice(i, i + per), startyear: String(now - 2), endyear: String(now), ...(key ? { registrationkey: key } : {}) }),
+      body: JSON.stringify({ seriesid: ids.slice(i, i + per), startyear: String(now - 9), endyear: String(now), ...(key ? { registrationkey: key } : {}) }),
       cache: "no-store",
       signal: AbortSignal.timeout(15_000),
     });
@@ -123,7 +130,7 @@ export async function fetchLaus(counties: string[], key = process.env.BLS_API_KE
 
 const BPS = "https://www2.census.gov/econ/bps/County/";
 
-function parsePermits(body: string): Record<string, PermitPair> {
+export function parsePermits(body: string): Record<string, PermitPair> {
   const out: Record<string, PermitPair> = {};
   for (const line of body.split(/\r?\n/).slice(2)) {
     const r = line.split(",").map((x) => x.trim());
