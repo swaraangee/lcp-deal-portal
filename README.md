@@ -124,3 +124,13 @@ specialists (Condor, Route Store, Buy & Sell Logistics, Brentwood, Home Care Bus
 
 Deals seeded with `origin = "seed"` are fictional samples (555 numbers, example.com emails) and are labelled
 "Sample" in the UI. `npm run db:seed` only creates missing samples; existing rows (and all team edits) are untouched.
+
+## Value Partners: Submarket Analysis (`/vp/submarkets`)
+Public-data report for any NY / NJ / CT neighborhood, city, ZIP or county. Zillow ZORI, BLS and Census permits are read
+live and cached; Census ACS, population / housing estimates and HUD FMR come from a checked-in baseline built from the
+agencies' bulk files, which is also the fallback when a live source is down. Rebuild the baseline about once a year, after
+the ACS 5-year and HUD FMR releases (update the years at the top of the script first):
+```bash
+npx tsx scripts/vp-submarket-snapshot.ts
+```
+Optional keys: `CENSUS_API_KEY`, `BLS_API_KEY` (see `.env.example`).

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { BriefcaseBusiness, FileUp, Flame, Globe, LayoutDashboard, ListChecks, Mail, Menu, ScrollText, Sparkles, X } from "lucide-react";
+import { BriefcaseBusiness, FileUp, Flame, Globe, LayoutDashboard, ListChecks, Mail, MapPinned, Menu, ScrollText, Sparkles, X } from "lucide-react";
 import { cx } from "@/lib/format";
 import { ThemeToggle } from "@/components/Theme";
 import { PortalSwitch, SignOut } from "@/components/Sidebar";
@@ -19,6 +19,7 @@ const NAV: { href: string; label: string; icon: typeof Flame; badge?: BadgeKey }
   { href: "/vp/deals", label: "Deal Pipeline", icon: BriefcaseBusiness },
   { href: "/vp/hot", label: "Hot Deals", icon: Flame, badge: "hot" },
   { href: "/vp/email", label: "Email Dealflow", icon: Mail, badge: "email" },
+  { href: "/vp/submarkets", label: "Submarket Analysis", icon: MapPinned },
   { href: "/vp/open-items", label: "Open Items", icon: ListChecks, badge: "openItems" },
   { href: "/vp/sources", label: "Source Directory", icon: Globe },
   { href: "/vp/logs", label: "Refresh Logs", icon: ScrollText },
