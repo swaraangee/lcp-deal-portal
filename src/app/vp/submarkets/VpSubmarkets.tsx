@@ -76,26 +76,28 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
   );
 }
 
+type Found = { areas: AreaOption[]; hint?: string };
+
 function AreaSearch({ onPick }: { onPick: (id: string) => void }) {
   const [q, setQ] = useState("");
-  const [found, setFound] = useState<{ q: string; areas: AreaOption[] } | null>(null);
+  const [found, setFound] = useState<(Found & { q: string }) | null>(null);
   const [open, setOpen] = useState(false);
   const [at, setAt] = useState(0);
   const term = q.trim();
 
-  const lookup = useCallback(async (text: string, signal?: AbortSignal): Promise<AreaOption[] | null> => {
+  const lookup = useCallback(async (text: string, signal?: AbortSignal): Promise<Found | null> => {
     const res = await fetch(`/api/vp/submarket?q=${encodeURIComponent(text)}`, { signal }).catch(() => null);
     if (!res?.ok) return null;
-    return ((await res.json()) as { areas: AreaOption[] }).areas;
+    return (await res.json()) as Found;
   }, []);
 
   useEffect(() => {
     if (term.length < 2) return setFound(null);
     const ctl = new AbortController();
     const t = setTimeout(async () => {
-      const areas = await lookup(term, ctl.signal);
-      if (areas && !ctl.signal.aborted) {
-        setFound({ q: term, areas });
+      const hit = await lookup(term, ctl.signal);
+      if (hit && !ctl.signal.aborted) {
+        setFound({ q: term, ...hit });
         setAt(0);
       }
     }, 150);
@@ -115,10 +117,11 @@ function AreaSearch({ onPick }: { onPick: (id: string) => void }) {
     if (term.length < 2) return;
     // Enter can beat the debounce: look the typed text up now rather than using an older list
     const fresh = found?.q === term;
-    const areas = fresh ? found.areas : await lookup(term);
-    if (!areas) return;
+    const hit = fresh ? found : await lookup(term);
+    if (!hit) return;
+    const { areas } = hit;
     if (areas.length) return pick(areas[fresh ? Math.min(at, areas.length - 1) : 0]);
-    setFound({ q: term, areas });
+    setFound({ ...hit, q: term });
     setOpen(true);
   };
   const areas = found?.areas ?? [];
@@ -143,23 +146,26 @@ function AreaSearch({ onPick }: { onPick: (id: string) => void }) {
         aria-expanded={open && !!found}
         aria-controls="submarket-options"
         aria-activedescendant={open && areas.length ? `submarket-option-${at}` : undefined}
-        aria-label="Search by neighborhood, city, ZIP or county"
-        placeholder="Neighborhood, city, ZIP or county"
+        aria-label="Search by address, neighborhood, city, ZIP or county"
+        placeholder="Address, neighborhood, city, ZIP or county"
         autoComplete="off"
         className="h-10 w-full rounded-md border border-line-strong bg-surface pl-9 pr-3 text-[13px] text-ink outline-none placeholder:text-muted focus:border-accent"
       />
       {open && found && (
-        <ul id="submarket-options" role="listbox" className="absolute inset-x-0 top-11 z-30 overflow-hidden rounded-md border border-line bg-surface py-1 shadow-[0_12px_32px_-12px_rgb(11_21_38/0.3)]">
-          {areas.length === 0 && <li className="px-3 py-2 text-[12.5px] text-muted">No match in NY, NJ or CT. Try a ZIP or a nearby city.</li>}
-          {areas.map((a, i) => (
-            <li key={a.id} id={`submarket-option-${i}`} role="option" aria-selected={i === at}>
-              <button type="button" tabIndex={-1} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(a)} onMouseEnter={() => setAt(i)} className={cx("flex w-full items-baseline justify-between gap-3 px-3 py-2 text-left", i === at && "bg-accent-soft")}>
-                <span className="text-[13px] text-ink">{a.label}</span>
-                <span className="truncate text-[11px] text-muted">{a.sub}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <div className="absolute inset-x-0 top-11 z-30 overflow-hidden rounded-md border border-line bg-surface shadow-[0_12px_32px_-12px_rgb(11_21_38/0.3)]">
+          {found.hint && <p role="status" className="border-b border-line-2 px-3 py-2 text-[11.5px] text-muted">{found.hint}</p>}
+          <ul id="submarket-options" role="listbox" className="py-1">
+            {areas.length === 0 && <li className="px-3 py-2 text-[12.5px] text-muted">No match in NY, NJ or CT. Try a ZIP or a nearby city.</li>}
+            {areas.map((a, i) => (
+              <li key={a.id} id={`submarket-option-${i}`} role="option" aria-selected={i === at}>
+                <button type="button" tabIndex={-1} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(a)} onMouseEnter={() => setAt(i)} className={cx("flex w-full items-baseline justify-between gap-3 px-3 py-2 text-left", i === at && "bg-accent-soft")}>
+                  <span className="text-[13px] text-ink">{a.label}</span>
+                  <span className="truncate text-[11px] text-muted">{a.sub}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </form>
   );

@@ -79,13 +79,11 @@ function countyName(code: string): string {
   return countyNames.get(code) ?? code;
 }
 
-/** Neighborhood / city / ZIP / county search over NY, NJ and CT. */
-export function searchAreas(raw: string, limit = 8): AreaOption[] {
-  const q = raw.toLowerCase().replace(/[.,]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
-  if (q.length < 2) return [];
-  const m = q.match(/^(.*\S)\s+(ny|nj|ct)$/); // "newark nj"
-  const term = m ? m[1] : q;
-  const st = m?.[2].toUpperCase();
+const clean = (s: string) => s.toLowerCase().replace(/[.,]/g, " ").replace(/\s+/g, " ").trim();
+const option = (e: Entry): AreaOption => ({ id: e.id, label: e.label, sub: e.sub });
+
+/** Areas matching a name or ZIP, best first. `exactOnly` drops prefix and mid-name matches. */
+function rankAreas(term: string, st?: string, exactOnly = false): Entry[] {
   const scored: [number, Entry][] = [];
   for (const e of idx().entries) {
     if (st && !(e.label.endsWith(`, ${st}`) || e.sub.endsWith(`, ${st}`))) continue;
@@ -96,9 +94,78 @@ export function searchAreas(raw: string, limit = 8): AreaOption[] {
       if (v < best) best = v;
     }
     // a ZIP typed in full should offer the ZIP itself before the neighborhoods containing it
-    if (best < 9) scored.push([best * 10 + (/^\d+$/.test(term) && e.id.startsWith("zip-") ? -1 : e.rank), e]);
+    if (best < (exactOnly ? 1 : 9)) scored.push([best * 10 + (/^\d+$/.test(term) && e.id.startsWith("zip-") ? -1 : e.rank), e]);
   }
-  return scored.sort((a, b) => a[0] - b[0] || a[1].label.localeCompare(b[1].label)).slice(0, limit).map(([, e]) => ({ id: e.id, label: e.label, sub: e.sub }));
+  return scored.sort((a, b) => a[0] - b[0] || a[1].label.localeCompare(b[1].label)).map(([, e]) => e);
+}
+
+const STREET = /\b(st|street|rd|road|ave|av|avenue|blvd|boulevard|dr|drive|ln|lane|ct|court|pl|place|pkwy|parkway|hwy|highway|ter|terrace|way|cir|circle|tpke|turnpike|sq|square|plz|plaza|route|rte|broadway)( (n|s|e|w|ne|nw|se|sw|north|south|east|west))?$/;
+const UNIT = /(?:\b(?:apt|apartment|unit|suite|ste|floor|fl|rm|room)\b|#)\s*[\w-]+/g;
+const OTHER_STATE = /(^|\s)(al|ak|az|ar|ca|co|de|dc|fl|ga|hi|ia|id|il|in|ks|ky|la|ma|md|me|mi|mn|mo|ms|mt|nc|nd|ne|nh|nm|nv|oh|ok|or|pa|ri|sc|sd|tn|tx|ut|va|vt|wa|wi|wv|wy)$/;
+const OTHER_STATE_NAME = /^(california|delaware|florida|maine|maryland|massachusetts|new hampshire|ohio|pennsylvania|rhode island|texas|vermont|virginia)$/;
+const STATE_NAME: Record<string, string> = { "new york": "NY", "new jersey": "NJ", connecticut: "CT", ny: "NY", nj: "NJ", ct: "CT" };
+
+/** Areas for a pasted street address: its ZIP first, then its city / town / county / neighborhood. */
+function matchAddress(raw: string): Entry[] {
+  let text = raw.toLowerCase().replace(/[\r\n;]+/g, ",").replace(/[,\s]*\b(usa|united states)\b[.\s]*$/, "");
+  const out: Entry[] = [];
+  // Last ZIP wins. A leading 5-digit number is a house number when a street follows ("10250 Queens Blvd, …").
+  const zips = [...text.matchAll(/(?<![\w-])(\d{5})(-\d{4})?(?![\w-])/g)].reverse();
+  for (const z of zips) {
+    const rest = text.slice(z.index + z[0].length).split(",")[0].trim();
+    if (z.index === 0 && STREET.test(clean(rest))) continue;
+    const hit = idx().entries.find((e) => e.id === `zip-${z[1]}`);
+    if (!out.length && hit) out.push(hit);
+    text = `${text.slice(0, z.index)} ${text.slice(z.index + z[0].length)}`;
+  }
+
+  const parts = text.replace(UNIT, " ").split(",").map((p) => clean(p).replace(/\bmt\b(?= \w)/g, "mount").replace(/\bft\b(?= \w)/g, "fort")).filter(Boolean);
+  if (!parts.length) return out;
+  const isStreet = (p: string) => /\d/.test(p) || STREET.test(p);
+  let st: string | undefined;
+  const last = parts[parts.length - 1];
+  const m = last.match(/^(?:(.*) )?(ny|nj|ct|new york|new jersey|connecticut)$/);
+  // "350 5th Ave, New York" names the city; "Queens, New York" and "…, New York, NY" name the state
+  const cityNewYork = m?.[2] === "new york" && (m[1] ? isStreet(m[1]) : parts.length < 2 || isStreet(parts[parts.length - 2]));
+  if (m && !cityNewYork) {
+    st = STATE_NAME[m[2]];
+    if (m[1]) parts[parts.length - 1] = m[1];
+    else parts.pop();
+  } else if (OTHER_STATE.test(last) || OTHER_STATE_NAME.test(last)) return out; // Norwalk, CA is not Norwalk, CT
+
+  const places = parts.filter((p) => !isStreet(p) && p.length > 1);
+  const find = (): Entry[] => {
+    for (const p of places) {
+      const hit = rankAreas(p, st, true);
+      if (hit.length) return hit;
+    }
+    for (const p of places) {
+      const hit = rankAreas(p, st);
+      if (hit.length) return hit;
+    }
+    // No comma before the city: longest run of closing words that is a place name ("50 Rockland Rd Norwalk")
+    for (const p of parts.filter(isStreet)) {
+      const w = p.split(" ");
+      for (let i = Math.max(1, w.length - 5); i < w.length; i++) {
+        const hit = rankAreas(w.slice(i).join(" "), st, true);
+        if (hit.length) return hit;
+      }
+    }
+    return [];
+  };
+  return [...out, ...find().filter((e) => !out.includes(e))];
+}
+
+/** Neighborhood / city / ZIP / county / street-address search over NY, NJ and CT. */
+export function searchAreas(raw: string, limit = 8): { areas: AreaOption[]; hint?: string } {
+  const input = raw.trim().slice(0, 200);
+  const q = clean(input);
+  if (q.length < 2) return { areas: [] };
+  const m = q.match(/^(.*\S)\s+(ny|nj|ct)$/); // "newark nj"
+  const direct = rankAreas(m ? m[1] : q, m?.[2].toUpperCase());
+  if (direct.length) return { areas: direct.slice(0, limit).map(option) };
+  const near = matchAddress(input).slice(0, limit).map(option);
+  return near.length ? { areas: near, hint: `Showing submarket for ${near[0].label} (nearest area match)` } : { areas: [] };
 }
 
 function resolve(id: string): Area | null {
