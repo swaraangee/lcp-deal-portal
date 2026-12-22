@@ -746,7 +746,8 @@ export async function submarketReport(id: string): Promise<SubmarketReport | Are
   const notes = [
     "Average rent by bedroom is modeled: the Zillow rent index for the area, split using HUD's rent ratios between unit sizes and the area's own mix of rental units (3BR includes larger units in that mix). It is not a survey of asking rents.",
     `$/SF assumes ${ASSUMED_SF.map((s, i) => `${n0(s)} SF for a ${["studio", "1BR", "2BR", "3BR"][i]}`).join(", ")}. No free public source publishes unit sizes; replace with rent-roll figures when underwriting.`,
-    "Concessions are not published by any free public source at this level. Take them from broker comps or listings.",
+    "The gap between average market rent and median rent paid is not all achievable upside. Median paid is a five-year survey of every tenant, including rent-regulated and long-term leases, and includes utilities. Check the rent roll and regulatory status before underwriting it.",
+    "Concessions and vacancy by bedroom are not published by any free public source at this level. Take them from broker comps or listings.",
     "Growth by bedroom compares Census median rents paid by all tenants, including long-term and regulated leases, so it can differ widely from growth in market asking rents. It is left blank where the area has fewer than 2,500 such units.",
     ...(area.geos.length > 1 ? ["Census publishes no medians for this combined area; rent and income medians are weighted averages of its parts."] : []),
     "Census ACS figures are five-year survey averages. Small areas, especially single ZIPs, carry wide margins of error, and vacancy is the most affected.",

@@ -178,7 +178,6 @@ export function placeDeal(d: DealRow, find: (d: DealRow) => Pick<PlacedDeal, "co
 }
 
 const MIN_SALES = 3; // fewer than this is an anecdote, so the next wider area is shown
-const KEEP = 40;
 const dayOf = (d: string) => (d.length === 7 ? new Date(`${d}-15T12:00:00Z`).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" }) : new Date(`${d}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }));
 const monthOf = (d: string) => dayOf(d.slice(0, 7));
 const median = (xs: number[]) => {
@@ -262,6 +261,7 @@ export function salesReport(a: Place, feed: SalesFeed | null, deals: PlacedDeal[
   const asks = (deals ?? []).filter((d) => d.askCap && !d.sold);
   const askScope = list.slice(at < 0 ? list.length - 1 : at).find((s) => asks.some(s.test));
   const ask = askScope ? asks.filter(askScope.test).map((d) => d.askCap!) : [];
+  const capDeals: SalesReport["caps"] = caps.length ? all.flatMap((s) => (s.cap == null ? [] : [{ address: s.address, cap: s.cap, kind: "Sold" as const }])) : askScope ? asks.filter(askScope.test).map((d) => ({ address: d.address, cap: d.askCap!, kind: "Asking" as const })) : [];
   const count = (n: number, what: string) => `${n0(n)} ${what}${n === 1 ? "" : "s"}`;
   const kpis: Metric[] = [
     caps.length
@@ -272,7 +272,7 @@ export function salesReport(a: Place, feed: SalesFeed | null, deals: PlacedDeal[
     { key: "per-unit", label: "Avg. Price / Unit", value: unit?.value ?? null, fmt: "money", basis: unit ? "Published" : undefined, detail: unit ? `${count(unit.n, "sale")} · median $${n0(unit.mid)}` : few("units", "unit counts"), src: unit ? (pubSrc ?? vpSrc(`Sales in ${lastYear}`)) : null },
     { key: "per-sf", label: "Avg. Price / SF", value: sf?.value ?? null, fmt: "money", basis: sf ? "Published" : undefined, detail: sf ? `${count(sf.n, "sale")} with a building size · median $${n0(sf.mid)}` : few("sf", "building size"), src: sf ? pubSrc : null },
   ];
-  const rows: SaleRow[] = all.slice(0, KEEP).map((s) => ({ address: s.address, date: dayOf(s.date), units: s.units, price: s.price, perUnit: s.units ? s.price / s.units : null, perSf: s.sf ? s.price / s.sf : null, cap: s.cap, source: s.source }));
+  const rows: SaleRow[] = all.map((s) => ({ address: s.address, date: dayOf(s.date), units: s.units, price: s.price, perUnit: s.units ? s.price / s.units : null, perSf: s.sf ? s.price / s.sf : null, cap: s.cap, source: s.source }));
   const newest = feed?.data.reduce((m, s) => (s.date > m ? s.date : m), "") ?? "";
   const dated = !!newest && Date.parse(today) - Date.parse(newest) > 150 * 86_400_000;
   const notes = [
@@ -295,6 +295,7 @@ export function salesReport(a: Place, feed: SalesFeed | null, deals: PlacedDeal[
     dated,
     count: all.length,
     kpis,
+    caps: capDeals,
     rows,
     sources: [...(pubSrc ? [{ what: "Public sales", basis: "Published" as const, src: pubSrc }] : []), ...(usesVp || !pubSrc ? [{ what: "Our deals", basis: "Published" as const, src: vpSrc(`Sales in ${lastYear}`) }] : [])],
     notes,

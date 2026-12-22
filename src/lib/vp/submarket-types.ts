@@ -169,6 +169,9 @@ export interface SalesReport {
   dated: boolean;
   count: number;
   kpis: Metric[];
+  /** the deals behind the average cap rate: closed VP sales, or asking caps when none closed */
+  caps: { address: string; cap: number; kind: "Sold" | "Asking" }[];
+  /** every sale, newest first */
   rows: SaleRow[];
   sources: { what: string; basis: "Published" | "Estimate"; src: Src }[];
   notes: string[];
