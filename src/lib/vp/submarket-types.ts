@@ -198,6 +198,52 @@ export interface GeoScope {
   text: string;
   proxy: string | null;
 }
+/** A recorded deed (from = seller, to = buyer) or mortgage (from = borrower, to = lender). */
+export interface RecordedDoc {
+  amount: number;
+  date: string | null;
+  from: string | null;
+  to: string | null;
+  /** tax lots covered by the document; more than one means the amount is a package figure */
+  lots: number;
+  /** why the amount or loan may not mean what it seems */
+  caution?: string;
+}
+/** The building at an exact New York City address. null = not in the record, or the source couldn't be read (`unavailable`). */
+export interface Building {
+  error?: undefined;
+  address: string;
+  lot: string;
+  /** sources that could not be read just now */
+  unavailable: string[];
+  units: number | null;
+  unitsTotal: number | null;
+  yearBuilt: number | null;
+  altered: number | null;
+  size: number | null;
+  sfPerUnit: number | null;
+  floors: number | null;
+  buildings: number | null;
+  lotArea: number | null;
+  use: string | null;
+  zoning: string | null;
+  far: number | null;
+  maxFar: number | null;
+  assessed: number | null;
+  taxOwner: string | null;
+  registration: { owner: string | null; agent: string | null; until: string | null; lapsed: boolean } | null;
+  sale: RecordedDoc | null;
+  mortgage: RecordedDoc | null;
+  deedNote: string | null;
+  /** null = the lot is not in the tax-bill file, which does not prove it has none */
+  stabilized: { years: { year: number; units: number | null }[] } | null;
+  violations: { a: number; b: number; c: number; orders: number } | null;
+  cases: number | null;
+  dob: number | null;
+  penalties: number | null;
+  sources: { what: string; src: Src }[];
+}
+export type BuildingReport = Building | { error: string };
 export interface SubmarketReport {
   id: string;
   label: string;
@@ -205,6 +251,8 @@ export interface SubmarketReport {
   definition: string;
   /** exact-address reports only */
   location?: { address: string; lat: number; lon: number; miles: string; tracts: number; homeTract: string };
+  /** New York City addresses only */
+  building: BuildingReport | null;
   /** how fine the report is, finest first: radius, ZIP, neighborhood or city */
   granularity: string[];
   scopes: { rent: GeoScope; growth: GeoScope; trend: GeoScope | null; census: GeoScope; county: GeoScope };

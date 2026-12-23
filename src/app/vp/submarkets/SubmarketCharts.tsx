@@ -215,15 +215,15 @@ export function Donut({ label, slices, center, sub }: { label: string; slices: {
   );
 }
 
-export function BedroomBars({ label, data, color, fmt, tip }: { label: string; data: { name: string; value: number | null }[]; color: string; fmt: (v: number) => string; tip: string }) {
-  if (!data.some((d) => d.value != null)) return <NoData why="The survey sample here is too small for a figure by bedroom count." />;
+export function BedroomBars({ label, data, color, fmt, tip, axis, printHeight, why = "The survey sample here is too small for a figure by bedroom count." }: { label: string; data: { name: string; value: number | null }[]; color: string; fmt: (v: number) => string; tip: string; axis?: (v: number) => string; printHeight?: number; why?: string }) {
+  if (!data.some((d) => d.value != null)) return <NoData why={why} title={axis && "Data not published for this building"} />;
   return (
-    <Frame label={label}>
+    <Frame label={label} printHeight={printHeight}>
       <BarChart data={data} margin={{ top: 22, right: 4, bottom: 0, left: 0 }} barCategoryGap="30%">
         <CartesianGrid vertical={false} stroke={C.grid} />
         {/* a bar with no figure says so on the axis instead of leaving a silent hole */}
         <XAxis dataKey="name" tick={TICK} tickLine={false} axisLine={{ stroke: C.axis }} tickFormatter={(n: string) => (data.find((d) => d.name === n)?.value == null ? `${n}: n/a` : n)} />
-        <YAxis tick={TICK} tickLine={false} axisLine={false} width={44} tickFormatter={(v: number) => (color === C.navy ? `$${v}` : `${v}%`)} />
+        <YAxis tick={TICK} tickLine={false} axisLine={false} width={44} allowDecimals={!axis} tickFormatter={axis ?? ((v: number) => (color === C.navy ? `$${v}` : `${v}%`))} />
         <ReferenceLine y={0} stroke={C.axis} />
         <Tooltip cursor={{ fill: "#f0f3f7" }} content={({ active, payload }) => {
           const d = payload?.[0]?.payload as (typeof data)[number] | undefined;

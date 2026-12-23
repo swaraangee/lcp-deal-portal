@@ -11,6 +11,7 @@
 import { unstable_cache } from "next/cache";
 import { BASELINE_JSON } from "./submarket-baseline";
 import { HOODS, slug } from "./submarket-hoods";
+import { buildingReport } from "./submarket-building";
 import { crimeReport, placeDeal, radiusReliable, residentsNear, salesPeriod, salesReport, vpDeals, type DealRow, type Place, type PlacedDeal, type SalesFeed } from "./submarket-market";
 import { fetchCtSales, fetchLaus, fetchNycSales, fetchNypdRadius, fetchPermits, fetchZori, STATE_FIPS, type LausPoint, type RentSeries, type Zori } from "./submarket-sources";
 import { ACS_FIELDS, addressId, ASSUMED_SF, parseAddressId, townIds, type AcsRow, type AreaMiss, type AreaOption, type Baseline, type BedroomRow, type CrimeData, type GeoScope, type Sale, type SalesData, type Comparison, type Geo, type History, type Metric, type Src, type SubmarketReport, type SupplyTrend, type RentTrend, type Tract } from "./submarket-types";
@@ -673,12 +674,13 @@ export async function submarketReport(id: string): Promise<SubmarketReport | Are
   const fallbacks: string[] = [];
   const censusKey = process.env.CENSUS_API_KEY?.trim();
   const lausSet = area.counties.every((c) => CORE_COUNTIES.includes(c)) ? CORE_COUNTIES : area.counties;
-  const [zori, permits, laus, acsLive, extra] = await Promise.all([
+  const [zori, permits, laus, acsLive, extra, building] = await Promise.all([
     feed("zori", "Zillow ZORI", DAY, fetchZori, () => hist.zori, fallbacks),
     feed("permits", "Census building permits", 3 * DAY, () => fetchPermits(), () => b.permits, fallbacks),
     feed(`laus-${lausSet.join("-")}`, "BLS", 3 * DAY, () => fetchLaus(lausSet), () => b.laus, fallbacks),
     censusKey && !area.location ? feed(`acs-${id}`, "Census API", 7 * DAY, () => newerAcs(area, censusKey), () => null, fallbacks) : null,
     market(area, hist, fallbacks),
+    area.location ? buildingReport(area.location) : null,
   ]);
 
   const cur = acsLive?.data?.cur ?? combine(area.geos.map((g) => g.cur));
@@ -821,6 +823,7 @@ export async function submarketReport(id: string): Promise<SubmarketReport | Are
     sub: area.sub,
     definition: area.definition,
     location: area.location,
+    building,
     granularity,
     scopes,
     generatedAt: new Date().toISOString(),

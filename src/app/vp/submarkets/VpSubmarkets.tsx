@@ -6,7 +6,7 @@ import { cx } from "@/lib/format";
 import { Button } from "@/components/ui";
 import { YIELD_HURDLE_CAP } from "@/lib/vp/scoring";
 import { BedroomBars, C, CompareBars, CompBars, CrimeGauge, DataTable, Donut, GroupBars, NoData, PriceScatter, RentGrowthChart, RentPathChart, SupplyChart, UnemploymentChart } from "./SubmarketCharts";
-import { addressId, CORE_MARKETS, parseAddressId, RADII, type AreaMiss, type AreaOption, type BedroomRow, type Metric, type Src, type SubmarketReport } from "@/lib/vp/submarket-types";
+import { addressId, CORE_MARKETS, parseAddressId, RADII, type AreaMiss, type AreaOption, type BedroomRow, type Building as BuildingData, type RecordedDoc, type Metric, type Src, type SubmarketReport } from "@/lib/vp/submarket-types";
 
 /**
  * This page is always light (it is also the printed memo): the wrapper pins the light tokens whatever the portal
@@ -27,7 +27,7 @@ html,body,.vp-theme,.vp-submarket{background:#fff!important;min-height:0!importa
 .vp-submarket th{padding:4px 5px;font-size:9.5px}
 .vp-submarket td{padding:4px 5px;font-size:10.5px;line-height:1.3}
 .vp-submarket li{font-size:9.5px;line-height:1.4}
-.vp-submarket .method td{font-size:8.2px;padding:2px 5px;line-height:1.25}
+.vp-submarket .method td{font-size:8.2px;padding:1px 5px;line-height:1.2}
 .vp-submarket .method td:nth-child(4){white-space:nowrap}
 .vp-submarket .method-notes li{font-size:8.4px;line-height:1.25}
 .vp-submarket .chart-legend{margin-bottom:2px;font-size:9.5px}
@@ -77,9 +77,9 @@ function ProxyPill({ text }: { text?: string | null }) {
   return text ? <span className="inline-block rounded-full border border-[#f0d9b5] bg-[#fdf6ea] px-2 py-0.5 text-[10.5px] font-medium leading-[1.35] text-warn print:px-1.5 print:text-[8px]">{text}</span> : null;
 }
 
-function Section({ id, title, scope, proxy, note, children }: { id: string; title: string; scope?: string; proxy?: string | null; note?: React.ReactNode; children: React.ReactNode }) {
+function Section({ id, title, pageBreak, scope, proxy, note, children }: { id: string; title: string; pageBreak?: boolean; scope?: string; proxy?: string | null; note?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <section id={id} aria-labelledby={`${id}-title`} className={cx("scroll-mt-28 space-y-6 md:scroll-mt-16 print:space-y-2.5", id !== "rents" && "keep")}>
+    <section id={id} aria-labelledby={`${id}-title`} className={cx("scroll-mt-28 space-y-6 md:scroll-mt-16 print:space-y-2.5", id !== "rents" && "keep", pageBreak && "print:break-before-page")}>
       <div className="print:break-after-avoid">
         <h2 id={`${id}-title`} className="font-serif text-[21px] font-medium leading-tight tracking-tight print:text-[17px]">{title}</h2>
         {(scope || proxy) && <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[13px] font-medium text-ink-2 print:mt-0.5 print:text-[10.5px] print:leading-[1.4]">{scope}<ProxyPill text={proxy} /></div>}
@@ -303,9 +303,10 @@ export function VpSubmarkets({ initialArea }: { initialArea: string }) {
   );
 }
 
-const JUMPS = [["rents", "Rents"], ["sales", "Sales & Cap Rates"], ["crime", "Crime & Safety"], ["supply", "Supply & Jobs"], ["demographics", "Demographics"]] as const;
-function JumpBar() {
-  const [at, setAt] = useState<string>("rents");
+const JUMPS = [["building", "Building"], ["rents", "Rents"], ["sales", "Sales & Cap Rates"], ["crime", "Crime & Safety"], ["supply", "Supply & Jobs"], ["demographics", "Demographics"]] as const;
+function JumpBar({ building }: { building: boolean }) {
+  const jumps = JUMPS.filter(([id]) => building || id !== "building");
+  const [at, setAt] = useState<string>(building ? "building" : "rents");
   useEffect(() => {
     const seen = new IntersectionObserver((es) => es.forEach((e) => e.isIntersecting && setAt(e.target.id)), { rootMargin: "-20% 0px -70% 0px" });
     JUMPS.forEach(([id]) => {
@@ -313,11 +314,11 @@ function JumpBar() {
       if (el) seen.observe(el);
     });
     return () => seen.disconnect();
-  }, []);
+  }, [building]);
   return (
     <nav aria-label="Report sections" className="no-print sticky top-14 z-20 -mx-4 border-y border-line bg-surface px-4 md:top-0 md:-mx-8 md:px-8">
       <div className="scroll-thin flex gap-6 overflow-x-auto">
-        {JUMPS.map(([id, label]) => (
+        {jumps.map(([id, label]) => (
           <a key={id} href={`#${id}`} aria-current={at === id ? "location" : undefined} className={cx("-mb-px whitespace-nowrap border-b-2 py-2.5 text-[12.5px] font-medium transition-colors", at === id ? "border-accent text-accent" : "border-transparent text-muted hover:text-ink")}>{label}</a>
         ))}
       </div>
@@ -361,8 +362,9 @@ function Report({ r, loading, onPick }: { r: SubmarketReport; loading: boolean; 
         <p className="text-[12px] text-ink-2"><span className="font-medium text-warn">Small sample.</span> Only {r.location.tracts} Census {r.location.tracts === 1 ? "tract falls" : "tracts fall"} in this radius, so growth and vacancy can swing widely.</p>
       )}
 
-      <JumpBar />
+      <JumpBar key={String(!!r.building)} building={!!r.building} />
       <Headline r={r} />
+      {r.building && (r.building.error != null ? <Section id="building" title="This Building"><p className="text-[12.5px] text-muted">{r.building.error}</p></Section> : <Building b={r.building} />)}
       <Rents r={r} />
       <Sales key={r.id} r={r} />
       <Crime r={r} />
@@ -405,6 +407,74 @@ function Headline({ r }: { r: SubmarketReport }) {
   );
 }
 
+/** Label and value rows; a missing value says so. */
+function Facts({ rows }: { rows: [string, React.ReactNode, string?][] }) {
+  return (
+    <dl className="text-[12.5px] print:text-[9.5px]">
+      {rows.map(([k, v, note]) => (
+        <div key={k} className="flex items-baseline justify-between gap-6 border-t border-line-2 py-2 first:border-0 first:pt-0 print:py-[2.5px] print:leading-[1.3]">
+          <dt className="shrink-0 text-muted">{k}</dt>
+          <dd className="num min-w-0 text-right font-medium text-ink">{v ?? <span className="font-normal text-muted">Not published</span>}{note && <span className="block text-[11.5px] font-normal text-muted print:text-[8.5px]">{note}</span>}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function Building({ b }: { b: BuildingData }) {
+  const down = (what: string) => b.unavailable.includes(what);
+  const off = "Couldn't be read just now";
+  const stab = b.stabilized?.years.filter((y) => y.units != null).at(-1);
+  const share = stab?.units != null && b.units && stab.units <= b.units ? `${Math.round((stab.units / b.units) * 100)}% of ${n0(b.units)} units` : undefined;
+  const doc = (d: RecordedDoc | null, who: [string, string]): [React.ReactNode, string?] => [
+    d ? `${usd(d.amount)}${d.date ? ` · ${d.date}` : ""}` : down("deeds and mortgages") ? off : b.deedNote ? "Not in free records" : "None found",
+    d ? [d.to && `${who[1]}: ${d.to}`, d.from && `${who[0]}: ${d.from}`, d.lots > 1 && `Covers ${d.lots} tax lots, so this is a package amount`, d.caution].filter(Boolean).join(" · ") : undefined,
+  ];
+  const v = b.violations;
+  const total = v && v.a + v.b + v.c;
+  const number = (x: number | null, what: string) => (x == null ? (down(what) ? off : null) : n0(x));
+  const small = down("tax lot") ? off : undefined;
+  return (
+    <Section id="building" title="This Building" scope={`${b.lot} · City lists it as ${b.address}${b.buildings && b.buildings > 1 ? ` · ${b.buildings} buildings on the lot` : ""}`} note={<>NYC city records for this tax lot{b.unavailable.length > 0 && <span className="text-warn"> · Couldn&apos;t be read just now: {b.unavailable.join(", ")}</span>}</>}>
+      <div className="grid grid-cols-2 gap-4 xl:grid-cols-4 print:grid-cols-4 print:gap-2">
+        <Kpi small label="Residential Units" value={b.units == null ? null : n0(b.units)} sub={small ?? (b.unitsTotal && b.units && b.unitsTotal > b.units ? `Plus ${n0(b.unitsTotal - b.units)} commercial` : (b.use ?? undefined))} />
+        <Kpi small label="Rent-Stabilized Units" value={stab ? n0(stab.units!) : null} pill={share} sub={stab ? `${stab.year} tax-bill record` : "Lot not in the tax-bill file. That doesn't prove there are none"} />
+        <Kpi small label="Year Built" value={b.yearBuilt == null ? null : String(b.yearBuilt)} sub={small ?? (b.altered ? `Last major alteration ${b.altered}` : "No major alteration on record")} />
+        <Kpi small label="Building Size" value={b.size == null ? null : `${n0(b.size)} SF`} sub={small ?? (b.sfPerUnit ? `${n0(b.sfPerUnit)} gross residential SF per unit` : undefined)} />
+      </div>
+      <div className={PAIR}>
+        <ChartCard title="Ownership, last sale and debt" note="PLUTO, HPD registration and ACRIS deeds">
+          <Facts rows={[
+            ["Owner on tax roll", b.taxOwner ?? (down("tax lot") ? off : null)],
+            ["Registered with HPD", b.registration?.owner ?? (down("owner registration") ? off : null), b.registration?.until ? `Registration ${b.registration.lapsed ? "lapsed" : "runs to"} ${b.registration.until}` : undefined],
+            ["Managing agent", b.registration?.agent ?? (down("owner registration") ? off : null)],
+            ["Latest priced deed", ...doc(b.sale, ["Seller", "Buyer"])],
+            ["Latest recorded mortgage", ...doc(b.mortgage, ["Borrower", "Lender"])],
+          ]} />
+          {b.deedNote && <p className="mt-2 text-[11.5px] text-muted print:text-[8.5px]">{b.deedNote}</p>}
+        </ChartCard>
+        <ChartCard title="Rent-stabilized units by year" note="JustFix, from NYC tax bills · Estimate">
+          <BedroomBars label="Rent-stabilized units in this building by year" color={C.navy} data={(b.stabilized?.years ?? []).map((y) => ({ name: String(y.year), value: y.units }))} fmt={n0} axis={n0} printHeight={138} tip="Stabilized units" why="This lot isn't in the tax-bill file. Request the DHCR registration history to confirm its status." />
+        </ChartCard>
+        <ChartCard title="Open housing violations" note={v ? `HPD · ${n0(total!)} open${b.units ? ` · ${(total! / b.units).toFixed(1)} per unit` : ""}` : undefined}>
+          {v ? <BedroomBars label="Open HPD violations by class" color={C.blue} data={[{ name: "A: minor", value: v.a }, { name: "B: hazardous", value: v.b }, { name: "C: immediate", value: v.c }]} fmt={n0} axis={n0} printHeight={138} tip="Open violations" /> : <NoData title="Couldn't be read just now" why="HPD's violation records didn't respond. Reload in a few minutes." />}
+        </ChartCard>
+        <ChartCard title="Zoning, tax and other flags" note="PLUTO, HPD and DOB">
+          <Facts rows={[
+            ["Zoning", b.zoning, b.far != null && b.maxFar != null ? `Built FAR, all uses, ${b.far.toFixed(2)} of ${b.maxFar.toFixed(2)} residential maximum` : undefined],
+            ["Lot area", b.lotArea == null ? null : `${n0(b.lotArea)} SF`, b.floors ? `${n0(b.floors)} floors` : undefined],
+            ["Total assessed value", b.assessed == null ? null : usd(b.assessed), "For taxes, not market value"],
+            ["Active DOB violations", number(b.dob, "DOB violations")],
+            ["Unpaid DOB penalties", b.penalties == null ? off : usd(b.penalties)],
+            ["HPD court cases, not closed", number(b.cases, "HPD court cases")],
+            ["Open HPD orders", v ? n0(v.orders) : off],
+          ]} />
+        </ChartCard>
+      </div>
+    </Section>
+  );
+}
+
 function Rents({ r }: { r: SubmarketReport }) {
   const all = r.bedrooms.find((b) => b.label === "All units")!;
   const rooms = r.bedrooms.filter((b) => b !== all);
@@ -417,7 +487,7 @@ function Rents({ r }: { r: SubmarketReport }) {
   const t = r.rentTrend;
   const noTrend = "Zillow has less than five years of rent history here. Try the surrounding city or county.";
   return (
-    <Section id="rents" title="Rents & Unit Mix" scope={r.scopes.rent.text} proxy={r.scopes.rent.proxy} note={line(rent, "Estimate")}>
+    <Section id="rents" title="Rents & Unit Mix" pageBreak={!!r.building && r.building.error == null} scope={r.scopes.rent.text} proxy={r.scopes.rent.proxy} note={line(rent, "Estimate")}>
       <div className={PAIR}>
         <ChartCard title="Rent gap: asking vs. paid" proxy={r.scopes.rent.proxy} note={`${SHORT[rent.name]} · ${hud.period} HUD FMR · Census ACS ${paid.period}`}>
           <GroupBars
@@ -620,7 +690,9 @@ function Demographics({ r }: { r: SubmarketReport }) {
 function Methodology({ r }: { r: SubmarketReport }) {
   const t = r.rentTrend;
   const m = (x: Metric, basis: Tag = x.basis ?? "Published") => (x.src && x.value != null ? [{ what: x.label, basis, src: x.src }] : []);
+  const b = r.building?.error == null ? r.building : null;
   const figures: { what: string; basis: Tag; src: Src }[] = [
+    ...(b ? b.sources.map((s) => ({ ...s, basis: /stabilized/.test(s.what) ? ("Estimate" as const) : ("Published" as const) })) : []),
     ...r.bedroomSources.map((x, i) => ({ what: x.column, basis: i ? ("Published" as const) : ("Estimate" as const), src: x.src })),
     ...m(kpi(r, "rent-growth")!),
     ...(t ? [{ what: "Rent history", basis: "Published" as const, src: t.src }, { what: "Rent forecast", basis: "Forecast" as const, src: { ...t.src, name: "Simple trend on Zillow ZORI", period: `Through ${t.forecast.at(-1)!.month.slice(0, 4)}` } }] : []),
@@ -634,6 +706,10 @@ function Methodology({ r }: { r: SubmarketReport }) {
   ];
   const groups: [string, string[]][] = [
     ["Area", [`${r.definition}.`]],
+    ...(b ? [["Building", [
+      "Rent-stabilized counts are read off city tax bills and reflect what owners registered with the state. Blank years mean no count was found, not zero. Confirm with the DHCR rent history before underwriting.",
+      "A recorded mortgage may have been paid off, assigned or refinanced since. Deeds under $10,000 are left out as non-market transfers. The tax roll and HPD registration can lag a recent sale. DOB figures cover the building at this address; the rest cover its whole tax lot.",
+    ]] as [string, string[]]] : []),
     ["Rents, forecast and demographics", [...r.notes, ...(t ? [`Forecast / Simple Trend: growth moves in equal yearly steps from the latest 12 months (${pct(t.latestGrowth)}) to the average since ${t.months[0].month.slice(0, 4)} (${pct(t.averageGrowth)} a year). It does not account for new supply, interest rates or rent regulation.`] : [])]],
     ["Sales and cap rates", [...r.sales.notes, `The VP hurdle of ${YIELD_HURDLE_CAP.toFixed(2)}% is the going-in cap rate that clears the standard base debt test in the VP playbook.`]],
     ["Crime", r.crime.notes],
@@ -655,11 +731,11 @@ function Methodology({ r }: { r: SubmarketReport }) {
           </tbody>
         </table>
       </div>
-      <div className="method-notes space-y-4 p-6 print:space-y-1 print:px-3 print:py-2">
+      <div className="method-notes space-y-4 p-6 print:space-y-0.5 print:px-3 print:py-1.5">
         {groups.map(([title, items]) => (
           <div key={title}>
-            <h3 className="text-[12.5px] font-semibold text-ink print:text-[10px]">{title}</h3>
-            <ul className="mt-1.5 list-disc space-y-1 pl-5 text-[12px] leading-[1.55] text-muted print:mt-0.5 print:space-y-0.5">{items.map((n) => <li key={n} className="max-w-[110ch] print:max-w-none">{n}</li>)}</ul>
+            <h3 className="text-[12.5px] font-semibold text-ink print:text-[9.5px] print:leading-[1.4]">{title}</h3>
+            <ul className="mt-1.5 list-disc space-y-1 pl-5 text-[12px] leading-[1.55] text-muted print:mt-0 print:space-y-0">{items.map((n) => <li key={n} className="max-w-[110ch] print:max-w-none">{n}</li>)}</ul>
           </div>
         ))}
       </div>
