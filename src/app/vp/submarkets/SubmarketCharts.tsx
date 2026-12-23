@@ -3,7 +3,7 @@
 import { cloneElement, type ReactElement } from "react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ComposedChart, LabelList, Line, LineChart, Pie, PieChart, ReferenceDot, ReferenceLine, ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis } from "recharts";
 import { cx } from "@/lib/format";
-import type { CrimeLevel, CrimeReport, RentTrend, SaleRow, SupplyTrend } from "@/lib/vp/submarket-types";
+import type { CrimeLevel, CrimeRate, RentTrend, SaleRow, SupplyTrend } from "@/lib/vp/submarket-types";
 
 /**
  * Navy to blue-gray, stepped far enough apart in lightness to tell apart in greyscale or with colour blindness. The
@@ -32,11 +32,11 @@ function Frame({ height = 280, width = 326, printHeight = 170, label, children }
 }
 const WIDE = 694; // printed width of a full-row chart
 
-export function NoData({ why }: { why?: string }) {
+export function NoData({ why, title = "Data not published for this area" }: { why?: string; title?: string }) {
   return (
     <div className="grid h-[280px] place-items-center rounded-md border border-dashed border-line-strong bg-alabaster px-6 text-center print:h-[150px]">
       <div className="max-w-[44ch]">
-        <div className="text-[13px] font-medium text-ink-2 print:text-[11px]">Data not published for this area</div>
+        <div className="text-[13px] font-medium text-ink-2 print:text-[11px]">{title}</div>
         {why && <div className="mt-1.5 text-[12px] leading-[1.5] text-muted print:text-[9.5px]">{why}</div>}
       </div>
     </div>
@@ -96,7 +96,7 @@ export function RentGrowthChart({ t }: { t: RentTrend }) {
         <BarChart data={data} margin={{ top: 18, right: 8, bottom: 0, left: 0 }} barCategoryGap="22%">
           <CartesianGrid vertical={false} stroke={C.grid} />
           <XAxis dataKey="name" tick={TICK} tickLine={false} axisLine={{ stroke: C.axis }} minTickGap={4} />
-          <YAxis tick={TICK} tickLine={false} axisLine={false} width={42} tickFormatter={(v: number) => `${v}%`} />
+          <YAxis padding={{ bottom: data.some((a) => a.growth < 0) ? 14 : 0 }} tick={TICK} tickLine={false} axisLine={false} width={42} tickFormatter={(v: number) => `${v}%`} />
           <ReferenceLine y={0} stroke={C.axis} />
           <Tooltip cursor={{ fill: "#f0f3f7" }} content={({ active, payload }) => {
             const d = payload?.[0]?.payload as (typeof data)[number] | undefined;
@@ -301,32 +301,27 @@ export function CompBars({ label, rows, avg, hurdle, fmt, more = 0 }: { label: s
 const LEVEL: Record<CrimeLevel, string> = { Low: "text-pos", Moderate: "text-warn", High: "text-neg" };
 const ZONE: [CrimeLevel, number, number, string][] = [["Low", 0, 0.75, "#d3ede1"], ["Moderate", 0.75, 1.25, "#fbe6c8"], ["High", 1.25, Infinity, "#f8d3cf"]];
 
-/** Where the area's crime rate sits against the state (1.0 = the state's own rate). */
-export function CrimeGauge({ level, index, area, columns }: { level: CrimeLevel; index: number; area: string; columns: CrimeReport["columns"] }) {
+/** Where the area's crime rate sits against its local peer region (1.0 = the peer region's own rate). */
+export function CrimeGauge({ level, index, area, peer, reference }: { level: CrimeLevel; index: number; area: CrimeRate; peer: CrimeRate; reference: CrimeRate | null }) {
   const max = Math.max(2, Math.ceil(index * 2.2) / 2);
   const at = (v: number) => (v / max) * 100;
   const gap = Math.round((index - 1) * 100);
-  const state = columns.at(-1)!.label;
   return (
-    <div className="flex min-h-[280px] flex-col justify-center print:min-h-0" role="img" aria-label={`${level} crime: ${index.toFixed(2)} times the rate for ${state}`}>
+    <div className="flex min-h-[280px] flex-col justify-center print:min-h-0" role="img" aria-label={`${level} crime: ${index.toFixed(2)} times the ${peer.label}`}>
       <div className="flex flex-wrap items-baseline gap-x-3">
         <span className={cx("text-[28px] font-semibold leading-tight tracking-tight print:text-[18px]", LEVEL[level])}>{level} crime</span>
-        <span className="text-[12.5px] text-ink-2 print:text-[10px]">{gap === 0 ? `About the same as ${state}` : `About ${Math.abs(gap)}% ${gap > 0 ? "above" : "below"} ${state}`}</span>
+        <span className="text-[12.5px] text-ink-2 print:text-[10px]">{gap === 0 ? `About the same as the ${peer.label}` : `About ${Math.abs(gap)}% ${gap > 0 ? "above" : "below"} the ${peer.label}`}</span>
       </div>
       <div className="relative mt-12 print:mt-8">
-        <div className="absolute bottom-full mb-2.5 max-w-[60%] -translate-x-1/2 truncate whitespace-nowrap text-[12px] font-semibold text-ink print:text-[9.5px]" style={{ left: `${Math.min(80, Math.max(20, at(index)))}%` }}>{clip(area, 26)} · {index.toFixed(2)}×</div>
+        <div className="absolute bottom-full mb-2.5 max-w-[70%] -translate-x-1/2 truncate whitespace-nowrap text-[12px] font-semibold text-ink print:text-[9.5px]" style={{ left: `${Math.min(75, Math.max(25, at(index)))}%` }}>{clip(area.label, 30)} · {index.toFixed(2)}×</div>
         <div className="flex h-7 gap-0.5 overflow-hidden rounded-md print:h-5">
           {ZONE.map(([name, from, to, color]) => <div key={name} className="grid place-items-center text-[11.5px] font-medium text-ink-2 print:text-[9px]" style={{ width: `${at(Math.min(to, max) - from)}%`, background: color }}>{name}</div>)}
         </div>
         <i className="absolute -top-1.5 -bottom-1.5 w-[5px] -translate-x-1/2 rounded-full bg-accent ring-2 ring-white" style={{ left: `${at(index)}%` }} />
         <i className="absolute top-full h-2 w-px bg-ink-2" style={{ left: `${at(1)}%` }} />
-        <div className="absolute top-full mt-2.5 -translate-x-1/2 whitespace-nowrap text-[11px] text-muted print:text-[9px]" style={{ left: `${at(1)}%` }}>{state} · 1.00×</div>
+        <div className="absolute top-full mt-2.5 -translate-x-1/2 whitespace-nowrap text-[11px] text-muted print:text-[9px]" style={{ left: `${at(1)}%` }}>{peer.label} · 1.00×</div>
       </div>
-      {columns.length > 2 && (
-        <ul className="mt-14 space-y-1.5 text-[12.5px] text-ink-2 print:mt-8">
-          {columns.slice(1).map((c) => c.level && <li key={c.label} className="flex justify-between gap-4 border-t border-line-2 pt-1.5"><span>Against {c.label}</span><span className={cx("font-semibold", LEVEL[c.level])}>{c.level}</span></li>)}
-        </ul>
-      )}
+      {reference && <p className="mt-14 border-t border-line-2 pt-2 text-[11.5px] text-muted print:mt-8 print:pt-1 print:text-[9px]">For reference, {reference.label} avg: {reference.violent.toFixed(1)} violent and {reference.property.toFixed(1)} property per 1,000 residents</p>}
     </div>
   );
 }

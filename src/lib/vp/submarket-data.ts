@@ -11,9 +11,9 @@
 import { unstable_cache } from "next/cache";
 import { BASELINE_JSON } from "./submarket-baseline";
 import { HOODS, slug } from "./submarket-hoods";
-import { crimeReport, placeDeal, salesPeriod, salesReport, vpDeals, type DealRow, type Place, type PlacedDeal, type SalesFeed } from "./submarket-market";
-import { fetchCtSales, fetchLaus, fetchNycSales, fetchPermits, fetchZori, STATE_FIPS, type LausPoint, type RentSeries, type Zori } from "./submarket-sources";
-import { ACS_FIELDS, addressId, ASSUMED_SF, parseAddressId, townIds, type AcsRow, type AreaMiss, type AreaOption, type Baseline, type BedroomRow, type CrimeData, type Sale, type SalesData, type Comparison, type Geo, type History, type Metric, type Src, type SubmarketReport, type SupplyTrend, type RentTrend, type Tract } from "./submarket-types";
+import { crimeReport, placeDeal, radiusReliable, residentsNear, salesPeriod, salesReport, vpDeals, type DealRow, type Place, type PlacedDeal, type SalesFeed } from "./submarket-market";
+import { fetchCtSales, fetchLaus, fetchNycSales, fetchNypdRadius, fetchPermits, fetchZori, STATE_FIPS, type LausPoint, type RentSeries, type Zori } from "./submarket-sources";
+import { ACS_FIELDS, addressId, ASSUMED_SF, parseAddressId, townIds, type AcsRow, type AreaMiss, type AreaOption, type Baseline, type BedroomRow, type CrimeData, type GeoScope, type Sale, type SalesData, type Comparison, type Geo, type History, type Metric, type Src, type SubmarketReport, type SupplyTrend, type RentTrend, type Tract } from "./submarket-types";
 
 let parsed: Baseline | null = null;
 let towns = new Map<string, string>();
@@ -260,7 +260,21 @@ function milesBetween(aLat: number, aLon: number, bLat: number, bLon: number): n
   return Math.hypot(x, bLat - aLat) * 69.09;
 }
 
-async function resolveAddress(id: string, miles: string, typed: string): Promise<Area | AreaMiss> {
+/** NYPD incidents within a radius; null when they can't be read. */
+async function nypdNear(at: { lat: number; lon: number }, miles: string, year: number, fallbacks: string[] = []): Promise<[number, number] | null> {
+  const { data } = await feed<[number, number] | null>(`nypd-${year}-${miles}-${at.lat.toFixed(5)}-${at.lon.toFixed(5)}`, "NYPD incident map", 30 * DAY, () => fetchNypdRadius(at.lat, at.lon, Number(miles), year), () => null, fallbacks);
+  return data;
+}
+/** Crime varies block by block, so New York City addresses open at ½ mile unless too few people or incidents are in it. */
+async function defaultRadius(at: Located): Promise<string> {
+  if (!BOROUGH[at.tract.slice(0, 5)]) return "1";
+  const [crime, all] = await Promise.all([loadCrime(), loadTracts()]);
+  const residents = sum([...residentsNear(all, { ...at, homeTract: at.tract }, 0.5, crime).values()]);
+  const n = await nypdNear(at, "0.5", crime.year);
+  return residents >= 5000 && (!n || radiusReliable(residents, n)) ? "0.5" : "1";
+}
+
+async function resolveAddress(id: string, wanted: string, typed: string): Promise<Area | AreaMiss> {
   const address = typed.replace(new RegExp(UNIT.source, "gi"), " ").replace(/\s+/g, " ").replace(/ ,/g, ",").trim();
   const nearest = () => matchAddress(typed).slice(0, 4).map(option);
   let found: Located[];
@@ -271,21 +285,22 @@ async function resolveAddress(id: string, miles: string, typed: string): Promise
     return { error: "The Census address service isn't responding, so the exact location can't be found right now. Try again shortly, or use the nearest area.", options: nearest() };
   }
   if (!found.length) return { error: `No exact match for "${typed}" in NY, NJ or CT. Check the street number and spelling, or use the nearest area.`, options: nearest() };
-  if (found.length > 1) return { error: `"${typed}" matches more than one address. Which one do you mean?`, options: found.slice(0, 6).map((f) => ({ id: addressId(f.address, miles), label: f.address, sub: "Exact address" })) };
+  if (found.length > 1) return { error: `"${typed}" matches more than one address. Which one do you mean?`, options: found.slice(0, 6).map((f) => ({ id: addressId(f.address, wanted), label: f.address, sub: "Exact address" })) };
 
   const at = found[0];
+  const miles = wanted === "auto" ? await defaultRadius(at) : wanted;
   const near = (await loadTracts()).filter(([t, lat, lon]) => t === at.tract || milesBetween(at.lat, at.lon, lat, lon) <= Number(miles));
   if (!near.length) return { error: "Census has no resident data around that address. Use the nearest area instead.", options: nearest() };
   const county = at.tract.slice(0, 5);
   const geos: Geo[] = near.map(([code, , , cur, base]) => ({ kind: "tract", code, name: code, state: STATE_FIPS[code.slice(0, 2)], county, cur, base, fmr: null }));
   const zipCode = at.address.match(/(\d{5})$/)?.[1] ?? "";
   const zip = idx().byId.get(`zip-${zipCode}`);
-  const around = `Within ${miles === "0.5" ? "½ mile" : miles === "1" ? "1 mile" : `${miles} miles`} (${near.length} Census ${near.length === 1 ? "tract" : "tracts"})`;
+  const around = `${miles} mi radius, ${near.length} ${near.length === 1 ? "tract" : "tracts"}`;
   return {
     id,
     label: at.address,
     sub: "Exact address",
-    definition: `${around}; rents from ${zip ? `ZIP ${zipCode}` : "the county"}; jobs, permits and deliveries from ${countyName(county)}`,
+    definition: `${around}; asking rents from ${zip ? `ZIP ${zipCode}` : "the county"} where Zillow publishes it; jobs, permits and deliveries from ${countyName(county)}`,
     geos,
     baseGeos: geos,
     zips: zip ? [zip] : [],
@@ -394,7 +409,7 @@ function combineLaus(series: LausPoint[][]): LausPoint[] {
 
 // ── Charts and comparison ───────────────────────────────────────────────────────
 
-type RentPath = { path: number[]; geo: string };
+type RentPath = { path: number[]; geo: string; scope: GeoScope };
 type SrcOf = (geo: string, period?: string) => Src;
 const addMonths = (ym: string, n: number) => {
   const t = Number(ym.slice(0, 4)) * 12 + Number(ym.slice(5)) - 1 + n;
@@ -422,8 +437,9 @@ function rentPath(z: Zori, parts: [RentSeries, number][]): number[] {
 
 const FORECAST_YEARS = 5;
 /** History plus a mechanical projection: growth moves in equal steps from the latest 12 months to the long-run average. */
+const trendPath = (paths: RentPath[]) => paths.find((r) => r.path.length > 60); // five full years, or the average means little
 function rentTrend(paths: RentPath[], z: Zori, src: SrcOf): RentTrend | null {
-  const pick = paths.find((r) => r.path.length > 60); // five full years, or the average means little
+  const pick = trendPath(paths);
   if (!pick) return null;
   const { path, geo } = pick;
   const n = path.length;
@@ -460,7 +476,7 @@ async function compare(area: Area, hist: History): Promise<Comparison> {
     const all = await loadTracts();
     for (const miles of ["0.5", "1", "3"]) {
       const near = all.filter(([t, a, o]) => milesBetween(lat, lon, a, o) <= Number(miles) || t === homeTract);
-      cols.push({ label: `${miles === "0.5" ? "½" : miles} mile${miles === "3" ? "s" : ""}`, covers: `${near.length} Census ${near.length === 1 ? "tract" : "tracts"}`, approx: near.length > 1, cur: combine(near.map((t) => t[3])), base: combine(near.map((t) => t[4])) });
+      cols.push({ label: `${miles} mi radius`, covers: `${near.length} Census ${near.length === 1 ? "tract" : "tracts"}`, approx: near.length > 1, cur: combine(near.map((t) => t[3])), base: combine(near.map((t) => t[4])) });
     }
   } else cols.push({ label: area.label, covers: area.geos.length > 1 ? `${area.geos.length} ${area.geos[0].kind === "zip" ? "ZIPs" : "towns"} combined` : area.sub.split(" · ")[0], approx: area.geos.length > 1, cur: combine(area.geos.map((g) => g.cur)), base: combine(area.baseGeos.map((g) => g.base)) });
 
@@ -548,12 +564,17 @@ const townInfo = (id: string) => {
   const g = idx().byId.get(id);
   return g ? { name: bare(g.name), pop: g.cur[0] ?? 0 } : null;
 };
-const townsOf = (county: string) => [...new Set([...towns].filter(([c]) => c.startsWith(county)).map(([, id]) => id))];
+const townsOf = (county: string) => (CT_COUNTY[county] ? baseline().geos.filter((g) => g.kind === "town" && g.oldCounty === county).map((g) => `town-${g.code}`) : [...new Set([...towns].filter(([c]) => c.startsWith(county)).map(([, id]) => id))]);
+/** The smallest named neighborhood holding a ZIP. */
+const hoodAround = (zip: string) => HOODS.filter(([, , z]) => z.split(" ").includes(zip)).sort((a, b) => a[2].length - b[2].length)[0];
+const wideWord = (area: Area) => (area.counties.every((c) => BOROUGH[c]) ? "Borough" : "County");
+const isWhole = (area: Area) => /^(ct)?county-/.test(area.id);
+const proxyText = (area: Area) => `County-wide proxy — ${/^(town|place)-/.test(area.id) ? "city data" : "ZIP data"} unavailable`;
 
 function placeOf(area: Area, crime: CrimeData): Place {
   const nyc = area.counties.every((c) => BOROUGH[c]);
   const zips = area.zips.map((z) => z.code);
-  const whole = /^(ct)?county-/.test(area.id);
+  const whole = isWhole(area);
   const list = nyc ? [] : area.id.startsWith("ctcounty-") ? area.geos.map((g) => `town-${g.code}`) : whole ? [] : /^(town|place)-/.test(area.id) ? [area.id] : area.town ? [area.town] : [...new Set(zips.flatMap((z) => crime.zipTown[z] ?? []))];
   const around = nyc && zips.length === 1 ? HOODS.filter(([, , z]) => z.includes(zips[0]) && z.length > 5).sort((a, b) => a[2].length - b[2].length)[0] : undefined; // the smallest that holds it
   return {
@@ -614,8 +635,10 @@ async function market(area: Area, hist: History, fallbacks: string[]): Promise<P
   const place = placeOf(area, crime);
   const today = new Date().toISOString().slice(0, 10);
   const since = `${Number(today.slice(0, 4)) - 1}${today.slice(4)}`;
-  const [tractList, sales, deals] = await Promise.all([
+  const at = place.nyc ? place.location : undefined;
+  const [tractList, radius, sales, deals] = await Promise.all([
     place.nyc ? loadTracts() : [],
+    at ? nypdNear(at, at.miles, crime.year, fallbacks) : null,
     salesFeed(place, fallbacks),
     vpDeals(new Date(since)).then((rows) => rows.map((d) => placeDeal(d, whereIs, since))).catch((e) => {
       console.warn("[vp/submarket] VP deals:", e instanceof Error ? e.message : e);
@@ -623,9 +646,19 @@ async function market(area: Area, hist: History, fallbacks: string[]): Promise<P
     }),
   ]);
   const metro = hist.regions.find((r) => r.counties.includes(area.counties[0]));
-  const countyPop = sum(area.counties.map((c) => idx().byId.get(`county-${c}`)?.cur[0] ?? 0));
   return {
-    crime: crimeReport(place, crime, tractList, townInfo, townsOf, metro, countyPop, `Snapshot ${day(crime.builtOn)}`),
+    crime: crimeReport(place, {
+      crime,
+      tracts: tractList,
+      radius,
+      town: townInfo,
+      townsOf,
+      county: (c) => ({ name: CT_COUNTY[c] ?? countyName(c), pop: idx().byId.get(`county-${c}`)?.cur[0] ?? 0 }),
+      oldCounty: place.state === "CT" && CT_COUNTY[area.zoriCounty] ? area.zoriCounty : undefined,
+      metro,
+      proxyText: proxyText(area),
+      updated: `Snapshot ${day(crime.builtOn)}`,
+    }),
     sales: salesReport(place, sales, deals, (id) => townInfo(id)?.name ?? id, today),
   };
 }
@@ -677,20 +710,45 @@ export async function submarketReport(id: string): Promise<SubmarketReport | Are
   const rate = (p: LausPoint) => (p[1] / (p[1] + p[2])) * 100;
   const bls = (period: string): Src => ({ name: "BLS Local Area Unemployment (LAUS)", url: "https://www.bls.gov/lau/", period, updated: checked(laus), geo: countyGeo, mode: laus.mode });
 
-  // Rent index: the area itself, else its ZIPs (renter-weighted), else the surrounding county
-  const countyLabel = `${BOROUGH[area.zoriCounty] ?? CT_COUNTY[area.zoriCounty] ?? countyName(area.zoriCounty)} (county proxy)`;
-  const zipRents = area.zips.flatMap((g) => (zori.data.zip[g.code] ? [[zori.data.zip[g.code], g.cur[3] ?? 0] as [RentSeries, number]] : []));
-  const own = id.startsWith("county-") || id.startsWith("ctcounty-") ? zori.data.county[area.zoriCounty] : area.zoriCity ? zori.data.city[area.zoriCity] : undefined;
+  // Rent index, finest first: the area itself, its ZIPs, the neighborhood or city around a single ZIP, then the county
+  const zipPath = (list: Geo[]) => list.flatMap((g) => (zori.data.zip[g.code] ? [[zori.data.zip[g.code], g.cur[3] ?? 0] as [RentSeries, number]] : []));
+  const ofZips = (n: number, m: number) => (m === 1 ? "1 ZIP" : n === m ? `${m} ZIPs` : `${n} of ${m} ZIPs`);
+  const wide = BOROUGH[area.zoriCounty] ? `${BOROUGH[area.zoriCounty]} (${countyName(area.zoriCounty)})` : (CT_COUNTY[area.zoriCounty] ?? countyName(area.zoriCounty));
+  const zipRents = zipPath(area.zips);
+  const oneZip = !isWhole(area) && area.zips.length === 1 && !id.startsWith("hood-") ? area.zips[0].code : null;
+  const hood = oneZip ? hoodAround(oneZip) : undefined;
+  const hoodZips = hood ? hood[2].split(" ").map((z) => idx().byId.get(`zip-${z}`)).filter((g): g is Geo => !!g) : [];
+  const hoodRents = hoodZips.length > 1 ? zipPath(hoodZips) : [];
+  const cityId = oneZip ? (area.town ?? (await loadCrime()).zipTown[oneZip]) : undefined;
+  const city = cityId && !area.counties.some((c) => BOROUGH[c]) ? idx().byId.get(cityId) : undefined;
+  const cityKey = city && `${city.state}|${bare(city.name).toLowerCase()}`;
+  const cityRent = cityKey && idx().nameCount.get(cityKey) === 1 ? zori.data.city[cityKey] : undefined;
+  const nearby = hood?.[0] ?? (city && bare(city.name));
+  const zipScope = oneZip ? `ZIP ${oneZip}${nearby ? ` · ${nearby} area` : ""}` : "";
+  const areaScope = isWhole(area) ? `${wideWord(area)}-wide: ${wide}` : /^(town|place)-/.test(id) ? `City or town-wide: ${bare(area.geos[0].name)}` : area.label;
+  const own = isWhole(area) ? zori.data.county[area.zoriCounty] : area.zoriCity ? zori.data.city[area.zoriCity] : undefined;
   const county = zori.data.county[area.zoriCounty];
+  const path = (parts: [RentSeries, number][]) => (parts.length ? rentPath(zori.data, parts) : []);
   const rents: RentPath[] = [
-    { path: own ? rentPath(zori.data, [[own, 1]]) : [], geo: area.label },
-    { path: rentPath(zori.data, zipRents), geo: area.zips.length > 1 ? `${area.label} (${zipRents.length} of ${area.zips.length} ZIPs)` : (area.rentGeo ?? area.label) },
-    { path: county ? rentPath(zori.data, [[county, 1]]) : [], geo: countyLabel },
+    { path: path(own ? [[own, 1]] : []), geo: area.label, scope: { text: areaScope, proxy: null } },
+    { path: path(zipRents), geo: oneZip ? `ZIP ${oneZip}` : area.zips.length > 1 ? `${area.label} (${zipRents.length} of ${area.zips.length} ZIPs)` : area.label, scope: { text: zipScope || `${area.label} · ${ofZips(zipRents.length, area.zips.length)}`, proxy: null } },
+    { path: path(hoodRents), geo: `${hood?.[0]} (${ofZips(hoodRents.length, hoodZips.length)})`, scope: { text: `Neighborhood: ${hood?.[0]} · ZIP ${oneZip} not published`, proxy: null } },
+    { path: path(cityRent ? [[cityRent, 1]] : []), geo: `${city && bare(city.name)} (city or town-wide)`, scope: { text: `City or town-wide: ${city && bare(city.name)} · ZIP ${oneZip} not published`, proxy: null } },
+    { path: path(county ? [[county, 1]] : []), geo: `${wide} (county proxy)`, scope: { text: `County fallback: ${BOROUGH[area.zoriCounty] ? countyName(area.zoriCounty) : wide}`, proxy: proxyText(area) } },
   ];
   const level = rents.find((r) => r.path.length);
   const rent = { v: level ? Math.round(level.path.at(-1)!) : null, geo: level?.geo ?? area.label };
   const yearly = rents.find((r) => r.path.length > 12);
   const rentYoy = { v: yearly ? change(yearly.path.at(-1), yearly.path.at(-13)) : null, geo: yearly?.geo ?? area.label };
+  const none: GeoScope = { text: "Not published for this area or its county", proxy: null };
+  const scopes: SubmarketReport["scopes"] = {
+    rent: level?.scope ?? none,
+    growth: yearly?.scope ?? none,
+    trend: trendPath(rents)?.scope ?? null,
+    census: { text: area.location ? `${area.location.miles} mi radius · ${area.location.tracts} Census ${area.location.tracts === 1 ? "tract" : "tracts"}` : zipScope || (id.startsWith("hood-") ? `${area.label} · ${area.zips.length === 1 ? `ZIP ${area.zips[0].code}` : `${area.zips.length} ZIPs`}` : areaScope), proxy: null },
+    county: { text: countyGeo, proxy: isWhole(area) ? null : proxyText(area) },
+  };
+  const granularity = [area.location && `Radius: ${area.location.miles} mi`, oneZip && `ZIP ${oneZip}`, nearby].filter((x): x is string => !!x);
   const zoriSrc = (geo: string, period = mon(zori.data.month)): Src => ({ name: "Zillow Observed Rent Index (ZORI)", url: "https://www.zillow.com/research/data/", period, updated: checked(zori), geo, mode: zori.mode });
 
   const vac = rentalVacancy(cur);
@@ -701,7 +759,7 @@ export async function submarketReport(id: string): Promise<SubmarketReport | Are
     { key: "employment", label: "Employment Growth", value: yoyPt && yoyAgo ? change(yoyPt[2], yoyAgo[2]) : null, fmt: "signedPct", detail: yoyPt ? `year over year · ${n0(yoyPt[2])} employed residents` : undefined, src: bls(yoyPt ? `${mon(yoyPt[0])} vs ${mon(minusYear(yoyPt[0]))}` : "—") },
     { key: "inventory", label: "Inventory / Units", value: cur[1], fmt: "int", detail: cur[3] != null ? `${n0(cur[3])} renter-occupied` : undefined, src: acs },
     { key: "vacancy", label: "Vacancy Rate", value: vac, fmt: "pct", detail: vacBase != null ? `rental units · was ${vacBase.toFixed(1)}% in ${span(acsYear - 5)}` : "rental units", src: acs },
-    { key: "rent-growth", label: "Rent Growth", value: rentYoy.v, fmt: "signedPct", detail: rent.v != null ? `year over year · avg rent $${n0(rent.v)}` : undefined, src: zoriSrc(rentYoy.geo, `${mon(zori.data.month)} vs ${mon(minusYear(zori.data.month))}`) },
+    { key: "rent-growth", label: "Rent Growth", value: rentYoy.v, fmt: "signedPct", detail: rent.v != null ? `year over year · typical asking rent $${n0(rent.v)}` : undefined, src: zoriSrc(rentYoy.geo, `${mon(zori.data.month)} vs ${mon(minusYear(zori.data.month))}`) },
   ];
   const yearAgoLatest = latest ? byMonth.get(minusYear(latest[0])) : undefined;
   const incomeYr = perYear(cur[6], base[6]);
@@ -709,7 +767,7 @@ export async function submarketReport(id: string): Promise<SubmarketReport | Are
     { key: "pop", label: "Population", value: cur[0], fmt: "int", src: acs },
     { key: "income", label: "Median household income", value: cur[6], fmt: "money", detail: incomeYr != null ? `${signed(incomeYr)} per year over 5 years, before inflation` : undefined, src: acs },
     { key: "renters", label: "Renter-occupied units", value: cur[3], fmt: "int", detail: cur[3] != null && cur[2] ? `${((cur[3] / cur[2]) * 100).toFixed(0)}% of households rent` : undefined, src: acs },
-    { key: "rent", label: "Average rent, all units", value: rent.v, fmt: "money", src: zoriSrc(rent.geo) },
+    { key: "rent", label: "Typical asking rent, all units", value: rent.v, fmt: "money", src: zoriSrc(rent.geo) },
     { key: "unemployment", label: "Unemployment rate", value: latest ? rate(latest) : null, fmt: "pct", detail: latest && yearAgoLatest ? `${rate(yearAgoLatest).toFixed(1)}% a year earlier` : yoyPt && yoyAgo ? `${mon(yoyPt[0])}: ${rate(yoyPt).toFixed(1)}% vs ${rate(yoyAgo).toFixed(1)}% a year earlier` : undefined, src: bls(latest ? mon(latest[0]) : "—") },
   ];
 
@@ -744,14 +802,15 @@ export async function submarketReport(id: string): Promise<SubmarketReport | Are
 
   const nyc = area.counties.some((c) => BOROUGH[c]);
   const notes = [
-    "Average rent by bedroom is modeled: the Zillow rent index for the area, split using HUD's rent ratios between unit sizes and the area's own mix of rental units (3BR includes larger units in that mix). It is not a survey of asking rents.",
+    "Typical asking rent is the Zillow Observed Rent Index (ZORI): what market-rate units are listed for, averaged over the middle of the market. Rent by bedroom is modeled: that index for the area named beside each figure, split using HUD's rent ratios between unit sizes and the area's own mix of rental units (3BR includes larger units in that mix). It is not a survey of listings by unit size.",
     `$/SF assumes ${ASSUMED_SF.map((s, i) => `${n0(s)} SF for a ${["studio", "1BR", "2BR", "3BR"][i]}`).join(", ")}. No free public source publishes unit sizes; replace with rent-roll figures when underwriting.`,
-    "The gap between average market rent and median rent paid is not all achievable upside. Median paid is a five-year survey of every tenant, including rent-regulated and long-term leases, and includes utilities. Check the rent roll and regulatory status before underwriting it.",
+    "The gap between typical asking rent and median rent paid is not all achievable upside. Median paid is a five-year survey of every tenant, including rent-regulated and long-term leases, and includes utilities. Check the rent roll and regulatory status before underwriting it.",
     "Concessions and vacancy by bedroom are not published by any free public source at this level. Take them from broker comps or listings.",
     "Growth by bedroom compares Census median rents paid by all tenants, including long-term and regulated leases, so it can differ widely from growth in market asking rents. It is left blank where the area has fewer than 2,500 such units.",
     ...(area.geos.length > 1 ? ["Census publishes no medians for this combined area; rent and income medians are weighted averages of its parts."] : []),
     "Census ACS figures are five-year survey averages. Small areas, especially single ZIPs, carry wide margins of error, and vacancy is the most affected.",
     ...(nyc || area.geos.some((g) => g.state === "NJ") ? ["Part of the five-year population and household growth reflects the 2020 Census correcting earlier undercounts in the New York area, not new residents."] : []),
+    ...(oneZip && nearby ? ["Neighborhood names follow ZIP codes and only approximate neighborhood lines."] : []),
     ...(area.location ? ["The radius takes in every Census tract whose center falls inside it, plus the tract the address is in, so its edge is approximate. Earlier figures were redrawn to today's tract lines by land area."] : []),
     ...(area.geos.some((g) => g.kind === "zip") ? ["Census redrew some ZIP areas in 2020, which can distort five-year changes for individual ZIPs."] : []),
   ];
@@ -762,6 +821,8 @@ export async function submarketReport(id: string): Promise<SubmarketReport | Are
     sub: area.sub,
     definition: area.definition,
     location: area.location,
+    granularity,
+    scopes,
     generatedAt: new Date().toISOString(),
     kpis,
     profile,
@@ -771,7 +832,7 @@ export async function submarketReport(id: string): Promise<SubmarketReport | Are
     supplyTrend: supplyTrend(area, hist, permits.data, jobs, bps, pepSrc, bls),
     bedrooms,
     bedroomSources: [
-      { column: "Avg rent, $/SF", src: { ...zoriSrc(rent.geo), name: "Modeled from Zillow ZORI + HUD ratios" } },
+      { column: "Asking rent, $/SF", src: { ...zoriSrc(rent.geo), name: "Modeled from Zillow ZORI + HUD ratios" } },
       { column: "HUD FMR", src: hudSrc },
       { column: "Median paid", src: acs },
       { column: "Growth per year", src: acsChange },

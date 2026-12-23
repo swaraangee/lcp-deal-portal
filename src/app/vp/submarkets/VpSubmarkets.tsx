@@ -29,7 +29,7 @@ html,body,.vp-theme,.vp-submarket{background:#fff!important;min-height:0!importa
 .vp-submarket li{font-size:9.5px;line-height:1.4}
 .vp-submarket .method td{font-size:8.2px;padding:2px 5px;line-height:1.25}
 .vp-submarket .method td:nth-child(4){white-space:nowrap}
-.vp-submarket .method-notes li{font-size:8.6px;line-height:1.3}
+.vp-submarket .method-notes li{font-size:8.4px;line-height:1.25}
 .vp-submarket .chart-legend{margin-bottom:2px;font-size:9.5px}
 }`;
 
@@ -63,40 +63,49 @@ const SHORT: Record<string, string> = {
   "Census ACS 5-Year": "Census ACS",
   "BLS Local Area Unemployment (LAUS)": "BLS",
   "Census Building Permits Survey": "Census permits",
-  "NYPD Complaint Data (NYC Open Data)": "NYPD",
+  "NYPD Complaint Data": "NYPD",
   "FBI Crime in the U.S.": "FBI",
+  "NY State Index Crimes by County": "NY State",
 };
 type Tag = "Published" | "Proxy" | "Estimate" | "Forecast" | "Not published";
 /** The one muted line under a heading: source · period · label. Full details are in Sources & Methodology. */
 const line = (src: Src | null | undefined, basis?: Tag, more?: string) =>
-  [src && (SHORT[src.name] ?? src.name), src?.period, src && /proxy/.test(src.geo) && "County figure", more, basis].filter(Boolean).join(" · ");
+  [src && (SHORT[src.name] ?? src.name), src?.period, more, basis].filter(Boolean).join(" · ");
 
-function Section({ id, title, note, children }: { id: string; title: string; note?: React.ReactNode; children: React.ReactNode }) {
+/** Shown only when a figure had to roll up to the county or borough. */
+function ProxyPill({ text }: { text?: string | null }) {
+  return text ? <span className="inline-block rounded-full border border-[#f0d9b5] bg-[#fdf6ea] px-2 py-0.5 text-[10.5px] font-medium leading-[1.35] text-warn print:px-1.5 print:text-[8px]">{text}</span> : null;
+}
+
+function Section({ id, title, scope, proxy, note, children }: { id: string; title: string; scope?: string; proxy?: string | null; note?: React.ReactNode; children: React.ReactNode }) {
   return (
     <section id={id} aria-labelledby={`${id}-title`} className={cx("scroll-mt-28 space-y-6 md:scroll-mt-16 print:space-y-2.5", id !== "rents" && "keep")}>
       <div className="print:break-after-avoid">
         <h2 id={`${id}-title`} className="font-serif text-[21px] font-medium leading-tight tracking-tight print:text-[17px]">{title}</h2>
-        {note && <p className="mt-1 text-[12px] text-muted print:text-[10px]">{note}</p>}
+        {(scope || proxy) && <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[13px] font-medium text-ink-2 print:mt-0.5 print:text-[10.5px] print:leading-[1.4]">{scope}<ProxyPill text={proxy} /></div>}
+        {note && <p className="mt-1 text-[12px] text-muted print:mt-0 print:text-[10px] print:leading-[1.5]">{note}</p>}
       </div>
       {children}
     </section>
   );
 }
 
-function ChartCard({ title, note, wide, children }: { title: string; note?: string; wide?: boolean; children: React.ReactNode }) {
+function ChartCard({ title, note, proxy, wide, children }: { title: string; note?: string; proxy?: string | null; wide?: boolean; children: React.ReactNode }) {
   return (
     <div className={cx(CARD, "keep min-w-0 p-6 print:break-inside-avoid print:p-3", wide && "print:col-span-2")}>
       <h3 className="text-[15px] font-semibold leading-snug text-ink print:text-[12px]">{title}</h3>
       {note && <p className="mt-0.5 text-[11.5px] text-muted print:text-[9px]">{note}</p>}
+      {proxy && <div className="mt-1.5"><ProxyPill text={proxy} /></div>}
       <div className="mt-4 print:mt-2">{children}</div>
     </div>
   );
 }
 
-function Kpi({ label, value, sub, pill, small }: { label: string; value: string | null; sub?: string; pill?: string; small?: boolean }) {
+function Kpi({ label, scope, proxy, value, sub, pill, small }: { label: string; scope?: string; proxy?: string | null; value: string | null; sub?: string; pill?: string; small?: boolean }) {
   return (
     <div className={cx(CARD, "keep min-w-0 print:p-2.5", small ? "p-4" : "p-5")}>
       <div className="text-[12px] font-medium text-muted print:text-[9.5px]">{label}</div>
+      {scope && <div className={cx("mt-0.5 text-[11.5px] leading-[1.4] text-ink-2 print:text-[8.5px]", !small && "xl:min-h-8 print:min-h-[24px]")}>{scope}</div>}
       <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 print:mt-1">
         {value == null
           ? <span className="text-[17px] font-medium leading-[28px] text-muted print:text-[12px] print:leading-[20px]">Not published</span>
@@ -104,6 +113,7 @@ function Kpi({ label, value, sub, pill, small }: { label: string; value: string 
         {pill && <span className="num whitespace-nowrap rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent print:px-1.5 print:text-[8.5px]">{pill}</span>}
       </div>
       {sub && <div className="mt-2 text-[11px] leading-[1.45] text-muted print:mt-1 print:text-[8.5px]">{sub}</div>}
+      {proxy && <div className="mt-2 print:mt-1"><ProxyPill text={proxy} /></div>}
     </div>
   );
 }
@@ -329,9 +339,10 @@ function Report({ r, loading, onPick }: { r: SubmarketReport; loading: boolean; 
             {loading && <Loader2 size={15} className="no-print animate-spin text-muted" aria-label="Loading" />}
           </h2>
           <p className="mt-1 text-[12px] text-muted">
-            {r.location ? `Within ${r.location.miles === "0.5" ? "½" : r.location.miles} mile${r.location.miles === "3" ? "s" : ""}` : r.sub} · {made}
+            {r.sub} · {made}
             {r.fallbacks.length > 0 && <> · <span className="text-warn">Saved figures in use for {r.fallbacks.join(", ")}</span></>}
           </p>
+          {r.granularity.length > 0 && <div className="mt-2.5 inline-flex items-center gap-1.5 rounded-full border border-accent-line bg-accent-soft px-3 py-1 text-[12px] font-medium text-accent print:mt-1.5 print:py-0.5 print:text-[10px]" aria-label="Areas used in this report"><MapPin size={12} aria-hidden />{r.granularity.join(" · ")}</div>}
         </div>
         {r.location && (
           <div className="no-print flex flex-wrap items-center gap-3 text-[11.5px]">
@@ -339,7 +350,7 @@ function Report({ r, loading, onPick }: { r: SubmarketReport; loading: boolean; 
             <div className="flex overflow-hidden rounded-md border border-line bg-surface" role="group" aria-label="Radius around the address">
               {RADII.map((m) => (
                 <button key={m} type="button" aria-pressed={r.location!.miles === m} onClick={() => onPick(addressId(parseAddressId(r.id)?.address ?? r.location!.address, m))} className={cx("h-8 px-3 text-[12px] font-medium", r.location!.miles === m ? "bg-accent text-on-accent" : "text-ink-2 hover:bg-line-2")}>
-                  {m === "0.5" ? "½" : m} mi
+                  {m} mi
                 </button>
               ))}
             </div>
@@ -372,20 +383,24 @@ function Headline({ r }: { r: SubmarketReport }) {
   const growth = kpi(r, "rent-growth");
   const cap = r.sales.kpis.find((m) => m.key === "cap");
   const rentSrc = r.bedroomSources[0].src;
+  const { rent, growth: grew, census } = r.scopes;
   const paidSrc = r.bedroomSources.find((x) => x.column === "Median paid")!.src;
   const gap = all.marketRent != null && all.acsRent != null && !capped(all.acsRent) ? all.marketRent - all.acsRent : null;
   // rent over space across the area's own studio to 3BR mix
   const space = rooms.reduce((t, b) => t + b.sf! * b.renterUnits!, 0);
   const rentPsf = space ? rooms.reduce((t, b) => t + b.marketRent! * b.renterUnits!, 0) / space : null;
   return (
+    <div className="keep space-y-3 print:space-y-1.5">
     <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5 print:grid-cols-5 print:gap-2">
-      <Kpi label="Avg Market Rent (est.)" value={all.marketRent == null ? null : usd(all.marketRent)} sub={line({ ...rentSrc, name: "Zillow ZORI" }, "Estimate")} />
-      <Kpi label="Annual Rent Growth" value={growth?.value == null ? null : show(growth)} sub={line(growth?.src, growth?.value == null ? undefined : "Published")} />
-      <Kpi label="Overall Vacancy" value={all.vacancy == null ? null : `${all.vacancy.toFixed(1)}%`} sub={line(paidSrc, "Published", "All rental units")} />
-      <Kpi label="Median Rent Paid" value={all.acsRent == null ? null : acsMoney(all.acsRent)} pill={gap == null ? undefined : `${sign(gap)}$${n0(Math.abs(gap))}/mo gap`} sub={line(paidSrc, "Published", gap == null ? undefined : "Gap to market rent")} />
+      <Kpi label="Typical Asking Rent" scope={rent.text} proxy={rent.proxy} value={all.marketRent == null ? null : usd(all.marketRent)} sub={line({ ...rentSrc, name: "Zillow ZORI" }, "Estimate")} />
+      <Kpi label="Asking Rent Growth" scope={grew.text} proxy={grew.proxy} value={growth?.value == null ? null : show(growth)} sub={line(growth?.src, growth?.value == null ? undefined : "Published")} />
+      <Kpi label="Overall Vacancy" scope={census.text} value={all.vacancy == null ? null : `${all.vacancy.toFixed(1)}%`} sub={line(paidSrc, "Published", "All rental units")} />
+      <Kpi label="Median Rent Paid" scope={census.text} value={all.acsRent == null ? null : acsMoney(all.acsRent)} pill={gap == null ? undefined : `${sign(gap)}$${n0(Math.abs(gap))}/mo gap`} sub={line(paidSrc, "Published", gap == null ? undefined : "Gap to asking rent")} />
       {cap?.value != null
-        ? <Kpi label="Avg Cap Rate" value={`${cap.value.toFixed(1)}%`} sub={`${cap.detail} · Estimate`} />
-        : <Kpi label="Avg Rent $/SF (est.)" value={rentPsf == null ? null : psf(rentPsf)} sub="Per month · Assumed unit sizes · Estimate" />}
+        ? <Kpi label="Avg Cap Rate" scope={cap.src?.geo} value={`${cap.value.toFixed(1)}%`} sub={`${cap.detail} · Estimate`} />
+        : <Kpi label="Asking Rent $/SF (est.)" scope={rent.text} proxy={rent.proxy} value={rentPsf == null ? null : psf(rentPsf)} sub="Per month · Assumed unit sizes · Estimate" />}
+    </div>
+    {all.marketRent != null && <p className="max-w-[120ch] text-[12px] leading-[1.55] text-muted print:text-[9px] print:leading-[1.4]"><span className="font-medium text-ink-2">Rent gap:</span> Typical asking rent for market-rate units in this ZIP/area (Zillow ZORI), compared against what all existing tenants currently pay (Census median, including stabilized/older leases).</p>}
     </div>
   );
 }
@@ -394,7 +409,7 @@ function Rents({ r }: { r: SubmarketReport }) {
   const all = r.bedrooms.find((b) => b.label === "All units")!;
   const rooms = r.bedrooms.filter((b) => b !== all);
   const src = (c: string) => r.bedroomSources.find((x) => x.column.startsWith(c))!.src;
-  const [rent, hud, paid, growth] = [src("Avg rent"), src("HUD"), src("Median paid"), src("Growth")];
+  const [rent, hud, paid, growth] = [src("Asking rent"), src("HUD"), src("Median paid"), src("Growth")];
   const total = all.renterUnits;
   const known = total && rooms.every((b) => b.renterUnits != null);
   const mix = known ? [...rooms.map((b) => ({ name: b.label, value: b.renterUnits! })), { name: "4+BR", value: Math.max(0, total - rooms.reduce((t, b) => t + b.renterUnits!, 0)) }] : [];
@@ -402,33 +417,33 @@ function Rents({ r }: { r: SubmarketReport }) {
   const t = r.rentTrend;
   const noTrend = "Zillow has less than five years of rent history here. Try the surrounding city or county.";
   return (
-    <Section id="rents" title="Rents & Unit Mix" note={line(rent, "Estimate")}>
+    <Section id="rents" title="Rents & Unit Mix" scope={r.scopes.rent.text} proxy={r.scopes.rent.proxy} note={line(rent, "Estimate")}>
       <div className={PAIR}>
-        <ChartCard title="Rent gap: market vs. paid" note={`${SHORT[rent.name]} · ${hud.period} HUD FMR · Census ACS ${paid.period}`}>
+        <ChartCard title="Rent gap: asking vs. paid" proxy={r.scopes.rent.proxy} note={`${SHORT[rent.name]} · ${hud.period} HUD FMR · Census ACS ${paid.period}`}>
           <GroupBars
-            label="Average market rent, HUD fair market rent and median rent paid, by bedroom count"
+            label="Typical asking rent, HUD fair market rent and median rent paid, by bedroom count"
             groups={rooms.map((b) => ({ name: b.label, values: [b.marketRent, b.hudFmr, b.acsRent] }))}
-            series={[{ name: "Avg rent (est.)", color: C.navy }, { name: "HUD FMR", color: C.pale }, { name: "Median paid", color: C.blue }]}
+            series={[{ name: "Asking rent (est.)", color: C.navy }, { name: "HUD FMR", color: C.pale }, { name: "Median paid", color: C.blue }]}
             fmt={(v, i) => (i === 2 ? acsMoney(v) : usd(v))} short={(v) => `$${(v / 1000).toFixed(1)}K`}
-            extra={(v) => (v[0] != null && v[2] != null && !capped(v[2]) ? ["Market less paid", `${sign(v[0] - v[2])}$${n0(Math.abs(v[0] - v[2]))}/mo`] : null)}
+            extra={(v) => (v[0] != null && v[2] != null && !capped(v[2]) ? ["Asking less paid", `${sign(v[0] - v[2])}$${n0(Math.abs(v[0] - v[2]))}/mo`] : null)}
           />
         </ChartCard>
         <ChartCard title="Unit mix" note={line(paid, "Published", "Share of renter units")}>
           <Donut label="Renter units by bedroom count" slices={mix.map((m, i) => ({ ...m, color: C.ramp[i] }))} center={total ? compact(total) : ""} sub="renter units" />
         </ChartCard>
-        <ChartCard title="Rent per square foot" note={`${line(rent, "Estimate")} · Assumed unit sizes`}>
+        <ChartCard title="Asking rent per square foot" proxy={r.scopes.rent.proxy} note={`${line(rent, "Estimate")} · Assumed unit sizes`}>
           <BedroomBars label="Estimated monthly rent per square foot, by bedroom count" color={C.navy} data={rooms.map((b) => ({ name: b.label, value: b.psf }))} fmt={(v) => `$${v.toFixed(2)}`} tip="Rent $/SF (est.)" />
         </ChartCard>
         <ChartCard title="Annual growth in rent paid" note={line(growth, "Published", "Per year")}>
           <BedroomBars label="Growth per year in median rent paid, by bedroom count" color={C.blue} data={rooms.map((b) => ({ name: b.label, value: grow(b) }))} fmt={(v) => pct(v)} tip="Growth / yr" />
         </ChartCard>
-        <ChartCard wide title="Rent growth by year" note={t ? line(t.src, undefined, "Forecast / Simple Trend after " + t.annual.filter((a) => !a.forecast).at(-1)!.year) : undefined}>{t ? <RentGrowthChart t={t} /> : <NoData why={noTrend} />}</ChartCard>
-        <ChartCard wide title="Rent per unit and 5-year outlook" note={t ? line(t.src, undefined, "Dashed = Forecast / Simple Trend") : undefined}>{t ? <RentPathChart t={t} /> : <NoData why={noTrend} />}</ChartCard>
+        <ChartCard wide title="Asking rent growth by year" proxy={r.scopes.trend?.proxy} note={t ? line(t.src, undefined, `${r.scopes.trend?.text} · ` + "Forecast / Simple Trend after " + t.annual.filter((a) => !a.forecast).at(-1)!.year) : undefined}>{t ? <RentGrowthChart t={t} /> : <NoData why={noTrend} />}</ChartCard>
+        <ChartCard wide title="Asking rent and 5-year outlook" proxy={r.scopes.trend?.proxy} note={t ? line(t.src, undefined, `${r.scopes.trend?.text} · ` + "Dashed = Forecast / Simple Trend") : undefined}>{t ? <RentPathChart t={t} /> : <NoData why={noTrend} />}</ChartCard>
       </div>
       <div className={cx(CARD, "keep overflow-hidden")}>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[640px] border-collapse">
-            <thead className="border-b border-line bg-line-2"><tr>{["Unit type", "Avg rent (est.)", "$/SF (est.)", "Unit mix %", "HUD FMR", "Median paid", "Growth / yr"].map((h) => <th key={h} className={TH}>{h}</th>)}</tr></thead>
+            <thead className="border-b border-line bg-line-2"><tr>{["Unit type", "Asking rent (est.)", "$/SF (est.)", "Unit mix %", "HUD FMR", "Median paid", "Growth / yr"].map((h) => <th key={h} className={TH}>{h}</th>)}</tr></thead>
             <tbody>
               {r.bedrooms.map((b) => (
                 <tr key={b.label} className={cx("border-b border-line-2 last:border-0", b === all && "bg-alabaster font-medium")}>
@@ -465,10 +480,10 @@ function Sales({ r }: { r: SubmarketReport }) {
   const gaps = x.rows.slice(0, all ? undefined : SHOWN).some((s) => (has.units && s.units == null) || (has.perSf && s.perSf == null) || (has.cap && s.cap == null));
   const listed = x.rows.slice(0, all ? undefined : SHOWN);
   return (
-    <Section id="sales" title={`Comparable Sales & Cap Rates (${x.dated ? "Latest 12 Months Published" : "Last 12 Months"})`} note={
+    <Section id="sales" title={`Comparable Sales & Cap Rates (${x.dated ? "Latest 12 Months Published" : "Last 12 Months"})`} proxy={x.proxy} note={
       <>
-        {x.count ? `${n0(x.count)} ${x.count === 1 ? "sale" : "sales"} in ${x.covers} · ${from} · ${x.period} · ${x.basis}` : `${from} · Not published`}
-        {x.widened && <span className="text-warn"> · Wider area shown: too few sales closer in</span>}
+        {x.count ? `${n0(x.count)} ${x.count === 1 ? "sale" : "sales"} ${x.covers.startsWith("Within") ? x.covers.replace("Within", "within") : `in ${x.covers}`} · ${from} · ${x.period} · ${x.basis}` : `${from} · Not published`}
+        {x.widened && !x.proxy && <span className="text-warn"> · Wider area shown: too few sales closer in</span>}
         {x.dated && <span className="text-warn"> · Older period: newest the state has published</span>}
       </>
     }>
@@ -525,16 +540,18 @@ function Sales({ r }: { r: SubmarketReport }) {
 }
 
 function Crime({ r }: { r: SubmarketReport }) {
-  const { level, index, basis, covers, columns, sources, notes } = r.crime;
+  const { level, index, basis, title, covers, area, peer, reference, proxy, why, sources } = r.crime;
   const from = [...new Set(sources.map((s) => SHORT[s.src.name] ?? s.src.name))].join(" + ");
+  const years = [...new Set(sources.map((s) => s.src.period))].join(" / ");
+  const shown = [area, peer].filter((c) => c != null);
   return (
-    <Section id="crime" title="Crime & Safety" note={level ? `${covers} · ${from} · ${sources[0].src.period} · ${basis}` : `${from} · Not published`}>
+    <Section id="crime" title="Crime & Safety" scope={title || undefined} proxy={proxy} note={area ? `${covers} · ${from} · ${years} · ${basis}` : `${from} · Not published`}>
       <div className={PAIR}>
-        <ChartCard title="Safety index" note={level ? `Reported crime per resident against ${columns.at(-1)!.label}` : undefined}>
-          {level && index != null ? <CrimeGauge level={level} index={index} area={r.label} columns={columns} /> : <NoData why={notes[0]} />}
+        <ChartCard title={peer ? `Safety index: ${title}` : "Safety index"} note={peer ? `Reported crime per resident against the local peer region${r.location && reference && index! > 1.25 ? ". Office and shopping areas read high: visitors aren't counted" : ""}` : undefined}>
+          {level && index != null && area && peer ? <CrimeGauge level={level} index={index} area={area} peer={peer} reference={reference} /> : <NoData title={area ? "Local peer average not published" : undefined} why={why} />}
         </ChartCard>
-        <ChartCard title="Offenses per 1,000 residents" note={level ? `${from} · ${sources[0].src.period}` : undefined}>
-          {level ? <GroupBars label="Violent and property offenses per 1,000 residents, by geography" groups={[{ name: "Violent", values: columns.map((c) => c.violent) }, { name: "Property", values: columns.map((c) => c.property) }]} series={columns.map((c, i) => ({ name: shortPlace(c.label), color: i === 0 ? C.navy : i === columns.length - 1 ? C.pale : C.blue }))} fmt={(v) => (v == null ? "—" : v.toFixed(1))} short={(v) => v.toFixed(1)} /> : <NoData />}
+        <ChartCard title={area ? `Offenses per 1,000 residents: ${peer ? title : area.label}` : "Offenses per 1,000 residents"} note={area ? `${from} · ${years}` : undefined}>
+          {area ? <GroupBars label={`Violent and property offenses per 1,000 residents: ${title}`} groups={[{ name: "Violent", values: shown.map((c) => c.violent) }, { name: "Property", values: shown.map((c) => c.property) }]} series={shown.map((c, i) => ({ name: c.label, color: i === 0 ? C.navy : C.pale }))} fmt={(v) => (v == null ? "—" : v.toFixed(1))} short={(v) => v.toFixed(1)} /> : <NoData />}
         </ChartCard>
       </div>
     </Section>
@@ -546,16 +563,16 @@ function Supply({ r }: { r: SubmarketReport }) {
   const jobs = kpi(r, "employment")!;
   const [permits, deliveries] = [r.supplyTrend.sources[0].src, r.supplyTrend.sources[1].src];
   return (
-    <Section id="supply" title="Supply, Permits & Jobs" note={`${permits.geo} · County-wide · Proxy`}>
+    <Section id="supply" title="Supply, Permits & Jobs" scope={r.scopes.county.text} proxy={r.scopes.county.proxy} note="Permits and housing-unit changes stand in for starts and deliveries · Proxy">
       <div className="grid grid-cols-2 gap-4 xl:grid-cols-4 print:grid-cols-4 print:gap-2">
-        {[{ m: find("starts"), l: "Starts, Year to Date" }, { m: find("deliveries"), l: "Net Deliveries, Latest Year" }, { m: find("absorption"), l: "Net Absorption / Yr" }, { m: jobs, l: "Employment Growth" }].map(({ m, l }) => <Kpi small key={l} label={l} value={m.value == null ? null : show(m)} sub={line(m.src, m.value == null ? undefined : (m.basis ?? "Published"))} />)}
+        {[{ m: find("starts"), l: "Starts, Year to Date" }, { m: find("deliveries"), l: "Net Deliveries, Latest Year" }, { m: find("absorption"), l: "Net Absorption / Yr" }, { m: jobs, l: "Employment Growth" }].map(({ m, l }) => <Kpi small key={l} label={l} scope={m.key === "absorption" ? r.scopes.census.text : r.scopes.county.text} value={m.value == null ? null : show(m)} sub={line(m.src, m.value == null ? undefined : (m.basis ?? "Published"))} />)}
       </div>
       <div className={PAIR}>
-        <ChartCard title="Permits vs. net deliveries" note={`${SHORT[permits.name]} + ${deliveries.name} · Proxy`}>
+        <ChartCard title="Permits vs. net deliveries" note={`${permits.geo} · ${SHORT[permits.name]} + ${deliveries.name} · Proxy`}>
           <SupplyChart s={r.supplyTrend} />
           <DataTable title="View more supply figures" head={["Measure", "Value"]} rows={r.supply.map((m) => [`${m.label}${m.detail ? ` (${m.detail})` : ""}`, m.value == null ? "Not published" : show(m)])} />
         </ChartCard>
-        <ChartCard title="Unemployment rate, last 12 months" note={line(r.unemploymentSrc, "Published")}>
+        <ChartCard title="Unemployment rate, last 12 months" note={line(r.unemploymentSrc, "Published", r.unemploymentSrc.geo)}>
           {r.unemployment.length > 1 ? <UnemploymentChart data={r.unemployment} /> : <NoData />}
         </ChartCard>
       </div>
@@ -579,7 +596,7 @@ function Demographics({ r }: { r: SubmarketReport }) {
   const labels: Record<string, string> = { income: "Median Household Income", inventory: "Housing Units" };
   const cell = (v: number | null, fmt: Metric["fmt"]) => show({ key: "x", label: "", value: v, fmt, src: null });
   return (
-    <Section id="demographics" title="Demographics & Housing Mix" note={line({ ...src, period: src.period.split(";")[0] }, "Published")}>
+    <Section id="demographics" title="Demographics & Housing Mix" scope={r.scopes.census.text} note={line({ ...src, period: src.period.split(";")[0] }, "Published")}>
       <div className="grid grid-cols-2 gap-4 xl:grid-cols-4 print:grid-cols-4 print:gap-2">
         {cards.map((m) => <Kpi small key={m.key} label={labels[m.key] ?? m.label} value={m.value == null ? null : show(m)} sub={m.key === "population" || m.key === "households" ? "Over 5 years" : m.key === "income" && columns[me].approx ? "Weighted average · Estimate" : "Published"} />)}
       </div>

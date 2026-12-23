@@ -251,3 +251,17 @@ export async function fetchCtSales(townOf: Record<string, { id: string; county: 
     return t && r.address ? [{ address: `${titleCase(r.address)}, ${r.town}`, lots: 1, date: r.daterecorded.slice(0, 10), price: num(r.saleamount), units: null, sf: null, county: t.county, town: t.id, at: c && c[1] > 40 ? ([Number(c[1].toFixed(4)), Number(c[0].toFixed(4))] as [number, number]) : undefined }] : [];
   });
 }
+
+/** NYPD complaints reported in `year` within a circle: [violent, property], on the same offense codes as the saved precinct counts. */
+export async function fetchNypdRadius(lat: number, lon: number, miles: number, year: number): Promise<[number, number]> {
+  const q = new URLSearchParams({
+    $select: "ky_cd,count(*) as n",
+    $where: `within_circle(lat_lon,${lat.toFixed(5)},${lon.toFixed(5)},${Math.round(miles * 1609.34)}) and rpt_dt between '${year}-01-01' and '${year}-12-31' and ky_cd in('101','104','105','106','107','109','110','341')`,
+    $group: "ky_cd",
+  });
+  const res = await fetch(`https://data.cityofnewyork.us/resource/qgea-i56i.json?${q}`, { cache: "no-store", signal: AbortSignal.timeout(12_000) });
+  if (!res.ok) throw new Error(`NYPD complaints ${res.status}`);
+  const out: [number, number] = [0, 0];
+  for (const r of (await res.json()) as { ky_cd: string; n: string }[]) out[Number(r.ky_cd) <= 106 ? 0 : 1] += Number(r.n);
+  return out;
+}

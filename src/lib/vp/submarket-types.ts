@@ -132,16 +132,31 @@ export interface SupplyTrend {
   notes: string[];
 }
 export type CrimeLevel = "Low" | "Moderate" | "High";
+/** Offenses per 1,000 residents. */
+export interface CrimeRate {
+  label: string;
+  violent: number;
+  property: number;
+}
 export interface CrimeReport {
-  /** against the state, same year; null = no usable figure */
+  /** against the local peer region; null = not rated */
   level: CrimeLevel | null;
-  /** average of the violent and property ratios to the state (1 = same rate) */
+  /** average of the violent and property ratios to the peer region (1 = same rate) */
   index: number | null;
   basis: "Published" | "Estimate" | "Proxy";
+  /** "0.5 mi radius vs. New York City avg" */
+  title: string;
   /** what the figures cover, in words */
   covers: string;
-  /** offenses per 1,000 residents. First column is the area; `level` rates the area against that column */
-  columns: { label: string; covers: string; violent: number; property: number; level: CrimeLevel | null }[];
+  area: CrimeRate | null;
+  /** the local peer region the area is rated against */
+  peer: CrimeRate | null;
+  /** a quiet second reference: the borough around a New York City address, ZIP or neighborhood */
+  reference: CrimeRate | null;
+  /** set when the county or borough stands in for a smaller area */
+  proxy: string | null;
+  /** why there is no rating */
+  why?: string;
   sources: { what: string; basis: "Published" | "Estimate" | "Proxy"; src: Src }[];
   notes: string[];
 }
@@ -162,6 +177,8 @@ export interface SalesReport {
   covers: string;
   /** set when the area itself had too few sales, so a wider area is shown */
   widened: boolean;
+  /** set when that wider area is the whole county or borough */
+  proxy: string | null;
   /** Proxy = the sales cover more than the area asked for */
   basis: "Published" | "Proxy";
   period: string;
@@ -176,6 +193,11 @@ export interface SalesReport {
   sources: { what: string; basis: "Published" | "Estimate"; src: Src }[];
   notes: string[];
 }
+/** The ground a figure covers, in words. `proxy` is set only when it had to roll up to the county or borough. */
+export interface GeoScope {
+  text: string;
+  proxy: string | null;
+}
 export interface SubmarketReport {
   id: string;
   label: string;
@@ -183,6 +205,9 @@ export interface SubmarketReport {
   definition: string;
   /** exact-address reports only */
   location?: { address: string; lat: number; lon: number; miles: string; tracts: number; homeTract: string };
+  /** how fine the report is, finest first: radius, ZIP, neighborhood or city */
+  granularity: string[];
+  scopes: { rent: GeoScope; growth: GeoScope; trend: GeoScope | null; census: GeoScope; county: GeoScope };
   generatedAt: string;
   kpis: Metric[];
   profile: Metric[];
@@ -242,11 +267,11 @@ export interface Region {
 /** Census tract: id, latitude, longitude, current ACS row, earlier ACS row redrawn to today's tract lines. */
 export type Tract = [id: string, lat: number, lon: number, cur: AcsRow, base: AcsRow | null];
 
-/** Exact-address reports: "addr:<miles>:<address>" */
+/** Exact-address reports: "addr:<miles>:<address>". "auto" = ½ mile in New York City when that is reliable, else 1 mile. */
 export const RADII = ["0.5", "1", "3"] as const;
-export const addressId = (address: string, miles: string = "1") => `addr:${miles}:${address.replace(/\s+/g, " ").trim()}`;
+export const addressId = (address: string, miles: string = "auto") => `addr:${miles}:${address.replace(/\s+/g, " ").trim()}`;
 export function parseAddressId(id: string): { miles: string; address: string } | null {
-  const m = id.match(/^addr:(0\.5|1|3):(.{5,200})$/);
+  const m = id.match(/^addr:(auto|0\.5|1|3):(.{5,200})$/);
   return m ? { miles: m[1], address: m[2] } : null;
 }
 /** Why an address could not be pinpointed, with areas or addresses to choose instead. */
