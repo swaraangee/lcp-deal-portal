@@ -7,10 +7,12 @@ import { findWebsiteDuplicate, purgeJunkWebsiteDeals, purgeStaleWebsiteDeals, WE
 import { summarize } from "./parse";
 import { robotsAllows } from "./robots";
 import { fetchLinkedText, locationFromDocs } from "./extractors/location-deep";
-import { isNonDealListing, parseDetailPage, extractListingLinks, extractListings, listingFromDetailPage, loadPage, SCRAPERS, unblockerConfigured, ScrapeContext, type ScrapedListing, type ScraperConfig } from "./scrapers";
+import { isBotWall, isNonDealListing, parseDetailPage, extractListingLinks, extractListings, listingFromDetailPage, loadPage, SCRAPERS, unblockerConfigured, ScrapeContext, type ScrapedListing, type ScraperConfig } from "./scrapers";
 import { isBareHomepage, isValidDealDetailUrl } from "./deal-url";
 import { domainOf, platformName } from "./sources";
 import { ensureConfig, loadMandate } from "./mandate";
+import { redactSecrets } from "./source-health";
+import { loadSourceHealth, recordSourceHealth } from "./source-health-lcp";
 import type { SourceRunResult } from "./types";
 
 /**
@@ -127,12 +129,15 @@ async function collectListings(ctx: ScrapeContext, cfg: ScraperConfig, urls: str
       // JS-rendered grid came back empty over HTTP → render it
       if (!listings.length && !cfg.followLinks && method === "http" && cfg.playwright === "fallback" && ctx.playwrightEnabled) {
         try {
-          listings = extractListings(await ctx.render(url), url, cfg, knownFirms);
+          const rendered = await ctx.render(url);
+          listings = extractListings(rendered, url, cfg, knownFirms);
           r.method = "playwright";
+          if (!listings.length && isBotWall(rendered)) r.botWall = true;
         } catch {
           /* keep http result */
         }
       }
+      if (!listings.length && isBotWall(html)) r.botWall = true;
       okPages++;
       // Card without a printed state on a state search page ("…/new-jersey-businesses-for-sale/"): that state, so
       // geography scores from the card even when the detail page can't be fetched
@@ -312,7 +317,7 @@ function mergeResult(prev: SourceRunResult | undefined, next: SourceRunResult): 
   // a re-queued source ran again: listings it saved last time now count as duplicates
   const newDeals = prev.newDeals + next.newDeals;
   const listingsFound = Math.max(prev.listingsFound, next.listingsFound, newDeals); // rotating pages can show different subsets per pass
-  return { ...next, listingsFound, newDeals, duplicates: Math.max(0, listingsFound - newDeals), newTitles: [...(prev.newTitles ?? []), ...(next.newTitles ?? [])].slice(0, LIMITS.newTitlesPerSource) };
+  return { ...next, durationMs: (prev.durationMs ?? 0) + (next.durationMs ?? 0), listingsFound, newDeals, duplicates: Math.max(0, listingsFound - newDeals), newTitles: [...(prev.newTitles ?? []), ...(next.newTitles ?? [])].slice(0, LIMITS.newTitlesPerSource) };
 }
 
 /**
@@ -334,6 +339,7 @@ export async function runStep(logId: string, budgetMs = STEP_BUDGET_MS): Promise
   const sources = new Map((await prisma.source.findMany({ where: { id: { in: pending } } })).map((s) => [s.id, s]));
   const allSources = await prisma.source.findMany({ select: { name: true, url: true } });
   const knownFirms = allSources.map((s) => ({ name: platformName(s.name), domain: domainOf(s.url) }));
+  const health = await loadSourceHealth([...sources.values()]).catch(() => new Map<string, never>()); // telemetry never blocks a scan
   const ctx = new ScrapeContext();
   const softDeadline = now + budgetMs;
   const hardDeadline = softDeadline + HARD_EXTRA_MS;
@@ -361,11 +367,19 @@ export async function runStep(logId: string, budgetMs = STEP_BUDGET_MS): Promise
       const id = pending.shift()!;
       const src = sources.get(id);
       if (!src) continue; // source deleted since the refresh started
+      const startedAt = Date.now();
       const r = await runSource(ctx, src, knownFirms, hardDeadline);
+      r.durationMs = Date.now() - startedAt;
+      if (r.error) r.error = redactSecrets(r.error);
       if (r.incomplete) requeue.push(id);
       const { incomplete: _i, ...clean } = r;
       void _i;
-      results.set(src.name, mergeResult(results.get(src.name), clean));
+      const merged = mergeResult(results.get(src.name), clean);
+      if (!r.incomplete) {
+        const h = await recordSourceHealth(src.id, health.get(src.id), { ok: merged.ok, listings: merged.listingsFound, newListings: merged.newDeals, durationMs: merged.durationMs ?? null, error: merged.error, botWall: merged.botWall, at: new Date() });
+        Object.assign(merged, { status: h.status, reason: h.reason, lastSuccessAt: h.lastSuccessAt });
+      }
+      results.set(src.name, merged);
       if (!r.incomplete) {
         await prisma.source.update({
           where: { id: src.id },

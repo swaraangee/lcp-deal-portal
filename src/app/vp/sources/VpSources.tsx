@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { ExternalLink, Pencil, Plus, Search } from "lucide-react";
 import { cx, fmtDate, fmtDateTime } from "@/lib/format";
 import { PageHeader, toast } from "@/components/ui";
@@ -13,7 +14,8 @@ export type SourceDTO = { id: string; name: string; tier: string; focus: string 
 const TIER_LABEL: Record<string, string> = { A: "Tier A — core NYC investment-sales brokers", B: "Tier B — regional & institutional", Marketplace: "Marketplaces" };
 
 /** VP broker / marketplace directory with inline listings-URL editing. */
-export function VpSources({ initial, brokers }: { initial: SourceDTO[]; brokers: BrokerDTO[] }) {
+export function VpSources({ initial, brokers, health }: { initial: SourceDTO[]; brokers: BrokerDTO[]; health: React.ReactNode }) {
+  const router = useRouter();
   const [bq, setBq] = useState("");
   const shownBrokers = useMemo(() => {
     const n = bq.trim().toLowerCase();
@@ -29,6 +31,7 @@ export function VpSources({ initial, brokers }: { initial: SourceDTO[]; brokers:
     const out = await res?.json().catch(() => ({}));
     if (!res?.ok) return toast(out?.error ?? "Couldn't save", { tone: "error" });
     setRows((xs) => xs.map((x) => (x.id === s.id ? { ...x, ...body, listingsUrl: out.listingsUrl } : x)));
+    router.refresh(); // pausing / re-activating a source changes the Source Health panel
   };
   const saveUrl = async (s: SourceDTO) => {
     setEditing(null);
@@ -49,6 +52,7 @@ export function VpSources({ initial, brokers }: { initial: SourceDTO[]; brokers:
     <div className="flex min-h-screen flex-col">
       <PageHeader title="Source Directory" subtitle={<span className="num">{rows.length} VP sources · {rows.filter((r) => r.status === "Active").length} active · click a URL to edit it</span>} />
       <div className="flex-1 space-y-6 px-4 py-5 md:px-8 md:py-6">
+        {health}
         {VP_SOURCE_TIERS.map((tier) => {
           const list = rows.filter((r) => r.tier === tier);
           if (!list.length) return null;

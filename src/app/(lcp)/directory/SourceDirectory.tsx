@@ -11,7 +11,7 @@ import { Button, MultiSelect, PageHeader, Segmented, toast, type Option } from "
 
 type StatusView = "all" | "active" | "paused";
 
-export function SourceDirectory({ initial, lastRefreshed, feeds }: { initial: DirectoryRow[]; lastRefreshed: string | null; feeds: { name: string; lastAlert: string | null }[] }) {
+export function SourceDirectory({ initial, lastRefreshed, feeds, health }: { initial: DirectoryRow[]; lastRefreshed: string | null; feeds: { name: string; lastAlert: string | null }[]; health: React.ReactNode }) {
   const router = useRouter();
   const [rows, setRows] = useState(initial);
   const [q, setQ] = useState("");
@@ -167,6 +167,7 @@ export function SourceDirectory({ initial, lastRefreshed, feeds }: { initial: Di
       </div>
 
       <div className="flex-1 px-4 py-5 md:px-8 md:py-6">
+        <div className="mb-5">{health}</div>
         <div className="mb-4 flex flex-wrap gap-2">
           {SOURCE_STATUSES.map((st) => {
             const n = rows.filter((r) => r.active && r.status === st).length;

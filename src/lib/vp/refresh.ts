@@ -9,12 +9,14 @@
 import * as cheerio from "cheerio";
 import { prisma } from "@/lib/db";
 import { robotsAllows } from "@/lib/robots";
-import { ScrapeContext, loadPage } from "@/lib/scrapers";
+import { ScrapeContext, isBotWall, loadPage } from "@/lib/scrapers";
+import { redactSecrets } from "@/lib/source-health";
 import { addressKey, extractCreFacts, type CreFacts } from "./extract";
 import { haversineMiles, scoreVpDeal, VP_HQ } from "./scoring";
 import { ensureVpSources, nextDealCode } from "./data";
 import { scanVpInbox, vpImapAccounts, VP_INBOX_HINT } from "./email";
 import { acquireVpLock, releaseVpLock } from "./meta";
+import { loadVpSourceHealth, recordVpSourceHealth, type VpSourceRunResult } from "./source-health";
 
 const LOCK = "refreshLock";
 const MAX_PER_SOURCE = 60;
@@ -134,20 +136,29 @@ async function runWeb(trigger: string, deadline: number): Promise<NonNullable<Vp
   const urls = new Set(existing.map((d) => d.listingUrl).filter(Boolean) as string[]);
   let code = Number((await nextDealCode()).slice(3));
   const ctx = new ScrapeContext();
-  const details: { source: string; ok: boolean; found: number; added: number; killed: number; note?: string }[] = [];
+  const details: VpSourceRunResult[] = [];
+  const health = await loadVpSourceHealth(sources).catch(() => new Map<string, never>()); // telemetry never blocks a scan
+  const record = async (s: { id: string }, d: VpSourceRunResult, startedAt: number, botWall = false) => {
+    d.durationMs = Date.now() - startedAt;
+    const h = await recordVpSourceHealth(s.id, health.get(s.id), { ok: d.ok, listings: d.found, newListings: d.added, durationMs: d.durationMs, error: d.note, botWall, at: new Date() });
+    details.push({ ...d, status: h.status, reason: h.reason, lastSuccessAt: h.lastSuccessAt });
+  };
   let found = 0, added = 0, killed = 0, dupes = 0, geocodes = 0;
   try {
     for (const s of sources) {
       if (Date.now() > deadline - 20_000) {
-        details.push({ source: s.name, ok: false, found: 0, added: 0, killed: 0, note: "Skipped — out of time this run (next run starts with it)" });
+        await record(s, { source: s.name, ok: false, found: 0, added: 0, killed: 0, note: "Skipped — out of time this run (next run starts with it)" }, Date.now());
         continue;
       }
       const d = { source: s.name, ok: false, found: 0, added: 0, killed: 0, note: undefined as string | undefined };
+      const startedAt = Date.now();
+      let botWall = false;
       try {
         if (!(await robotsAllows(s.listingsUrl!))) throw new Error("robots.txt disallows the listings page");
         const page = await loadPage(ctx, s.listingsUrl!);
         const cards = extractCreListings(page.html, page.url ?? s.listingsUrl!);
         d.found = cards.length;
+        botWall = !cards.length && isBotWall(page.html);
         found += cards.length;
         for (const c of cards) {
           const k = addressKey(c.property);
@@ -197,10 +208,10 @@ async function runWeb(trigger: string, deadline: number): Promise<NonNullable<Vp
         if (!cards.length) d.note = "No property cards found (JS-rendered page or no address-style listings) — check the URL";
         await prisma.vpSource.update({ where: { id: s.id }, data: { lastRunAt: new Date(), lastError: cards.length ? null : d.note, dealsFound: { increment: d.added } } });
       } catch (e) {
-        d.note = (e as Error).message.slice(0, 240);
+        d.note = redactSecrets((e as Error).message).slice(0, 240);
         await prisma.vpSource.update({ where: { id: s.id }, data: { lastRunAt: new Date(), lastError: d.note } });
       }
-      details.push(d);
+      await record(s, d, startedAt, botWall);
     }
   } finally {
     await ctx.close();

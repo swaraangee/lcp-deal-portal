@@ -1,3 +1,5 @@
+import type { HealthStatus } from "./source-health";
+
 export interface DealDTO {
   id: string;
   title: string;
@@ -94,4 +96,11 @@ export interface SourceRunResult {
   duplicates: number;
   error?: string;
   newTitles?: string[];
+  /** The page loaded but was a CAPTCHA / bot wall */
+  botWall?: boolean;
+  // Source Health telemetry (absent in logs written before it existed)
+  durationMs?: number;
+  status?: HealthStatus;
+  reason?: string | null;
+  lastSuccessAt?: string | null;
 }

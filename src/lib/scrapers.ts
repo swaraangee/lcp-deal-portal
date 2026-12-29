@@ -184,6 +184,10 @@ export function isSpaShell(html: string): boolean {
 /** Cloudflare / bot-wall interstitial served with a 200. */
 export const isChallenge = (html: string) => /just a moment\.\.\.|cf-turnstile|attention required|cf-browser-verification|challenge-platform/i.test(html.slice(0, 20_000)) && isSpaShell(html);
 
+/** Any CAPTCHA / bot-wall page (Cloudflare, DataDome, PerimeterX, Imperva, Akamai). Only thin pages count: normal pages can embed the same scripts. */
+export const isBotWall = (html: string) =>
+  isChallenge(html) || (/captcha-delivery\.com|px-captcha|_Incapsula_Resource|errors\.edgesuite\.net|(verify|confirm) (that )?you('re| are) (a )?(human|not a (ro)?bot)|are you a robot|unusual traffic|complete the captcha/i.test(html) && isSpaShell(html));
+
 export const unblockerConfigured = () => Boolean(process.env.SCRAPINGBEE_API_KEY || process.env.ZENROWS_API_KEY || process.env.FIRECRAWL_API_KEY || process.env.SCRAPINGBEE_API_KEY || process.env.BROWSERLESS_TOKEN);
 
 /** Tier 2: managed headless / unblock API, whichever key is configured. Returns null when none is. */
@@ -712,7 +716,7 @@ export async function loadPage(ctx: ScrapeContext, url: string, mode: ScraperCon
       if (synth) return { html: html + "\n" + synth, method: "http" };
       if (detail && /<h1[\s>]|application\/ld\+json/i.test(html)) return { html, method: "http", url: finalUrl };
       shell = html;
-      httpErr = "JS-rendered SPA shell";
+      httpErr = isBotWall(html) ? "CAPTCHA / bot-wall challenge page" : "JS-rendered SPA shell";
     } else {
       httpErr = `HTTP ${status}`;
       blocked = status === 403 || status === 429 || status === 503;
