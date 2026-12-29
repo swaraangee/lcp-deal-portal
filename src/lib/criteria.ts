@@ -237,7 +237,8 @@ const kwRegex = (k: string) => new RegExp(`\\b${k.replace(/[.*+?^${}()|[\]\\]/g,
 export const EXCLUSION_CATEGORIES = EXCLUSION_KEYWORDS.map(([label]) => label);
 const EXCLUDED: { label: string; patterns: RegExp[]; extra?: RegExp }[] = EXCLUSION_KEYWORDS.map(([label, ks]) => ({
   label,
-  patterns: ks.map(kwRegex),
+  // a "boutique law firm" is a small firm, not a shop
+  patterns: ks.map((k) => (k === "boutique" ? /\bboutiques?\b(?!\s+(?:[\w-]+\s+){0,2}(?:firm|agency|practice|consult\w*|advisory|bank|manufacturer|provider|contractor)\b)/gi : kwRegex(k))),
   extra:
     label === "Retail & Consumer Storefronts" ? re("\\bjewelry (store|shop)\\b|\\bcar wash\\b")
     : label === "Food, Beverage & Hospitality" ? re("\\bpizzeria|\\bpizza (shop|restaurant)|\\bdeli\\b|\\bqsr\\b|\\bghost kitchen\\b|\\bbrewery\\b|\\bdistillery\\b|\\bwinery\\b|\\bwedding venue\\b")
@@ -246,7 +247,19 @@ const EXCLUDED: { label: string; patterns: RegExp[]; extra?: RegExp }[] = EXCLUS
     : undefined,
 }));
 /** Hits of one exclusion category in `text` (keyword occurrences, summed). */
-const exclusionHits = (e: (typeof EXCLUDED)[number], text: string) => e.patterns.reduce((n, p) => n + (text.match(p)?.length ?? 0), 0) + (e.extra && e.extra.test(text) ? 1 : 0);
+const PROPERTY = "Real Estate & Property-Only";
+/** The premises that come with an operating business: "with Real Estate Available", "| Real Estate for Sale Separately", "includes real estate" */
+const PREMISES =
+  /(?:(?:\bwith|\band|\bplus|\binclud(?:es|ing|ed)|\bincl\.?|\bw\/|\bavailable|\boptional|[&+|,:;–—-])\s*)(?:(?:the|its|all|valuable|owned|prime|optional|available|commercial)\s+)*real estate\b(?:\s+(?:is|are|also|can be|may be|not))*(?:\s*[:(-]?\s*(?:available|included|for sale|separate(?:ly)?|optional|owned|leased|negotiable|yes|no)\b)*/gi;
+/** Signs that the thing for sale is a property */
+const PROPERTY_SIGNS = /\bcap rate\b|\bnoi\b|\btenants?\b|\bzon(?:ed|ing)\b|\bacres?\b|\bland development\b|\bproperty-only\b|\breal estate (?:investment|portfolio|opportunity)\b|\b(?:investment|retail|office|commercial|mixed[- ]use) (?:property|building)\b|\bshopping (?:center|plaza)\b/i;
+/** Text to look for `label` in. A business that owns or rents its building is not a property listing. */
+function exclusionText(label: string, text: string): string {
+  if (label !== PROPERTY) return text;
+  const rest = text.replace(PREMISES, " ");
+  return text.length > 200 && !PROPERTY_SIGNS.test(rest) ? "" : rest;
+}
+const exclusionHits = (e: (typeof EXCLUDED)[number], full: string, text = exclusionText(e.label, full)) => e.patterns.reduce((n, p) => n + (text.match(p)?.length ?? 0), 0) + (e.extra && e.extra.test(text) ? 1 : 0);
 /** True when `text` hits the keywords of the named exclusion category. */
 export const textInExclusion = (label: string, text: string) => { const e = EXCLUDED.find((x) => x.label === label); return Boolean(e) && exclusionHits(e!, text) >= 1; };
 /** First excluded category whose keywords appear at least `min` times. */
@@ -288,8 +301,9 @@ export function sectorEvidence(text: string): SectorEvidence[] {
   return [...bySector.values()].map(({ segTerms: _s, ...e }) => (void _s, e)).sort((a, b) => b.terms.length - a.terms.length || b.hits - a.hits);
 }
 /** Every excluded category `text` has keywords for, most mentions first. */
-export function exclusionEvidence(text: string): { label: string; terms: string[]; hits: number }[] {
+export function exclusionEvidence(full: string): { label: string; terms: string[]; hits: number }[] {
   return EXCLUDED.map((e) => {
+    const text = exclusionText(e.label, full);
     const terms = [...e.patterns.flatMap((p) => distinct(p, text)), ...(e.extra ? distinct(e.extra, text) : [])];
     return { label: e.label, terms: [...new Set(terms)], hits: terms.length };
   })

@@ -20,6 +20,8 @@ export interface ParsedListing {
   askingPrice: number | null;
   /** Figures left blank because they looked misread (see financials.ts) */
   finFlags?: FinFlag[];
+  /** The asking price is a bare figure with no "Asking" / "Price" label: a labelled price elsewhere outranks it */
+  priceUnlabeled?: boolean;
   address: string | null;
   city: string | null;
   state: string | null;
@@ -93,6 +95,7 @@ const TRAIL_PREFIX = String.raw`^\+?\s*(?:[-–]\s*)?(?:in\s+|of\s+)?(?:annual(?
 const TRAILING_RX = Object.fromEntries(FIN_FIELDS.map((f) => [f, new RegExp(`${TRAIL_PREFIX}(?:${TRAILING[f]})(?![^\\n$\\d]{0,24}[:=])`, "i")])) as Record<FinField, RegExp>;
 /** "$33M Roofing Company" — a size headline is revenue by convention. */
 const SIZE_HEADLINE = /^\+?\s+(?:[A-Za-z&'\/-]+\s+){0,4}?(?:company|business|firm|contractor|provider|agency|practice|platform|distributor|manufacturer|dealership|operator|brand|group)\b/i;
+const MONEY_LONE = String.raw`\$\s?\d[\d,.]*\s*(?:mm|m|million|k)?`;
 const MONEY_RX = new RegExp(MONEY, "gi");
 const MONEY_HEAD = new RegExp(`^${MONEY}`, "i");
 const LEAD_RX = Object.fromEntries(FIN_FIELDS.map((f) => [f, LABELS[f].map((l) => new RegExp(`(${l})([^$\\d]{0,28}?)[~≈]?$`, "i"))])) as Record<FinField, RegExp[]>;
@@ -128,6 +131,21 @@ function leadingLabel(before: string): Lead | null {
   return best && { field: best.field, rank: best.rank, colon: best.colon, sep: best.sep, weak: best.weak };
 }
 
+/** "Adjusted EBITDA for fiscal year 2025": a line that opens with a label names the figure under it, however long it is. */
+const namesFigure = (line: string) =>
+  !/\$\s?\d/.test(line) && (["ebitda", "revenue", "cashFlow"] as const).some((f) => LABELS[f].some((l) => new RegExp(`^(?:(?:adj(?:usted)?|annual|total|gross|net|ttm|trailing|twelve|months?|normalized|recast|\\d+)\\.?\\s+)*(?:${l})`, "i").test(line)));
+
+/**
+ * A price alone on the line under the headline ("Commercial HVAC with 250K Net\n$695,000") is the listing's price: the
+ * "Net" or "Cash Flow" that happens to be in the headline doesn't name it.
+ */
+function isHeadlinePrice(flat: string, start: number, end: number): boolean {
+  if (start > 500 || !/^[ \t]*(?:\n|$)/.test(flat.slice(end)) || !/\n[ \t]*$/.test(flat.slice(0, start))) return false;
+  const line = flat.slice(0, start).trimEnd().split("\n").pop()!.trim();
+  if (line.split(/\s+/).length < 5 || /[:=]$/.test(line)) return false;
+  return !namesFigure(line);
+}
+
 function trailingLabel(after: string): { field: FinField; heads: boolean } | null {
   for (const field of FIN_FIELDS) {
     const mt = TRAILING_RX[field].exec(after);
@@ -144,7 +162,9 @@ function trailingLabel(after: string): { field: FinField; heads: boolean } | nul
  * figure after it — the bug that turned "$4.3M EBITDA … $33M REVENUE" into EBITDA $33M / Asking $4.3M.
  */
 export function extractFinancials(text: string) {
-  const flat = deglue(text);
+  // "Owner Benefit (2024): $530,000": the year isn't the figure
+  const flat = deglue(text).replace(/[ \t]*\((?:FY\s?)?(?:19|20)\d\d\)(?=\s*[:=])/gi, "");
+  let headlinePrice: number | null = null;
   const figures: Figure[] = [];
   MONEY_RX.lastIndex = 0;
   let mt: RegExpExecArray | null;
@@ -153,7 +173,15 @@ export function extractFinancials(text: string) {
     if (value == null || value < 1000) continue;
     const end = mt.index + mt[0].length;
     const trail = trailingLabel(flat.slice(end, end + 48));
-    figures.push({ value, index: mt.index, lead: leadingLabel(flat.slice(Math.max(0, mt.index - 60), mt.index)), trail: trail?.field ?? null, trailHeads: trail?.heads ?? false });
+    const lead = leadingLabel(flat.slice(Math.max(0, mt.index - 60), mt.index));
+    const lineStart = flat.lastIndexOf("\n", flat.slice(0, mt.index).trimEnd().length - 1);
+    // figures inside the headline itself ("… with 250K Net") don't count as earlier ones
+    if (headlinePrice == null && !trail && figures.every((f) => f.index > lineStart) && isHeadlinePrice(flat, mt.index, mt.index + mt[0].trimEnd().length)) {
+      headlinePrice = value;
+      for (const f of figures) f.trailHeads = false; // "… $3.75MM Sales" above it is a labelled figure, not a row header
+      continue;
+    }
+    figures.push({ value, index: mt.index, lead, trail: trail?.field ?? null, trailHeads: trail?.heads ?? false });
   }
 
   // A label sitting between two figures ("$11M / Revenue / $7.2M") belongs to exactly one of them. Figures linked
@@ -218,14 +246,18 @@ export function extractFinancials(text: string) {
   const ebitda = pick.ebitda?.value ?? null;
   const cashFlow = pick.cashFlow?.value ?? null;
   let askingPrice = pick.askingPrice?.value ?? null;
+  let priceUnlabeled = false;
+  if (askingPrice == null && headlinePrice != null) [askingPrice, priceUnlabeled] = [headlinePrice, true];
   // A bare "price" that only repeats the EBITDA / cash flow is a mis-read, not an asking price
   if (askingPrice != null && (pick.askingPrice?.rank ?? 0) > 0 && (askingPrice === ebitda || askingPrice === cashFlow)) askingPrice = null;
   // Listing cards often show a lone, unlabeled price ("$450,000") — treat it as the asking price
   if (askingPrice == null && revenue == null && ebitda == null && cashFlow == null) {
     const all = flat.match(/\$\s?\d[\d,]*(?:\.\d+)?\s*(?:mm|m|million|k)?\b/gi) ?? [];
-    if (all.length === 1) askingPrice = parseMoney(all[0]);
+    const lone = all.length === 1 ? parseMoney(all[0]) : null;
+    const above = flat.slice(0, flat.indexOf(all[0] ?? "")).trimEnd().split("\n").pop()!.trim();
+    if (lone != null && lone >= 1_000 && !namesFigure(above) && !new RegExp(`${MONEY_LONE}\\+?\\s+net\\b`, "i").test(flat)) [askingPrice, priceUnlabeled] = [lone, true];
   }
-  return { revenue, ebitda, cashFlow, askingPrice };
+  return { revenue, ebitda, cashFlow, askingPrice, ...(priceUnlabeled && askingPrice != null ? { priceUnlabeled } : {}) };
 }
 
 const CORE_PLACE_HINTS: [RegExp, string][] = [
@@ -250,9 +282,9 @@ export function extractLocation(text: string): Pick<ParsedListing, "address" | "
   }
 
   // Labeled location: "Location: Hampden County, MA"
-  const labeled = text.match(/(?:^|[\s|•·(])(?:location\s*[:\-–]|located in|based in|headquartered in|region\s*[:\-–]|area\s*:)\s*([^\n|•·]{3,60})/i);
+  const labeled = text.match(/(?:^|[\s|•·(])(?:location\s*[:\-–]|(?<!\b(?:back[- ]office|offshore|development cent(?:er|re))\b[^.\n]{0,30})located in|based in|headquartered in|region\s*[:\-–]|area\s*:)\s*([^\n|•·]{3,60})/i);
   if (labeled) {
-    out.locationText = labeled[1].replace(/\s+(listing id|industry|price|cash flow|revenue|asking|business for sale|state:|city:|serving|with|and).*$/i, "").trim().replace(/[.,;]+$/, "") || null;
+    out.locationText = labeled[1].replace(/([a-z]{4}|\b[A-Z]{2})[.;]\s+[A-Z].*$/, "$1").replace(/\s+(listing id|industry|price|cash flow|revenue|asking|business for sale|state:|city:|serving|with|and).*$/i, "").trim().replace(/[.,;]+$/, "") || null;
   }
 
   // "City, ST 12345" / "City, ST"
@@ -325,7 +357,7 @@ export function extractLocation(text: string): Pick<ParsedListing, "address" | "
   }
   // Out-of-footprint region with no state ("Midwest", "Western U.S.", "Southeastern US")
   if (!out.state) {
-    const region = text.match(NON_CORE_REGION);
+    const region = text.replace(/[^.\n]*\b(?:back[- ]office|offshore|development cent(?:er|re))\b[^.\n]*/gi, " ").match(NON_CORE_REGION); // where a US firm outsources to isn't where it is
     if (region) out.locationText = out.locationText && !NON_CORE_REGION.test(out.locationText) ? `${out.locationText} (${region[0]})` : region[0];
     else if (!out.locationText) out.locationText = text.match(/\b(northeast(ern)?( u\.?s\.?)?|tri-?state( area)?|mid-?atlantic|new england)\b/i)?.[0] ?? null;
   }
@@ -469,9 +501,23 @@ export function capFinancials<T extends Fin>(f: T): T {
   return { ...f, revenue: capOne(f.revenue), ebitda: capOne(f.ebitda), cashFlow: capOne(f.cashFlow), askingPrice: capOne(f.askingPrice) };
 }
 
+/**
+ * Page figures first, the card's where the page has none. Two page readings give way to a figure on the card: a price
+ * with no label, and a number that only repeats the headline ("$2M+ Revenue", when the card says $2,069,430).
+ */
+export function mergeFigures(card: Fin, page: Fin & { priceUnlabeled?: boolean }, title: string | null) {
+  const head = extractFinancials(title ?? "");
+  const pick = (k: FinField) => {
+    const weak = (k === "askingPrice" && page.priceUnlabeled) || (page[k] != null && page[k] === head[k]);
+    return (weak ? card[k] ?? page[k] : page[k] ?? card[k]) ?? null;
+  };
+  return { revenue: pick("revenue"), ebitda: pick("ebitda"), cashFlow: pick("cashFlow"), askingPrice: pick("askingPrice") };
+}
+
 export function parseListingText(text: string, opts: { knownFirms?: KnownFirm[]; title?: string | null } = {}): ParsedListing {
   const clean = text.replace(/\r/g, "").replace(/\u00a0/g, " ");
-  const { fin, flags } = checkFinancials(capFinancials(extractFinancials(clean)), deglue(clean));
+  const { priceUnlabeled, ...read } = extractFinancials(clean);
+  const { fin, flags } = checkFinancials(capFinancials(read), deglue(clean));
   const loc = extractLocation(deglue(clean));
   const contacts = extractContacts(clean, opts.knownFirms);
   const title = opts.title ?? extractTitle(clean);
@@ -485,6 +531,7 @@ export function parseListingText(text: string, opts: { knownFirms?: KnownFirm[];
     sectorWeight,
     ...fin,
     ...(flags.length ? { finFlags: flags } : {}),
+    ...(priceUnlabeled && fin.askingPrice != null ? { priceUnlabeled } : {}),
     ...loc,
     // the hint travels with the stored location text, e.g. "Long Island, NY (inferred)"
     locationText: loc.locationNote ? tagLocation(loc.locationText ?? loc.state ?? "", loc.locationNote) : loc.locationText,

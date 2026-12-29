@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { checkFinancials } from "../src/lib/financials";
 import { evaluateFit, hasReadDescription, joinRawText, listingText } from "../src/lib/fit-check";
-import { parseListingText } from "../src/lib/parse";
+import { mergeFigures, parseListingText } from "../src/lib/parse";
 import { extractDescription, extractListings, parseDetailPage } from "../src/lib/scrapers";
 
 const M = 1_000_000;
@@ -162,5 +162,74 @@ describe("financial sanity checks", () => {
   it("blanks an impossible asking price or cash flow", () => {
     assert.deepEqual(dropped({ ebitda: 1.4 * M, askingPrice: 250_000 }), ["askingPrice"]);
     assert.deepEqual(dropped({ revenue: 5 * M, ebitda: 1 * M, cashFlow: 6 * M }), ["cashFlow"]);
+  });
+});
+
+describe("December audit: live broker pages that were misread", () => {
+  const at = (title: string, description: string, x = {}) => evaluateFit({ ...ny, title, description, ...x });
+  it("never takes a figure from the related-listings box", () => {
+    const d = readPage("Kitchen, Bath and Flooring Showroom with Property", `<p>$4,400,000</p><p>Revenue: $3,400,000</p><p>Cash Flow: $700,000</p><p>${HVAC}</p><section class="featuring-listing"><h3> Related Listings</h3><p>Boutique Brand for Sale</p><p>Listing #16064 | Connecticut | Price $3,695,000</p></section>`);
+    assert.deepEqual([d.parsed.askingPrice, d.parsed.revenue, d.parsed.cashFlow], [4_400_000, 3_400_000, 700_000]);
+  });
+  it("reads the price under a headline as the price, whatever the headline mentions", () => {
+    for (const t of ["Bankable Commercial HVAC Company New Haven Area with 250K Net", "Established Membership Car Wash | Strong Cash Flow | Limited Competition"]) {
+      const p = parseListingText(`Suffolk, New York\n${t}\n$695,000\n0\n0`);
+      assert.deepEqual([p.askingPrice, p.cashFlow, p.priceUnlabeled], [695_000, null, true], t); // a card's "Asking $…" outranks it
+    }
+    const land = parseListingText("Nassau, New York\nCash Flow $800k - $1M / Premier Landscape Design / Build Firm — $3.75MM Sales\n$3,500,000\n0");
+    assert.deepEqual([land.revenue, land.askingPrice], [3_750_000, 3_500_000]);
+    // stacked labels still work, long ones too
+    assert.equal(parseListingText("Commercial Roofing\nAdjusted EBITDA for the fiscal year\n$1,200,000").ebitda, 1_200_000);
+    assert.equal(parseListingText("Commercial Roofing\nAdjusted EBITDA for fiscal year 2025\n$1,200,000").askingPrice, null);
+    assert.equal(parseListingText("Cash Flow\n$460,000").cashFlow, 460_000);
+    assert.equal(parseListingText("Total Owner Benefit (2024): $530,000").cashFlow, 530_000);
+  });
+  it("never reads '$140K Net' in a headline as the price", () => {
+    const p = parseListingText("Suffolk, New York\nProminent Bread Route | $140K Net | Protected Territory\nContact");
+    assert.equal(p.askingPrice, null);
+  });
+  it("knows abatement and insulation contractors, but not a tax abatement", () => {
+    const more = " The company serves commercial and institutional clients, with an experienced team and long-standing relationships.";
+    assert.equal(at("Abatement Company, NYS Certified, includes Real Estate", `Established over 30 years ago, this environmental hazards abatement company is an industry leader.${more}`).fitBadge, "Strong Fit");
+    assert.equal(at("Insulation Contractor, Available Real Estate", `This established insulation contractor delivers comprehensive work.${more}`).fitBadge, "Strong Fit");
+    assert.equal(at("Specialty Holding Company", `The owners benefit from a ten-year tax abatement on the premises.${more}`).fitBadge, "Needs Review");
+  });
+  it("files an IT services and staffing firm under IT and ignores where its back office is", () => {
+    const d = "This mid-sized, absentee-owned IT services and staffing business provides staff augmentation and outsourcing services. This company's back office is located in India. All recruiting, finance and HR functions are handled there, including recruiting for new projects.";
+    assert.match(at("Scalable Platform with Roll-Up Potential", d).fitReason, /IT & Managed Services/);
+    assert.equal(parseListingText(d).locationText, null);
+    assert.equal(parseListingText("The company is located in Boston. All staff will remain.").locationText, "Boston");
+  });
+  it("still catches a franchise listing", () => assert.match(at("Commercial Cleaning Business", `Established franchise brand with a protected territory.\n${HVAC}`).fitReason, /franchise/));
+  it("prefers the card's exact figures to an unlabelled price or a rounded headline", () => {
+    const title = "Suffolk Landscaping Business - $2M+ Revenue - $725K Cash Flow";
+    const card = { revenue: 2_069_430, ebitda: null, cashFlow: 725_000, askingPrice: 899_000 };
+    assert.deepEqual(mergeFigures(card, { revenue: 2_000_000, ebitda: null, cashFlow: 725_000, askingPrice: 1_200_000, priceUnlabeled: true }, title), card);
+    // a labelled figure on the page still wins, and a blank card is still filled
+    assert.equal(mergeFigures(card, { revenue: 2_100_000 }, title).revenue, 2_100_000);
+    assert.equal(mergeFigures({}, { askingPrice: 1_200_000, priceUnlabeled: true }, title).askingPrice, 1_200_000);
+  });
+  it("ignores a $2 placeholder price", () => assert.equal(readPage("Diner Landmark Established 30 Years", "<p>$2</p>").parsed.askingPrice, null));
+  it("doesn't call an operating business a property because it comes with one", () => {
+    const care = "A New York pediatric practice is available after more than 40 years. The pediatric group combines an existing patient base with several providers. The real estate is also available, and the seller prefers a buyer who acquires both the practice and the real estate.";
+    assert.equal(at("Pediatric Practice with Three Physicians and Real Estate Available", care).fitBadge, "Strong Fit");
+    for (const t of ["HVAC Service Company | Real Estate Available Separately", "HVAC Contractor, Top Rated, Available Real Estate", "HVAC Company – Certified includes Real Estate"]) assert.equal(at(t, HVAC).fitBadge, "Strong Fit", t);
+  });
+  it("still excludes real property listings", () => {
+    for (const [t, d] of [["Own Prime Long Island Real Estate with a Fully Equipped Shop", "Mixed-use commercial property with three tenants and a projected 7.9% cap rate. The building is fully leased and sits on half an acre near the station."], ["Multi Tenant Shopping Center", "Retail shopping center with fourteen tenants on long leases, a strong cap rate and ample parking in a busy corridor near the highway."]]) assert.match(at(t, d).fitReason, /Real Estate/, t);
+  });
+  it("accepts one clear statement of what the business is", () => {
+    const d = "A construction company which almost exclusively works on government contracts with two city agencies is for sale. The company has a large backlog of work yet to be started, which provides predictable revenue.";
+    assert.equal(at("NYC Public Works Contractor", d).fitBadge, "Strong Fit");
+    assert.equal(at("Specialty Consulting Company", "An advisory company whose team has thirty years of experience. A recent project looked at construction costs for a public agency, and the seller will stay on for a full year after closing.").fitBadge, "Needs Review");
+  });
+  it("knows solar contractors and pain management practices", () => {
+    assert.equal(at("Solar Installation Contractor", "This solar installation contractor has become a recognized leader in the commercial renewable sector, with over 2,000 completed solar system installations and an experienced management team.").fitBadge, "Strong Fit");
+    assert.equal(at("Pain Management Practice", "Consistently profitable interventional pain management practice with several physicians, modern equipment and a strong reputation for patient care across the borough.").fitBadge, "Strong Fit");
+  });
+  it("reads 'boutique law firm' and 'franchise locations' in context", () => {
+    assert.doesNotMatch(at("Premier Boutique Law Firm", "A highly respected boutique business law firm with an excellent reputation. The boutique law firm serves business owners across the city and has several experienced attorneys on staff.").fitReason, /Retail/);
+    assert.match(at("Clothing Boutique", "Popular clothing boutique on a busy avenue. The boutique carries women's fashion and has a loyal following of local shoppers who visit every week.").fitReason, /Retail/);
+    assert.doesNotMatch(at("Security Systems Integrator", "Security integration company that installs and monitors security systems. Diversified client base: homeowners, national franchise locations, professional firms and law enforcement agencies.").fitReason, /franchise/);
   });
 });

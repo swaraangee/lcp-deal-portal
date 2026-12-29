@@ -41,6 +41,7 @@ export const SEED_TAXONOMY: SeedSector[] = [
           "primary care",
           "medical practice",
           "behavioral health",
+          "pain management",
           "medical (supplier|equipment|supply)*",
         ],
       },

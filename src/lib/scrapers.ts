@@ -623,7 +623,7 @@ export function extractDetail(html: string, knownFirms: KnownFirm[]): { text: st
   const root = $("main,article,.entry-content,#content,.content").first();
   const el = (root.length ? root : $("body")).get(0);
   const full = el ? blockText($, el) : "";
-  const text = full.split(/\n(?:related|similar|other|more) (?:listings|businesses|opportunities|deals)\b/i)[0].slice(0, 20_000);
+  const text = full.split(/\n\s*(?:(?:related|similar|other|more|featured|recommended) (?:listings|businesses|opportunities|deals)\b|you (?:may|might) also (?:like|be interested))/i)[0].slice(0, 20_000);
   return { text, parsed: parseListingText(text, { knownFirms }) };
 }
 
@@ -687,7 +687,7 @@ function listingJsonLd($: cheerio.CheerioAPI) {
       out.description ??= str(o.description);
       const offer = [o.offers ?? o].flat()[0] as Record<string, unknown> | undefined;
       const price = Number(String(offer?.price ?? "").replace(/[$,]/g, ""));
-      if (price > 1) out.price ??= price;
+      if (price >= 1_000) out.price ??= price; // "$1" / "$2" are placeholders
       const a = (o.address ?? (offer?.availableAtOrFrom as Record<string, unknown> | undefined)?.address) as Record<string, unknown> | undefined;
       if (a && typeof a === "object") {
         out.city ??= str(a.addressLocality);
@@ -736,7 +736,7 @@ export function parseDetailPage(html: string, finalUrl: string, sourceUrl: strin
       .map((t) => cleanTitle((t ?? "").replace(/\s+/g, " ").trim()))
       .find((t) => t.length >= 8 && !firms.has(t.toLowerCase()) && !JUNK_TITLE.test(t) && !NON_DEAL_TITLE.test(t) && !looksLikeLocation(t)) ?? null;
   const { text, parsed } = extractDetail(html, knownFirms);
-  if (ld.price) parsed.askingPrice = ld.price;
+  if (ld.price) Object.assign(parsed, { askingPrice: ld.price, priceUnlabeled: false });
   const state = ld.state?.toUpperCase();
   if (state && STATE_CODES.has(state)) {
     Object.assign(parsed, { state, city: ld.city ?? null, zip: ld.zip ?? null, address: ld.address ?? null, locationText: [ld.city, state].filter(Boolean).join(", ") });

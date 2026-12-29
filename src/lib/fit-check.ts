@@ -37,6 +37,11 @@ const FIGURE_LINE = /^[^.]{0,60}\$\s?[\d.,]+\s*(?:mm|m|k|million)?[^.]{0,20}$/i;
 const proseLength = (t: string) => t.split("\n").filter((l) => !FIGURE_LINE.test(l.trim())).join(" ").replace(/[^a-z]/gi, "").length;
 const MIN_PROSE = 100;
 
+const BUSINESS = "(?:company|contractor|business|firm|provider|practice|agency|operator|distributor|manufacturer|installer|platform)";
+/** "A construction company which …" near the top says outright what the business is: one mention is enough. */
+const saysSo = (text: string, terms: string[]) =>
+  terms.some((t) => new RegExp(`\\b(?:an?|this|the|established|leading)\\s+(?:[\\w,&/-]+\\s+){0,5}?${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\s+[\\w&/-]+){0,2}\\s+${BUSINESS}\\b`, "i").test(text.slice(0, 500)));
+
 /** Who a business sells to isn't what it does; neither is a note about the premises. */
 const ASIDES = [
   /\b(?:customers?|clients?|clientele|customer base|client base|end[- ]markets?)\b[^.\n]{0,40}?\b(?:include|includes|including|such as|range|ranging|consists?|comprised?|are|from)\b[^.\n]*/gi,
@@ -57,7 +62,7 @@ const IT_SERVICES = [/\bmanaged (?:it|services?|security|network|cloud)\b/i, /\b
 const FRANCHISE = [
   /\bfranchise (?:opportunity|opportunities available|resale|fees?|agreement|territor(?:y|ies)|disclosure|for sale)\b/i,
   /\bfranchis(?:or|ee) (?:support|training|provides|approval|will|offers|requires)\b/i,
-  /\b(?:national|established|leading|existing|popular|well[- ]known|recognized|turn-?key) (?:\w+ )?franchise\b/i,
+  /\b(?:national|established|leading|existing|popular|well[- ]known|recognized|turn-?key) (?:\w+ )?franchise\b(?! (?:locations|accounts|clients|customers|chains|operators|owners)\b)/i,
   /\bfranchised (?:location|business|unit|territory)\b/i,
   /\broyalt(?:y|ies)\b/i,
 ];
@@ -145,11 +150,13 @@ export function evaluateFit(d: FitInput): FitCheck {
   // 2. What the description says the business does
   const evidence = read ? sectorEvidence(ops) : [];
   const inTitle = new Set(title ? sectorEvidence(title).map((e) => e.sector) : []);
-  const solid = (e: SectorEvidence) => e.terms.length >= 2 || e.hits >= 2 || inTitle.has(e.sector);
+  const solid = (e: SectorEvidence) => e.terms.length >= 2 || e.hits >= 2 || inTitle.has(e.sector) || saysSo(ops, e.terms);
   const top = evidence.find(solid) ?? null;
   const backing = evidence.find((e) => e.sector === hintSector && solid(e)) ?? null;
   // the headline's sector stands unless the description clearly points elsewhere
-  const best = backing && (!top || top.terms.length < backing.terms.length + 2) ? backing : top;
+  // "an IT services and staffing business" is an IT firm, however often it mentions recruiting
+  const it = evidence.find((e) => /\bIT\b/.test(e.sector) && saysSo(ops, e.terms.filter((t) => /^(?:managed )?it /.test(t))));
+  const best = it && top && /professional services|staffing/i.test(top.sector) && !inTitle.has(top.sector) ? it : backing && (!top || top.terms.length < backing.terms.length + 2) ? backing : top;
 
   const excluded = exclusionEvidence(ops)[0] ?? null;
   const exTitle = title ? exclusionEvidence(title)[0] ?? null : null;

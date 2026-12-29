@@ -6,7 +6,7 @@ import { checkFinancials, mergeFlags, savedFlags } from "./financials";
 import { hasReadDescription, joinRawText } from "./fit-check";
 import { LIMITS } from "./limits";
 import { findWebsiteDuplicate, purgeJunkWebsiteDeals, purgeStaleWebsiteDeals, WEBSITE_ORIGIN, websiteIdentity } from "./website-deals";
-import { summarize } from "./parse";
+import { mergeFigures, summarize } from "./parse";
 import { robotsAllows } from "./robots";
 import { fetchLinkedText, locationFromDocs } from "./extractors/location-deep";
 import { isBotWall, isMarketingTagline, isNonDealListing, parseDetailPage, extractListingLinks, extractListings, listingFromDetailPage, loadPage, SCRAPERS, unblockerConfigured, ScrapeContext, type ScrapedListing, type ScraperConfig } from "./scrapers";
@@ -478,7 +478,7 @@ async function enrichFromDetail(ctx: ScrapeContext, cfg: ScraperConfig, l: Scrap
     const pick = <T,>(a: T | null, b: T | null) => (a ?? b) as T | null;
     // location fields travel together so a card city is never paired with a detail-page state
     const place = d.state || d.locationText ? d : l;
-    const fin = { revenue: pick(d.revenue, l.revenue), ebitda: pick(d.ebitda, l.ebitda), cashFlow: pick(d.cashFlow, l.cashFlow), askingPrice: pick(d.askingPrice, l.askingPrice) };
+    const fin = mergeFigures(l, d, title);
     return {
       ...l,
       title,
