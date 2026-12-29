@@ -147,7 +147,7 @@ export function FreshDealflow({ initial, sources, emailWaiting, lastAutoRun }: {
                     <div className="flex items-center gap-1.5 text-[12.5px] font-medium leading-snug text-ink"><Mail size={13} className="text-accent-deep" /> Email Dealflow</div>
                     <span className="text-[12px] text-faint">→</span>
                   </div>
-                  <div className="num mt-2 flex items-center gap-1.5 text-[12px]">
+                  <div className="num mt-2 flex flex-wrap items-center gap-1.5 text-[12px]">
                     <span className="font-semibold text-ink">{emailWaiting.toLocaleString()} waiting</span>
                     <Chip tone="gold">Strong / Partial</Chip>
                   </div>
@@ -183,8 +183,8 @@ export function FreshDealflow({ initial, sources, emailWaiting, lastAutoRun }: {
                         </a>
                       )}
                     </div>
-                    <div className="num mt-2 flex items-center gap-1.5 text-[12px]">
-                      <span className="font-semibold text-ink">{b.total} new</span>
+                    <div className="num mt-2 flex flex-wrap items-center gap-1.5 text-[12px]">
+                      <span className="whitespace-nowrap font-semibold text-ink">{b.total} new</span>
                       {b.strong > 0 && <Chip tone="pos">{b.strong} Strong</Chip>}
                       {b.good - b.strong > 0 && <Chip tone="gold">{b.good - b.strong} Partial</Chip>}
                       {b.review > 0 && <Chip title="The description is missing or doesn't confirm a mandate sector">{b.review} Needs Review</Chip>}
