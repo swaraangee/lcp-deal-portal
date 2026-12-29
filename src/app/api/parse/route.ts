@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { loadMandate } from "@/lib/mandate";
 import { prisma } from "@/lib/db";
 import { parseListingText } from "@/lib/parse";
-import { scoreDeal } from "@/lib/criteria";
+import { evaluateFit } from "@/lib/fit-check";
 import { findDuplicate } from "@/lib/deals";
 import { computeDrive } from "@/lib/geo";
 import { domainOf, platformName } from "@/lib/sources";
@@ -19,7 +19,7 @@ export async function POST(req: Request) {
   }
   const hasLoc = parsed.city || parsed.zip || parsed.address || parsed.locationText;
   const drive = hasLoc ? await computeDrive(parsed) : null;
-  const score = scoreDeal({ ...parsed, driveMinutes: drive?.driveMinutes, driveMiles: drive?.driveMiles });
+  const score = evaluateFit({ ...parsed, description: text, driveMinutes: drive?.driveMinutes, driveMiles: drive?.driveMiles });
   const dup = await findDuplicate({ ...parsed, title: parsed.title ?? undefined });
   return NextResponse.json({ parsed, score, drive, duplicate: dup ? { id: dup.id, title: dup.title } : null });
 }

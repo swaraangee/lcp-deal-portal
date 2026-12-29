@@ -31,10 +31,10 @@ export interface ContactLite {
 export const CIM_TRACKER_URL = "https://docs.google.com/spreadsheets/d/1mGSIG9G-25BnHN0QrFDqwrLgdAePKtvpYQv3moLk5ok/edit?usp=sharing";
 
 type DateRange = "today" | "7d" | "30d" | "quarter" | "all" | "custom";
-type FitView = "priority" | "strong" | "partial" | "all" | "out";
+type FitView = "priority" | "strong" | "partial" | "review" | "all" | "out";
 type SortKey = "fit" | "date" | "deal" | "broker" | "revenue" | "ebitda" | "asking" | "drive" | "status";
 
-const FIT_RANK: Record<string, number> = { "Strong Fit": 0, "Partial Fit": 1, "Out of Box": 2 };
+const FIT_RANK: Record<string, number> = { "Strong Fit": 0, "Partial Fit": 1, "Needs Review": 2, "Out of Box": 3 };
 const DATE_LABEL: Record<DateRange, string> = { today: "Today", "7d": "Last 7 Days", "30d": "Last 30 Days", quarter: "This Quarter", all: "All Time", custom: "Custom Range" };
 const LEAVE_MS = 380;
 /** Rows rendered per batch — the rest arrive with "Show more" so a long pipeline never mounts hundreds of rows at once. */
@@ -178,6 +178,7 @@ export function Pipeline(props: {
       if (ebMin != null && !(d.ebitda != null && d.ebitda >= ebMin)) return false;
       if (ebMax != null && !(d.ebitda != null && d.ebitda <= ebMax)) return false;
       if (geoStates.length && !geoStates.includes(d.state ?? "")) return false;
+      if (fitView === "review" && d.fitBadge !== "Needs Review") return false;
       if (fitView === "out" && d.fitBadge !== "Out of Box") return false;
       if (firms.length && !firms.includes(d.brokerFirm ?? "")) return false;
       if (sectors.length && !sectors.some((s) => (s.startsWith("S:") ? d.sector === s.slice(2) : d.subVertical === s.slice(2)))) return false;
@@ -211,7 +212,7 @@ export function Pipeline(props: {
         case "asking": return d.askingPrice;
         case "drive": return drive(d).minutes;
         case "status": return STATUSES.indexOf(d.status as (typeof STATUSES)[number]);
-        default: return FIT_RANK[d.fitBadge] ?? 3;
+        default: return FIT_RANK[d.fitBadge] ?? 4;
       }
     };
     return [...filtered].sort((a, b) => {
@@ -473,6 +474,7 @@ export function Pipeline(props: {
                     ["priority", "Strong + Partial"],
                     ["strong", "Strong Fit"],
                     ["partial", "Partial Fit"],
+                    ["review", "Needs Review"],
                     ["all", "All fits"],
                     ["out", "Out of Box"],
                   ]}
@@ -759,7 +761,7 @@ function DealRow({ d, i, drive, customOrigin, selected, leaving, onOpen, onStatu
       <td className="px-3 py-3 align-middle">
         <Added iso={d.dateAdded} />
       </td>
-      <td className="px-3 py-3 align-middle">
+      <td className="px-3 py-3 align-middle" title={d.fitReason ?? undefined}>
         <FitBadge fit={d.fitBadge} />
       </td>
       <td className="max-w-0 px-3 py-3 align-middle">

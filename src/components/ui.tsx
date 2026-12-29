@@ -5,14 +5,16 @@ import { Check, ChevronDown, CircleAlert, CircleCheck, Copy, Search, X } from "l
 import { cx } from "@/lib/format";
 import { ThemeToggle } from "./Theme";
 
-/** Strong Fit = emerald, Partial Fit = navy outline, Low Fit / Out of Box = muted slate. Same scale in both themes. */
+/** Strong Fit = emerald, Partial Fit = navy outline, Needs Review = plain outline, Low Fit / Out of Box = muted slate. Same scale in both themes. */
 export function FitBadge({ fit, size = "sm" }: { fit: string; size?: "sm" | "md" }) {
   const cls =
     fit === "Strong Fit"
       ? "bg-pos-soft text-pos border-pos-line"
       : fit === "Partial Fit"
         ? "bg-accent-soft text-accent-deep border-accent-line"
-        : "bg-line-2 text-muted border-line";
+        : fit === "Needs Review"
+          ? "bg-surface text-ink-2 border-line-strong"
+          : "bg-line-2 text-muted border-line";
   const dot = fit === "Strong Fit" ? "bg-pos" : fit === "Partial Fit" ? "bg-accent" : "bg-faint";
   return (
     <span className={cx("inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border font-medium tracking-[0.01em]", size === "md" ? "px-2.5 py-0.5 text-[12px]" : "px-2 py-px text-[11px]", cls)}>

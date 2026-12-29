@@ -11,7 +11,7 @@ import { FRESH_BADGE_EVENT } from "@/components/Sidebar";
 
 /** Strong → Partial → Needs Financial Review (Partial, financials undisclosed) → Out of Box. */
 const fitLabel = (d: DealDTO) => (d.fitBadge === "Partial Fit" && (d.sizeFit === "unknown" || d.sizeFit == null) ? "Needs Financial Review" : d.fitBadge);
-const FIT_RANK: Record<string, number> = { "Strong Fit": 0, "Partial Fit": 1, "Needs Financial Review": 2, "Out of Box": 3 };
+const FIT_RANK: Record<string, number> = { "Strong Fit": 0, "Partial Fit": 1, "Needs Financial Review": 2, "Needs Review": 3, "Out of Box": 4 };
 type FitView = "all" | "priority" | "strong";
 const PASS_NOTE = "Passed — Fresh Dealflow triage";
 const H48 = 48 * 3_600_000;
@@ -46,7 +46,7 @@ function batches(deals: DealDTO[], lastAutoRun: { startedAt: string } | null): B
     const t = new Date(d.dateAdded).getTime();
     groups[t >= sod ? 0 : t >= sod - 86_400_000 ? 1 : t >= sod - 6 * 86_400_000 ? 2 : 3].deals.push(d);
   }
-  for (const g of groups) g.deals.sort((a, b) => (FIT_RANK[fitLabel(a)] ?? 4) - (FIT_RANK[fitLabel(b)] ?? 4) || b.dateAdded.localeCompare(a.dateAdded));
+  for (const g of groups) g.deals.sort((a, b) => (FIT_RANK[fitLabel(a)] ?? 5) - (FIT_RANK[fitLabel(b)] ?? 5) || b.dateAdded.localeCompare(a.dateAdded));
   return groups.filter((g) => g.deals.length);
 }
 
@@ -234,6 +234,7 @@ export function FreshDealflow({ initial, sources, emailWaiting, lastAutoRun }: {
                       {d.askingPrice != null && <span>Ask {fmtMoney(d.askingPrice)}</span>}
                       <span className="text-faint">{d.sourcePlatform ?? d.brokerFirm ?? d.origin} · {fmtDateTime(d.dateAdded)}</span>
                     </div>
+                    {d.fitReason && <div className="mt-1 text-[11.5px] text-ink-2">{d.fitReason}</div>}
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
                     {d.listingUrl && (

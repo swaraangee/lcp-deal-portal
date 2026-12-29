@@ -2,7 +2,9 @@
 import { capFinancials } from "./parse";
 import type { Deal, BrokerContact, Prisma } from "@prisma/client";
 import { prisma } from "./db";
-import { classifySector, detectListingStatus, normalizeState, normalizeStatus, scoreDeal, type FitWeight } from "./criteria";
+import { detectListingStatus, normalizeState, normalizeStatus, type FitWeight } from "./criteria";
+import { checkFinancials, mergeFlags, savedFlags, type FinFlag } from "./financials";
+import { evaluateFit, fitReasonOf, listingText, type FitCheck } from "./fit-check";
 import { computeDrive, type DriveResult } from "./geo";
 import type { DealDTO } from "./types";
 import { clampText, LIMITS } from "./limits";
@@ -14,7 +16,7 @@ export type DealInput = Partial<
     | "revenue" | "ebitda" | "cashFlow" | "askingPrice" | "address" | "city" | "state" | "zip" | "locationText"
     | "brokerFirm" | "contactName" | "workPhone" | "directPhone" | "email" | "status" | "passReason" | "notes" | "origin" | "listingStatus" | "movedToCimTracker"
   >
-> & { dateAdded?: Date; sectorWeight?: FitWeight | null; lat?: number | null; lng?: number | null; driveMinutes?: number | null; driveMiles?: number | null; drive?: DriveResult; skipDrive?: boolean };
+> & { dateAdded?: Date; sectorWeight?: FitWeight | null; finFlags?: FinFlag[]; lat?: number | null; lng?: number | null; driveMinutes?: number | null; driveMiles?: number | null; drive?: DriveResult; skipDrive?: boolean };
 
 const round = (v: number | null | undefined, step: number) => (v == null ? "" : String(Math.round(v / step)));
 const norm = (s?: string | null) => (s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -88,8 +90,11 @@ async function linkContact(d: DealInput): Promise<{ contactId: string | null; fi
   };
 }
 
-function scoreFields(d: DealInput) {
-  const s = scoreDeal(d);
+/** Fit check on everything known about a deal. A sector a person picked (Quick Import / manual) is kept. */
+export function assessDeal(d: DealInput): FitCheck {
+  return evaluateFit({ ...d, ...listingText(d), sectorChosen: (d.origin === "import" || d.origin === "manual") && Boolean(d.sector) });
+}
+export function fitFields(s: FitCheck) {
   return { fitBadge: s.fitBadge, sizeFit: s.sizeFit, geoFit: s.geoFit, sectorFit: s.sectorFit, fitReasons: JSON.stringify(s.reasons) };
 }
 
@@ -101,20 +106,17 @@ function shouldRoute(d: DealInput) {
 
 /** Scores, classifies, links the contact and routes the drive — everything but the insert. */
 export async function prepareDeal(input: DealInput): Promise<Prisma.DealUncheckedCreateInput> {
+  const checked = checkFinancials(capFinancials(input));
+  const finFlags = mergeFlags(checked.fin, input.finFlags, checked.flags);
   const d: DealInput = {
     ...capFinancials(input),
+    ...checked.fin,
     state: normalizeState(input.state) ?? input.state ?? null,
     listingUrl: normalizeUrl(input.listingUrl),
     // plain text only, capped — never a raw page or a whole email thread
     rawText: clampText(input.rawText, LIMITS.rawText),
     summary: clampText(input.summary, LIMITS.summary),
   };
-  if (!d.sector) {
-    const c = classifySector(`${d.summary ?? ""} ${(d.rawText ?? "").slice(0, 3000)}`, d.title);
-    d.sector = c.sector;
-    d.subVertical = d.subVertical ?? c.subVertical;
-    d.sectorWeight = c.weight;
-  }
   const { contactId, fill } = await linkContact(d);
   Object.assign(d, Object.fromEntries(Object.entries(fill).filter(([, v]) => v != null)));
 
@@ -126,15 +128,18 @@ export async function prepareDeal(input: DealInput): Promise<Prisma.DealUnchecke
         ? await computeDrive(d, { lat: d.lat, lng: d.lng })
         : { lat: null, lng: null, driveMinutes: null, driveMiles: null, driveMethod: null, driveError: "Outside Northeast — drive time not computed" };
   }
-  const { drive: _drop, lat: _lat, lng: _lng, driveMinutes: _dm, driveMiles: _dmi, skipDrive: _sd, sectorWeight: _sw, ...rest } = d;
-  void _drop; void _lat; void _lng; void _dm; void _dmi; void _sd; void _sw;
+  const { drive: _drop, lat: _lat, lng: _lng, driveMinutes: _dm, driveMiles: _dmi, skipDrive: _sd, sectorWeight: _sw, finFlags: _ff, ...rest } = d;
+  void _drop; void _lat; void _lng; void _dm; void _dmi; void _sd; void _sw; void _ff;
+  const fit = assessDeal({ ...d, finFlags, driveMinutes: drive.driveMinutes, driveMiles: drive.driveMiles });
 
   return {
     ...rest,
     title: d.title?.trim().slice(0, LIMITS.title) || "Untitled opportunity",
     contactId,
     ...drive,
-    ...scoreFields({ ...d, driveMinutes: drive.driveMinutes, driveMiles: drive.driveMiles }),
+    sector: fit.sector,
+    subVertical: fit.subVertical,
+    ...fitFields(fit),
     dedupeKey: dedupeKey(d),
     listingStatus: d.listingStatus ?? detectListingStatus(d.title, (d.rawText ?? "").split("\n---\n")[0]),
     dateAdded: d.dateAdded ?? new Date(),
@@ -171,6 +176,7 @@ export async function updateDeal(id: string, patch: DealInput, author = "Team me
   const data: Prisma.DealUpdateInput = { ...patch, state: next.state, listingUrl: next.listingUrl, passReason: next.passReason };
   delete (data as Record<string, unknown>).drive;
   delete (data as Record<string, unknown>).sectorWeight;
+  delete (data as Record<string, unknown>).finFlags;
 
   if (patch.contactName !== undefined || patch.brokerFirm !== undefined) {
     const { contactId } = await linkContact(next);
@@ -184,7 +190,7 @@ export async function updateDeal(id: string, patch: DealInput, author = "Team me
   }
   // Workflow edits (status, notes, CIM tick) don't change the fit score; re-scoring happens via
   // "Re-Score Existing Deals" so a stale mandate on this instance can't silently rewrite badges.
-  if (SCORED_FIELDS.some((f) => patch[f] !== undefined)) Object.assign(data, scoreFields(next), { dedupeKey: dedupeKey(next) });
+  if (SCORED_FIELDS.some((f) => patch[f] !== undefined)) Object.assign(data, fitFields(assessDeal({ ...next, finFlags: savedFlags(current.fitReasons, next) })), { dedupeKey: dedupeKey(next) });
   const log = activityFor(current, patch, author);
   const [updated] = await prisma.$transaction([prisma.deal.update({ where: { id }, data }), ...(log.length ? [prisma.dealActivity.createMany({ data: log })] : [])]);
   return updated as Deal;
@@ -229,7 +235,7 @@ export function toDTO(d: DealWithRels): DealDTO {
     listingStatus: d.listingStatus,
     movedToCimTracker: d.movedToCimTracker,
     status: normalizeStatus(d.status), passReason: d.passReason, notes: d.notes,
-    fitBadge: d.fitBadge, sizeFit: d.sizeFit, geoFit: d.geoFit, sectorFit: d.sectorFit, fitReasons: reasons,
+    fitBadge: d.fitBadge, sizeFit: d.sizeFit, geoFit: d.geoFit, sectorFit: d.sectorFit, fitReasons: reasons, fitReason: fitReasonOf(reasons),
     origin: d.origin, dateAdded: d.dateAdded.toISOString(), updatedAt: d.updatedAt.toISOString(),
   };
 }

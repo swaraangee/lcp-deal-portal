@@ -42,6 +42,8 @@ export interface DealDTO {
   geoFit: string | null;
   sectorFit: string | null;
   fitReasons: string[];
+  /** One line: why the deal matched or was excluded (null until re-scored) */
+  fitReason: string | null;
   origin: string;
   dateAdded: string;
   updatedAt: string;

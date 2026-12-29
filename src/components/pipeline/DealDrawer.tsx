@@ -159,9 +159,10 @@ export function DealDrawer({
               <Pillar label="Geography" v={d.geoFit} />
               <Pillar label="Sector" v={d.sectorFit} />
             </div>
-            {d.fitReasons.length > 0 && (
+            {d.fitReason && <p className="mt-3 text-[13px] font-medium leading-[1.5] text-ink">{d.fitReason}</p>}
+            {d.fitReasons.length > (d.fitReason ? 1 : 0) && (
               <ul className="mt-3 space-y-1.5 text-[12.5px] leading-[1.5] text-ink-2">
-                {d.fitReasons.map((r) => (
+                {d.fitReasons.slice(d.fitReason ? 1 : 0).map((r) => (
                   <li key={r} className="flex gap-2">
                     <span className="mt-[8px] h-1 w-1 shrink-0 rounded-full bg-accent" />
                     {r}

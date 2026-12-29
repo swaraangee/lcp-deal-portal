@@ -72,7 +72,8 @@ export function detectListingStatus(title?: string | null, cardText?: string | n
   return "Available";
 }
 
-export const FIT_BADGES = ["Strong Fit", "Partial Fit", "Out of Box"] as const;
+/** "Needs Review": nothing rules the deal out, but its description hasn't confirmed a mandate sector (see fit-check.ts). */
+export const FIT_BADGES = ["Strong Fit", "Partial Fit", "Needs Review", "Out of Box"] as const;
 export type FitBadge = (typeof FIT_BADGES)[number];
 
 export const FEED_TIERS = ["Daily Core Feed", "Weekly Broad Sweep", "Directory Only", "Out of Mandate"] as const;
@@ -251,6 +252,51 @@ export const textInExclusion = (label: string, text: string) => { const e = EXCL
 /** First excluded category whose keywords appear at least `min` times. */
 const excludedLabel = (text: string, min: number) => EXCLUDED.find((e) => exclusionHits(e, text) >= min)?.label ?? null;
 
+/** Every match, lower-cased and completed to the end of its word ("landscap*" → "landscaping"). */
+const distinct = (rx: RegExp, text: string) =>
+  [...text.matchAll(rx.global ? rx : new RegExp(rx.source, `${rx.flags}g`))].map((m) => `${m[0]}${text.slice(m.index + m[0].length).match(/^\w*/)![0]}`.toLowerCase().replace(/\s+/g, " ").trim());
+
+export interface SectorEvidence {
+  sector: string;
+  /** Best-matching segment of the sector */
+  subVertical: string | null;
+  weight: FitWeight;
+  /** Distinct words that matched, and how often they appear in total */
+  terms: string[];
+  hits: number;
+}
+/** Every mandate sector `text` has keywords for, best supported first. */
+export function sectorEvidence(text: string): SectorEvidence[] {
+  const bySector = new Map<string, SectorEvidence & { segTerms: number }>();
+  for (const seg of ACTIVE.segments) {
+    const matched = seg.keywords.map((k) => ({ weight: k.weight, found: distinct(k.re, text) })).filter((k) => k.found.length);
+    if (!matched.length) continue;
+    const terms = [...new Set(matched.flatMap((k) => k.found))];
+    const cur = bySector.get(seg.sector);
+    const weight = weakest(seg.weight, matched.some((k) => k.weight === "Strong Fit") ? "Strong Fit" : "Partial Fit");
+    const lead = !cur || terms.length > cur.segTerms;
+    bySector.set(seg.sector, {
+      sector: seg.sector,
+      subVertical: lead ? seg.sub : cur.subVertical,
+      weight: lead ? weight : cur.weight,
+      segTerms: Math.max(terms.length, cur?.segTerms ?? 0),
+      terms: [...new Set([...(cur?.terms ?? []), ...terms])],
+      // overlapping keywords ("managed services", "managed services provider") count one mention once
+      hits: Math.max(cur?.hits ?? 0, ...matched.map((k) => k.found.length)),
+    });
+  }
+  return [...bySector.values()].map(({ segTerms: _s, ...e }) => (void _s, e)).sort((a, b) => b.terms.length - a.terms.length || b.hits - a.hits);
+}
+/** Every excluded category `text` has keywords for, most mentions first. */
+export function exclusionEvidence(text: string): { label: string; terms: string[]; hits: number }[] {
+  return EXCLUDED.map((e) => {
+    const terms = [...e.patterns.flatMap((p) => distinct(p, text)), ...(e.extra ? distinct(e.extra, text) : [])];
+    return { label: e.label, terms: [...new Set(terms)], hits: terms.length };
+  })
+    .filter((e) => e.hits)
+    .sort((a, b) => b.hits - a.hits);
+}
+
 const STATE_NAMES: Record<string, string> = {
   Alabama: "AL", Alaska: "AK", Arizona: "AZ", Arkansas: "AR", California: "CA", Colorado: "CO", Connecticut: "CT", Delaware: "DE",
   Florida: "FL", Georgia: "GA", Hawaii: "HI", Idaho: "ID", Illinois: "IL", Indiana: "IN", Iowa: "IA", Kansas: "KS", Kentucky: "KY",
@@ -336,7 +382,7 @@ export interface ScoreInput {
 }
 
 export interface ScoreResult {
-  fitBadge: FitBadge;
+  fitBadge: Exclude<FitBadge, "Needs Review">;
   sizeFit: Pillar;
   geoFit: Pillar;
   sectorFit: Pillar;
@@ -461,7 +507,7 @@ export function scoreDeal(d: ScoreInput): ScoreResult {
   }
 
   const strong = sizeFit === "pass" && geoFit === "pass" && sectorFit === "pass";
-  const fitBadge: FitBadge = strong ? "Strong Fit" : hard || sizeFit === "fail" ? "Out of Box" : "Partial Fit";
+  const fitBadge: ScoreResult["fitBadge"] = strong ? "Strong Fit" : hard || sizeFit === "fail" ? "Out of Box" : "Partial Fit";
 
   return { fitBadge, sizeFit, geoFit, sectorFit, reasons, margin, radius: near === true ? "inside" : near === false ? "outside" : "unknown" };
 }

@@ -115,7 +115,7 @@ export function MandateManager({ initial, badges }: { initial: RuleDTO[]; badges
         subtitle={
           <span className="num">
             What counts as an LCP sector · {activeCount(sectors)} sectors · {activeCount(segments)} segments · {activeCount(keywords)} keywords active ·
-            pipeline today: <span className="font-medium text-accent-deep">{badges["Strong Fit"] ?? 0} Strong</span> · {badges["Partial Fit"] ?? 0} Partial · {badges["Out of Box"] ?? 0} Out of Box
+            pipeline today: <span className="font-medium text-accent-deep">{badges["Strong Fit"] ?? 0} Strong</span> · {badges["Partial Fit"] ?? 0} Partial · {badges["Needs Review"] ?? 0} Needs Review · {badges["Out of Box"] ?? 0} Out of Box
           </span>
         }
         right={
@@ -138,7 +138,7 @@ export function MandateManager({ initial, badges }: { initial: RuleDTO[]; badges
           <div className="toast-in flex flex-wrap items-center gap-x-5 gap-y-1 rounded-xl border border-line bg-surface px-4 py-3 text-[12.5px] text-ink-2">
             <span className="font-medium text-ink">Re-scored {result.total} deals</span>
             <span className="num">{result.changed} updated · {result.reclassified} re-classified</span>
-            {(["Strong Fit", "Partial Fit", "Out of Box"] as const).map((b) => (
+            {(["Strong Fit", "Partial Fit", "Needs Review", "Out of Box"] as const).map((b) => (
               <span key={b} className="num">
                 {b}: {result.before[b] ?? 0} → <span className="font-medium text-ink">{result.after[b] ?? 0}</span>
               </span>

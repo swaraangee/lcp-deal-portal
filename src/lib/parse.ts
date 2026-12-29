@@ -4,6 +4,7 @@
  */
 import { fillLocation, tagLocation, type LocationNote } from "./extractors/location";
 import { classifySector, NON_CORE_REGION, normalizeState, STATE_CODES, STATE_NAME_LIST, stateFromName } from "./criteria";
+import { checkFinancials, type FinFlag } from "./financials";
 import { parseMoney } from "./format";
 
 export interface ParsedListing {
@@ -17,6 +18,8 @@ export interface ParsedListing {
   ebitda: number | null;
   cashFlow: number | null;
   askingPrice: number | null;
+  /** Figures left blank because they looked misread (see financials.ts) */
+  finFlags?: FinFlag[];
   address: string | null;
   city: string | null;
   state: string | null;
@@ -468,7 +471,7 @@ export function capFinancials<T extends Fin>(f: T): T {
 
 export function parseListingText(text: string, opts: { knownFirms?: KnownFirm[]; title?: string | null } = {}): ParsedListing {
   const clean = text.replace(/\r/g, "").replace(/\u00a0/g, " ");
-  const fin = capFinancials(extractFinancials(clean));
+  const { fin, flags } = checkFinancials(capFinancials(extractFinancials(clean)), deglue(clean));
   const loc = extractLocation(deglue(clean));
   const contacts = extractContacts(clean, opts.knownFirms);
   const title = opts.title ?? extractTitle(clean);
@@ -481,6 +484,7 @@ export function parseListingText(text: string, opts: { knownFirms?: KnownFirm[];
     subVertical,
     sectorWeight,
     ...fin,
+    ...(flags.length ? { finFlags: flags } : {}),
     ...loc,
     // the hint travels with the stored location text, e.g. "Long Island, NY (inferred)"
     locationText: loc.locationNote ? tagLocation(loc.locationText ?? loc.state ?? "", loc.locationNote) : loc.locationText,

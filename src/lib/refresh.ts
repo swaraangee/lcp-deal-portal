@@ -1,13 +1,15 @@
 /** "Refresh Deal Feed" orchestrator. Server-only. */
 import { prisma } from "./db";
-import { classifySector, NON_CORE_REGION, scoreDeal, STATE_NAME_LIST, stateFromName } from "./criteria";
-import { prepareDeal } from "./deals";
+import { classifySector, NON_CORE_REGION, STATE_NAME_LIST, stateFromName } from "./criteria";
+import { assessDeal, dedupeKey, fitFields, prepareDeal } from "./deals";
+import { checkFinancials, mergeFlags, savedFlags } from "./financials";
+import { hasReadDescription, joinRawText } from "./fit-check";
 import { LIMITS } from "./limits";
 import { findWebsiteDuplicate, purgeJunkWebsiteDeals, purgeStaleWebsiteDeals, WEBSITE_ORIGIN, websiteIdentity } from "./website-deals";
 import { summarize } from "./parse";
 import { robotsAllows } from "./robots";
 import { fetchLinkedText, locationFromDocs } from "./extractors/location-deep";
-import { isBotWall, isNonDealListing, parseDetailPage, extractListingLinks, extractListings, listingFromDetailPage, loadPage, SCRAPERS, unblockerConfigured, ScrapeContext, type ScrapedListing, type ScraperConfig } from "./scrapers";
+import { isBotWall, isMarketingTagline, isNonDealListing, parseDetailPage, extractListingLinks, extractListings, listingFromDetailPage, loadPage, SCRAPERS, unblockerConfigured, ScrapeContext, type ScrapedListing, type ScraperConfig } from "./scrapers";
 import { isBareHomepage, isValidDealDetailUrl } from "./deal-url";
 import { domainOf, platformName } from "./sources";
 import { ensureConfig, loadMandate } from "./mandate";
@@ -88,7 +90,7 @@ type KnownFirms = { name: string; domain: string | null }[];
 
 /** Listings that are Out of Box on size or sector no matter where they are — skip the slow enrichment. */
 function clearlyOutOfMandate(l: ScrapedListing) {
-  const s = scoreDeal(l);
+  const s = assessDeal({ ...l, origin: WEBSITE_ORIGIN });
   return s.fitBadge === "Out of Box" && (s.sizeFit === "fail" || s.sectorFit === "fail");
 }
 
@@ -211,12 +213,18 @@ async function runSource(
   }
   try {
     // Global Buyer-Mandate / Non-Deal rejection filter: buy-side searches, date labels and phone numbers are never saved
-    const listings = (await collectListings(ctx, cfg, urls, knownFirms, r, hardDeadline - 15_000)).filter((l) => !isNonDealListing(l) && isValidDealDetailUrl(l.listingUrl, src.url));
+    const cards = (await collectListings(ctx, cfg, urls, knownFirms, r, hardDeadline - 15_000)).filter((l) => isValidDealDetailUrl(l.listingUrl, src.url));
+    const listings = cards.filter((l) => !isNonDealListing(l));
     r.listingsFound = listings.length;
+    // a slogan for a headline isn't proof there is no deal behind it: these are kept only if their description confirms a sector
+    const slogans = cards.filter((l) => isMarketingTagline(l.title) && !isNonDealListing({ ...l, title: null }));
+    const known = new Map<string, ScrapedListing>(); // already saved, by deal id
     // every valid card is saved; the first 15 per run also get Stage-2 detail data (0 = this source never fetches detail pages)
     const detailCap = cfg.maxDetails === 0 ? 0 : DETAIL_ENRICH_PER_RUN;
     let detailBudget = detailCap;
-    for (const l of listings) {
+    for (const l of [...listings, ...slogans]) {
+      const slogan = isMarketingTagline(l.title);
+      if (slogan && (detailBudget <= 0 || l.syntheticUrl)) continue;
       if (Date.now() > hardDeadline) {
         // Out of time on this serverless invocation: re-queue; saved listings are skipped as duplicates next step.
         return { ...r, ok: true, incomplete: true };
@@ -224,8 +232,10 @@ async function runSource(
       // Website Deals dedupe only against other Website Deals (never Email Dealflow): broker listing id, canonical URL, fingerprint.
       const identity = websiteIdentity(l);
       const firmGuess = cfg.marketplace ? l.brokerFirm : cfg.firm;
-      if (await findWebsiteDuplicate(src.id, identity, { ...l, brokerFirm: firmGuess })) {
-        r.duplicates++;
+      const dupe = await findWebsiteDuplicate(src.id, identity, { ...l, brokerFirm: firmGuess });
+      if (dupe) {
+        if (dupe.kind === "existing" && !l.syntheticUrl) known.set(dupe.id, l);
+        if (!slogan) r.duplicates++;
         continue;
       }
       let merged: ScrapedListing = l;
@@ -234,6 +244,11 @@ async function runSource(
         if (await robotsAllows(l.listingUrl)) {
           detailBudget--;
           const enriched = await enrichFromDetail(ctx, cfg, l, src.url ?? urls[0], knownFirms, hardDeadline);
+          if (enriched && isMarketingTagline(enriched.title)) {
+            const fit = assessDeal({ ...enriched, origin: WEBSITE_ORIGIN });
+            if (!fit.confirmed || fit.fitBadge === "Out of Box") continue;
+            enriched.title = `${fit.subVertical ?? fit.sector} business${enriched.state ? ` — ${enriched.state}` : ""}`;
+          }
           if (!enriched || isNonDealListing(enriched)) continue; // redirects to the bare homepage, or not a deal
           merged = enriched;
           if (await findWebsiteDuplicate(src.id, identity, { ...merged, brokerFirm: cfg.marketplace ? merged.brokerFirm : cfg.firm })) {
@@ -242,6 +257,7 @@ async function runSource(
           }
         }
       }
+      if (isMarketingTagline(merged.title)) continue; // slogan whose page couldn't be read
       const skipEnrich = clearlyOutOfMandate(merged);
       // Undisclosed after the card + detail page: try linked PDFs / the listing page itself before giving up
       if (!merged.state && !merged.locationText && !skipEnrich) {
@@ -262,6 +278,7 @@ async function runSource(
         sector: merged.sector,
         subVertical: merged.subVertical,
         sectorWeight: merged.sectorWeight,
+        finFlags: merged.finFlags,
         rawText: merged.rawText,
         sourceId: src.id,
         sourcePlatform: platformName(src.name),
@@ -305,11 +322,41 @@ async function runSource(
       if (r.newTitles!.length < LIMITS.newTitlesPerSource) r.newTitles!.push(merged.title.slice(0, 160));
     }
     r.ok = true;
+    if (detailCap) await readMissingDescriptions(ctx, cfg, known, src.url ?? urls[0], knownFirms, hardDeadline).catch(() => undefined); // optional: never fails the scan
     if (!listings.length && !r.error) r.error = "Page loaded but no listing cards with financials were found (layout may have changed or listings are gated).";
   } catch (e) {
     r.error = (e as Error).message.slice(0, 400);
   }
   return r;
+}
+
+const DESCRIPTIONS_PER_RUN = 3;
+/**
+ * Listings saved from their card alone (over the per-run detail cap, or the page was unreachable) wait in "Needs Review".
+ * Each scan reads a few of their pages and checks the fit again, so every live listing ends up judged on its description.
+ */
+async function readMissingDescriptions(ctx: ScrapeContext, cfg: ScraperConfig, known: Map<string, ScrapedListing>, sourceUrl: string, knownFirms: KnownFirms, hardDeadline: number): Promise<void> {
+  if (!known.size || Date.now() > hardDeadline - DETAIL_TIMEOUT_MS) return;
+  const waiting = await prisma.deal.findMany({ where: { id: { in: [...known.keys()] }, origin: WEBSITE_ORIGIN, status: "New", fitBadge: "Needs Review" } });
+  // random order, so pages that always fail can't hold up the rest
+  const batch = waiting.filter((d) => !hasReadDescription(d.rawText)).sort(() => Math.random() - 0.5).slice(0, DESCRIPTIONS_PER_RUN);
+  await Promise.all(
+    batch.map(async (d) => {
+      const l = known.get(d.id)!;
+      if (!(await robotsAllows(l.listingUrl))) return;
+      const page = await enrichFromDetail(ctx, cfg, l, sourceUrl, knownFirms, hardDeadline);
+      if (!page || !hasReadDescription(page.rawText)) return;
+      // the page only fills blanks: figures and location already saved stay as they are
+      const { fin, flags } = checkFinancials({ revenue: d.revenue ?? page.revenue, ebitda: d.ebitda ?? page.ebitda, cashFlow: d.cashFlow ?? page.cashFlow, askingPrice: d.askingPrice ?? page.askingPrice });
+      const place = d.state || d.locationText ? {} : { city: page.city, state: page.state, zip: page.zip, locationText: page.locationText };
+      const next = { ...d, ...fin, ...place, summary: d.summary ?? page.summary?.slice(0, LIMITS.summary) ?? null, rawText: page.rawText.slice(0, LIMITS.rawText) };
+      const fit = assessDeal({ ...next, finFlags: mergeFlags(fin, flags, page.finFlags, savedFlags(d.fitReasons, fin)) });
+      await prisma.deal.update({
+        where: { id: d.id },
+        data: { ...fin, ...place, summary: next.summary, rawText: next.rawText, sector: fit.sector, subVertical: fit.subVertical, ...fitFields(fit), dedupeKey: dedupeKey(next) },
+      });
+    }),
+  );
 }
 
 function mergeResult(prev: SourceRunResult | undefined, next: SourceRunResult): SourceRunResult {
@@ -427,18 +474,17 @@ async function enrichFromDetail(ctx: ScrapeContext, cfg: ScraperConfig, l: Scrap
     const detail = parseDetailPage(page.html, finalUrl, sourceUrl, knownFirms);
     if (!detail.url) return l; // landed on a directory / soft-block page: trust the card, not this page
     const { text, parsed: d } = detail;
-    const title = detail.title ?? l.title;
+    const title = detail.title && !isMarketingTagline(detail.title) ? detail.title : l.title; // some sites put their slogan in the h1
     const pick = <T,>(a: T | null, b: T | null) => (a ?? b) as T | null;
     // location fields travel together so a card city is never paired with a detail-page state
     const place = d.state || d.locationText ? d : l;
+    const fin = { revenue: pick(d.revenue, l.revenue), ebitda: pick(d.ebitda, l.ebitda), cashFlow: pick(d.cashFlow, l.cashFlow), askingPrice: pick(d.askingPrice, l.askingPrice) };
     return {
       ...l,
       title,
       listingUrl: detail.url,
-      revenue: pick(d.revenue, l.revenue),
-      ebitda: pick(d.ebitda, l.ebitda),
-      cashFlow: pick(d.cashFlow, l.cashFlow),
-      askingPrice: pick(d.askingPrice, l.askingPrice),
+      ...fin,
+      finFlags: mergeFlags(fin, d.finFlags, l.finFlags),
       address: place.address,
       city: place.city,
       state: place.state,
@@ -456,7 +502,7 @@ async function enrichFromDetail(ctx: ScrapeContext, cfg: ScraperConfig, l: Scrap
         return { sector: c.sector, subVertical: c.subVertical, sectorWeight: c.weight };
       })(),
       summary: detail.description?.slice(0, 600) || summarize(text.slice(0, 3000), title) || l.summary,
-      rawText: `${l.rawText}\n---\n${text}`.slice(0, 8000),
+      rawText: joinRawText(l.rawText.split("\n---\n")[0], detail.description, text),
     };
   } catch {
     return l; // unreachable right now: keep the card data and its deep link

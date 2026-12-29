@@ -185,7 +185,7 @@ export function EmailDealflow({ initial, taxonomy }: { initial: EmailDealflowDat
   const sortBy = (key: SortKey, defDir: 1 | -1 = -1) => setSort((s) => (s.key === key ? { key, dir: (s.dir * -1) as 1 | -1 } : { key, dir: defDir }));
   const currentView: SavedView = { fit: fit === "low" ? "out" : fit, ebitdaMin: ebMin, ebitdaMax: ebMax, states: geoStates, exclude, sectors: [], from, to };
   const applyView = (v: SavedView) => {
-    setFit(v.fit === "out" ? "low" : v.fit); setEbMin(v.ebitdaMin); setEbMax(v.ebitdaMax); setGeoStates(v.states); setExclude(v.exclude); setFrom(v.from); setTo(v.to);
+    setFit(v.fit === "out" ? "low" : v.fit === "review" ? "priority" : v.fit); setEbMin(v.ebitdaMin); setEbMax(v.ebitdaMax); setGeoStates(v.states); setExclude(v.exclude); setFrom(v.from); setTo(v.to);
     setView("all"); setEtype("all"); setFiltersOpen(true); setFiltersSettled(true);
   };
   // Re-key the list on view / filter changes (not search keystrokes) so the quick card stagger replays

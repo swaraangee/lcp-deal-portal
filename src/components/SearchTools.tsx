@@ -9,7 +9,7 @@ import { MultiSelect, toast, type Option } from "./ui";
 
 /** Filters a saved search can restore. Both Deal Pipeline and Email Dealflow understand this shape. */
 export interface SavedView {
-  fit: "all" | "priority" | "strong" | "partial" | "out";
+  fit: "all" | "priority" | "strong" | "partial" | "review" | "out";
   ebitdaMin: number | null;
   ebitdaMax: number | null;
   states: string[];

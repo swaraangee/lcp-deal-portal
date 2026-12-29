@@ -6,6 +6,7 @@
 import * as cheerio from "cheerio/slim";
 import type { AnyNode, Element } from "domhandler";
 import type { Browser } from "playwright";
+import { joinRawText } from "./fit-check";
 import { deglue, parseListingText, type KnownFirm, type ParsedListing } from "./parse";
 import { isValidDealDetailUrl, resolveDealUrl } from "./deal-url";
 import { STATE_CODES, STATE_NAME_LIST } from "./criteria";
@@ -611,7 +612,7 @@ export function listingFromDetailPage(html: string, url: string, knownFirms: Kno
   const title = cleanTitle(($("h1").first().text() || $("title").text().split(/[|–]/)[0] || "Untitled listing").replace(/\s+/g, " ").trim());
   const p = parseListingText(text, { knownFirms, title });
   if (p.revenue == null && p.ebitda == null && p.cashFlow == null && p.askingPrice == null && !p.sector) return null;
-  return { ...p, title, listingUrl: url, rawText: text.slice(0, 4000), syntheticUrl: false };
+  return { ...p, title, listingUrl: url, rawText: joinRawText(text.slice(0, 1000), extractDescription(html), text), syntheticUrl: false };
 }
 
 export function extractDetail(html: string, knownFirms: KnownFirm[]): { text: string; parsed: ParsedListing } {
@@ -624,6 +625,51 @@ export function extractDetail(html: string, knownFirms: KnownFirm[]): { text: st
   const full = el ? blockText($, el) : "";
   const text = full.split(/\n(?:related|similar|other|more) (?:listings|businesses|opportunities|deals)\b/i)[0].slice(0, 20_000);
   return { text, parsed: parseListingText(text, { knownFirms }) };
+}
+
+const DESCRIPTION_HEADING = /^(?:(?:business|company|listing|full|property|detailed|general|executive) )?(?:description|overview|summary)\s*:?$|^about (?:the|this) (?:business|company|opportunity)\s*:?$/i;
+const DESCRIPTION_END = /^(?:disclaimer|contact (?:us|the|broker|agent|seller|information)|request (?:more )?info|(?:sign|register|log)[- ]?(?:in|up)|related|similar|share this|about the (?:broker|agent)|listed by|the information (?:in|on|contained))/i;
+const MIN_DESCRIPTION = 120;
+
+/**
+ * The listing's own write-up, in full: a description block, the text under a "Business Description" heading or the
+ * page's structured data, else the page's paragraphs. Null when the page has none.
+ */
+export function extractDescription(html: string): string | null {
+  const $ = cheerio.load(html);
+  const structured = listingJsonLd($).description?.replace(/<[^>]+>/g, " ").replace(/[ \t]+/g, " ").trim();
+  const meta = ($('meta[property="og:description"]').attr("content") ?? $('meta[name="description"]').attr("content"))?.trim();
+  $("script,style,noscript,svg,select,option,nav,footer,header,aside,form,button,[role=navigation]").remove();
+  $("div,section,ul").filter("[class*=related],[class*=similar],[id*=related],[id*=similar],[class*=disclaimer]").remove();
+  const tidy = (t: string) => {
+    const lines = t.split("\n").map((l) => l.trim()).filter(Boolean);
+    const end = lines.findIndex((l, i) => i > 0 && DESCRIPTION_END.test(l));
+    return (end > 0 ? lines.slice(0, end) : lines).join("\n");
+  };
+  const found: string[] = structured ? [structured] : [];
+  $("[itemprop=description],[class*=description],[id*=description],[class*=overview],[id*=overview]").each((_, el) => void found.push(tidy(blockText($, el))));
+  $("h1,h2,h3,h4,h5,h6,strong,b,dt,th,label,span,div,p").each((_, el) => {
+    if (!DESCRIPTION_HEADING.test($(el).text().replace(/\s+/g, " ").trim())) return;
+    // the text follows the heading, or follows the element that wraps the heading alone
+    let head = $(el);
+    for (let up = 0; up < 3; up++) {
+      const parts: string[] = [];
+      for (let next = head.next(); next.length && !next.is("h1,h2,h3,h4,h5,h6"); next = next.next()) parts.push(blockText($, next.get(0)!));
+      const text = tidy(parts.join("\n"));
+      if (text.length >= MIN_DESCRIPTION) return void found.push(text);
+      const parent = head.parent();
+      if (!parent.length || parent.is("body,main,article")) return;
+      head = parent;
+    }
+  });
+  // a class like "description" can also wrap the whole page: skip anything too long to be one listing's text
+  const best = found.filter((t) => t.length >= MIN_DESCRIPTION && t.length <= 15_000).sort((a, b) => b.length - a.length)[0];
+  if (best) return best;
+  const root = $("main,article,.entry-content,#content,.content").first();
+  const el = (root.length ? root : $("body")).get(0);
+  const prose = el ? tidy(blockText($, el)).split("\n").filter((l) => l.length >= 60 && /[a-z]{3,} [a-z]{2,} /i.test(l)).join("\n") : "";
+  if (prose.length >= MIN_DESCRIPTION) return prose;
+  return meta && meta.length >= MIN_DESCRIPTION ? meta : null;
 }
 
 /** schema.org node types that describe the listing itself (Organization / LocalBusiness are usually the broker). */
@@ -695,7 +741,7 @@ export function parseDetailPage(html: string, finalUrl: string, sourceUrl: strin
   if (state && STATE_CODES.has(state)) {
     Object.assign(parsed, { state, city: ld.city ?? null, zip: ld.zip ?? null, address: ld.address ?? null, locationText: [ld.city, state].filter(Boolean).join(", ") });
   }
-  const description = (ld.description ?? meta('meta[property="og:description"]') ?? meta('meta[name="description"]'))?.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() || null;
+  const description = extractDescription(html);
   return { url, text, title, description, parsed };
 }
 
