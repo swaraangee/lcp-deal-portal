@@ -72,6 +72,9 @@ type Tag = "Published" | "Proxy" | "Estimate" | "Forecast" | "Not published";
 const line = (src: Src | null | undefined, basis?: Tag, more?: string) =>
   [src && (SHORT[src.name] ?? src.name), src?.period, more, basis].filter(Boolean).join(" · ");
 
+/** Why the Census "median paid" sits below asking rents: shown under the Rents heading and in Sources & Methodology. */
+const PAID_RENT_NOTE = "Census median paid rent includes older leases and mixed or rent-stabilized buildings, which can pull the median below true free-market asking comps.";
+
 /** Shown only when a figure had to roll up to the county or borough. */
 function ProxyPill({ text }: { text?: string | null }) {
   return text ? <span className="inline-block rounded-full border border-[#f0d9b5] bg-[#fdf6ea] px-2 py-0.5 text-[10.5px] font-medium leading-[1.35] text-warn print:px-1.5 print:text-[8px]">{text}</span> : null;
@@ -487,7 +490,7 @@ function Rents({ r }: { r: SubmarketReport }) {
   const t = r.rentTrend;
   const noTrend = "Zillow has less than five years of rent history here. Try the surrounding city or county.";
   return (
-    <Section id="rents" title="Rents & Unit Mix" pageBreak={!!r.building && r.building.error == null} scope={r.scopes.rent.text} proxy={r.scopes.rent.proxy} note={line(rent, "Estimate")}>
+    <Section id="rents" title="Rents & Unit Mix" pageBreak={!!r.building && r.building.error == null} scope={r.scopes.rent.text} proxy={r.scopes.rent.proxy} note={<>{line(rent, "Estimate")}<span className="block">{PAID_RENT_NOTE}</span></>}>
       <div className={PAIR}>
         <ChartCard title="Rent gap: asking vs. paid" proxy={r.scopes.rent.proxy} note={`${SHORT[rent.name]} · ${hud.period} HUD FMR · Census ACS ${paid.period}`}>
           <GroupBars
@@ -555,6 +558,7 @@ function Sales({ r }: { r: SubmarketReport }) {
         {x.count ? `${n0(x.count)} ${x.count === 1 ? "sale" : "sales"} ${x.covers.startsWith("Within") ? x.covers.replace("Within", "within") : `in ${x.covers}`} · ${from} · ${x.period} · ${x.basis}` : `${from} · Not published`}
         {x.widened && !x.proxy && <span className="text-warn"> · Wider area shown: too few sales closer in</span>}
         {x.dated && <span className="text-warn"> · Older period: newest the state has published</span>}
+        <span className="block">Comps currently include multifamily sales of every type within the selected radius or area. Filtering by like-kind building class and vintage is planned next.</span>
       </>
     }>
       <div className="keep grid gap-4 sm:grid-cols-3 print:grid-cols-3 print:gap-2">
@@ -710,7 +714,7 @@ function Methodology({ r }: { r: SubmarketReport }) {
       "Rent-stabilized counts are read off city tax bills and reflect what owners registered with the state. Blank years mean no count was found, not zero. Confirm with the DHCR rent history before underwriting.",
       "A recorded mortgage may have been paid off, assigned or refinanced since. Deeds under $10,000 are left out as non-market transfers. The tax roll and HPD registration can lag a recent sale. DOB figures cover the building at this address; the rest cover its whole tax lot.",
     ]] as [string, string[]]] : []),
-    ["Rents, forecast and demographics", [...r.notes, ...(t ? [`Forecast / Simple Trend: growth moves in equal yearly steps from the latest 12 months (${pct(t.latestGrowth)}) to the average since ${t.months[0].month.slice(0, 4)} (${pct(t.averageGrowth)} a year). It does not account for new supply, interest rates or rent regulation.`] : [])]],
+    ["Rents, forecast and demographics", [PAID_RENT_NOTE, ...r.notes, ...(t ? [`Forecast / Simple Trend: growth moves in equal yearly steps from the latest 12 months (${pct(t.latestGrowth)}) to the average since ${t.months[0].month.slice(0, 4)} (${pct(t.averageGrowth)} a year). It does not account for new supply, interest rates or rent regulation.`] : [])]],
     ["Sales and cap rates", [...r.sales.notes, `The VP hurdle of ${YIELD_HURDLE_CAP.toFixed(2)}% is the going-in cap rate that clears the standard base debt test in the VP playbook.`]],
     ["Crime", r.crime.notes],
     ["Supply and jobs", [...r.supplyTrend.notes, "Unemployment is the monthly county rate, not seasonally adjusted. Months BLS did not publish are skipped."]],
