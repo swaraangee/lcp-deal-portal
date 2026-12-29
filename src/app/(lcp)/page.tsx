@@ -1,5 +1,3 @@
-import { after } from "next/server";
-import { runCleanupOnce } from "@/lib/rescore";
 import { prisma } from "@/lib/db";
 import { listActiveDeals, toDTO } from "@/lib/deals";
 import { Pipeline } from "@/components/pipeline/Pipeline";
@@ -11,7 +9,6 @@ export const dynamic = "force-dynamic";
 
 export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
-  after(() => runCleanupOnce()); // one-time junk purge + re-score after this version deploys (no-op afterwards)
   const [taxonomy, deals, sources, meta, contacts, user, lastAuto] = await Promise.all([
     loadMandate(),
     // legacy "Moved to CIM Tracker" ticks predate auto-discard — keep them out of the pipeline

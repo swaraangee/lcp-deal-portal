@@ -12,7 +12,8 @@ import { FRESH_BADGE_EVENT } from "@/components/Sidebar";
 /** Strong → Partial → Needs Financial Review (Partial, financials undisclosed) → Out of Box. */
 const fitLabel = (d: DealDTO) => (d.fitBadge === "Partial Fit" && (d.sizeFit === "unknown" || d.sizeFit == null) ? "Needs Financial Review" : d.fitBadge);
 const FIT_RANK: Record<string, number> = { "Strong Fit": 0, "Partial Fit": 1, "Needs Financial Review": 2, "Needs Review": 3, "Out of Box": 4 };
-type FitView = "all" | "priority" | "strong";
+type FitView = "all" | "priority" | "strong" | "review";
+const isGood = (d: DealDTO) => d.fitBadge === "Strong Fit" || d.fitBadge === "Partial Fit";
 const PASS_NOTE = "Passed — Fresh Dealflow triage";
 const H48 = 48 * 3_600_000;
 
@@ -67,21 +68,22 @@ export function FreshDealflow({ initial, sources, emailWaiting, lastAutoRun }: {
     return deals.filter((d) => new Date(d.dateAdded).getTime() >= lo);
   }, [deals, win, lastAutoRun]);
   const boxes = useMemo(() => {
-    const m = new Map<string, { key: string; name: string; url: string | null; total: number; strong: number; good: number }>();
+    const m = new Map<string, { key: string; name: string; url: string | null; total: number; strong: number; good: number; review: number }>();
     for (const d of inWindow) {
       const s = sourceOf(d, sources);
-      const b = m.get(s.key) ?? { ...s, total: 0, strong: 0, good: 0 };
+      const b = m.get(s.key) ?? { ...s, total: 0, strong: 0, good: 0, review: 0 };
       b.total++;
       if (d.fitBadge === "Strong Fit") b.strong++;
-      if (d.fitBadge !== "Out of Box") b.good++;
+      if (isGood(d)) b.good++;
+      if (d.fitBadge === "Needs Review") b.review++;
       m.set(s.key, b);
     }
     return [...m.values()].sort((a, b) => b.strong - a.strong || b.total - a.total || a.name.localeCompare(b.name));
   }, [inWindow, sources]);
   const activeSource = source && boxes.some((b) => b.key === source) ? source : null;
   const bySource = useMemo(() => (activeSource ? inWindow.filter((d) => sourceOf(d, sources).key === activeSource) : inWindow), [inWindow, activeSource, sources]);
-  const fitCounts = { all: bySource.length, priority: bySource.filter((d) => d.fitBadge !== "Out of Box").length, strong: bySource.filter((d) => d.fitBadge === "Strong Fit").length };
-  const visible = useMemo(() => bySource.filter((d) => (fit === "strong" ? d.fitBadge === "Strong Fit" : fit === "priority" ? d.fitBadge !== "Out of Box" : true)), [bySource, fit]);
+  const fitCounts = { all: bySource.length, priority: bySource.filter(isGood).length, strong: bySource.filter((d) => d.fitBadge === "Strong Fit").length, review: bySource.filter((d) => d.fitBadge === "Needs Review").length };
+  const visible = useMemo(() => bySource.filter((d) => (fit === "strong" ? d.fitBadge === "Strong Fit" : fit === "review" ? d.fitBadge === "Needs Review" : fit === "priority" ? isGood(d) : true)), [bySource, fit]);
   const groups = useMemo(() => batches(visible, lastAutoRun), [visible, lastAutoRun]);
 
   const triage = async (d: DealDTO, pass: boolean) => {
@@ -185,6 +187,7 @@ export function FreshDealflow({ initial, sources, emailWaiting, lastAutoRun }: {
                       <span className="font-semibold text-ink">{b.total} new</span>
                       {b.strong > 0 && <Chip tone="pos">{b.strong} Strong</Chip>}
                       {b.good - b.strong > 0 && <Chip tone="gold">{b.good - b.strong} Partial</Chip>}
+                      {b.review > 0 && <Chip title="The description is missing or doesn't confirm a mandate sector">{b.review} Needs Review</Chip>}
                     </div>
                   </div>
                 );
@@ -200,6 +203,7 @@ export function FreshDealflow({ initial, sources, emailWaiting, lastAutoRun }: {
               ["all", <>All Fits <span className="num text-faint">({fitCounts.all})</span></>],
               ["priority", <>Strong + Partial <span className="num text-faint">({fitCounts.priority})</span></>],
               ["strong", <>Strong Only <span className="num text-faint">({fitCounts.strong})</span></>],
+              ["review", <>Needs Review <span className="num text-faint">({fitCounts.review})</span></>],
             ]}
           />
         )}
@@ -223,7 +227,7 @@ export function FreshDealflow({ initial, sources, emailWaiting, lastAutoRun }: {
                 <article key={d.id} className="flex flex-col gap-2 px-4 py-3 md:flex-row md:items-center md:gap-4">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <Chip tone={d.fitBadge === "Strong Fit" ? "pos" : fitLabel(d) === "Partial Fit" ? "gold" : "faint"}>{fitLabel(d)}</Chip>
+                      <Chip tone={d.fitBadge === "Strong Fit" ? "pos" : fitLabel(d) === "Partial Fit" ? "gold" : d.fitBadge === "Needs Review" ? "default" : "faint"}>{fitLabel(d)}</Chip>
                       <Link href={`/?deal=${d.id}`} className="truncate text-[13.5px] font-medium text-ink hover:text-accent-deep">{d.title}</Link>
                     </div>
                     <div className="num mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11.5px] text-muted">
