@@ -19,6 +19,7 @@ import { loadMandate } from "./mandate";
 import { computeDrive } from "./geo";
 import { domainOf, platformName } from "./sources";
 import { INTERNAL_DOMAINS, analyzeEmail, bestBodyText, cleanBody } from "./email-analyze";
+import { ADDRESS_HISTORY_KEY, cleanEmail, trimHistory, type AddressHistory, type IgnoredAddress } from "./email-clean";
 import { candidateLinks, fetchLinkedText, locationFromDocs, pdfText } from "./extractors/location-deep";
 import { CORE_STATES } from "./criteria";
 import { cappedJson, clampText, LIMITS, sanitizeDeep, sanitizeText } from "./limits";
@@ -68,6 +69,8 @@ export interface ScanStatus {
   skipped?: number;
   duplicates?: number;
   hasMore?: boolean;
+  /** Broker office addresses kept out of the deal fields this run: how many, and the latest few to spot-check */
+  ignoredAddresses?: { count: number; samples: IgnoredAddress[] };
   error?: string;
 }
 
@@ -173,6 +176,8 @@ export async function scanInbox(trigger: "manual" | "cron"): Promise<ScanStatus>
   let cursor: Cursor | null = null;
   try {
     await loadMandate();
+    const history = (await readMeta<AddressHistory>(ADDRESS_HISTORY_KEY)) ?? {};
+    const ignored: IgnoredAddress[] = [];
     const sources = await prisma.source.findMany({ select: { name: true, url: true } });
     const knownFirms = sources.map((s) => ({ name: platformName(s.name), domain: domainOf(s.url) }));
 
@@ -220,7 +225,7 @@ export async function scanInbox(trigger: "manual" | "cron"): Promise<ScanStatus>
           if (Date.now() > deadline) break;
           const m = byUid.get(item.uid);
           if (m) {
-            const r = await processMessage(client, m, idOf(m), mailboxKey, knownFirms, deadline).catch((err) => {
+            const r = await processMessage(client, m, idOf(m), mailboxKey, knownFirms, deadline, history).catch((err) => {
               console.warn(`email-scan: skipped UID ${item.uid}: ${String((err as Error).message ?? err).slice(0, 200)}`);
               return null;
             });
@@ -228,6 +233,7 @@ export async function scanInbox(trigger: "manual" | "cron"): Promise<ScanStatus>
               status.newMessages++;
               if (r.isDeal) status.newDeals++;
               if (r.relevant) status.relevant++;
+              ignored.push(...r.ignored);
             }
           }
           // advance the cursor past this UID (also for expunged / already-imported messages)
@@ -236,7 +242,8 @@ export async function scanInbox(trigger: "manual" | "cron"): Promise<ScanStatus>
           status.processed++;
           qi++;
         }
-        await writeMeta(CURSOR_KEY, c); // persist progress after every batch
+        await Promise.all([writeMeta(CURSOR_KEY, c), writeMeta(ADDRESS_HISTORY_KEY, trimHistory(history))]); // persist progress after every batch
+        status.ignoredAddresses = { count: ignored.length, samples: ignored.slice(-25).reverse() };
       }
 
       const freshLeft = all.filter((u) => u > c.high).length;
@@ -270,7 +277,8 @@ async function processMessage(
   mailboxKey: string,
   knownFirms: { name: string; domain: string | null }[],
   deadline: number,
-): Promise<{ isDeal: boolean; relevant: boolean } | null> {
+  history: AddressHistory,
+): Promise<{ isDeal: boolean; relevant: boolean; ignored: IgnoredAddress[] } | null> {
   const env = m.envelope;
   const from = env?.from?.[0];
   let subject = env?.subject ?? "";
@@ -305,7 +313,8 @@ async function processMessage(
   text = ctl(text);
 
   senderEmail = senderEmail ? sanitizeText(senderEmail) : null;
-  const input = { subject, senderName, senderEmail, text, attachments: attachments.map(sanitizeText) };
+  const clean = cleanEmail({ subject, senderName, senderEmail, text }, history);
+  const input = { subject, senderName, senderEmail, text, clean, attachments: attachments.map(sanitizeText) };
   let a = analyzeEmail(input, { knownFirms });
   // Undisclosed location on a deal: look inside the first attached PDF (≤3 pages) and the linked listing page (5 s, no login walls)
   let docLoc: ReturnType<typeof locationFromDocs> = null;
@@ -321,7 +330,7 @@ async function processMessage(
         }
       }
       docLoc = locationFromDocs(texts);
-      for (const url of docLoc ? [] : candidateLinks(`${a.parsed.listingUrl ?? ""}\n${text}`)) {
+      for (const url of docLoc ? [] : candidateLinks(`${a.parsed.listingUrl ?? ""}\n${clean.text}`)) {
         docLoc = locationFromDocs([await fetchLinkedText(url)]);
         if (docLoc) break;
       }
@@ -329,7 +338,7 @@ async function processMessage(
       /* best effort — Undisclosed stays the last resort */
     }
     if (docLoc) {
-      input.text = `${text}\nLocation: ${docLoc.locationText.replace(/\s*\(from doc\)$/, "")}`;
+      input.clean = { ...clean, text: `${clean.text}\nLocation: ${docLoc.locationText.replace(/\s*\(from doc\)$/, "")}` };
       a = analyzeEmail(input, { knownFirms });
       a.parsed.locationText = docLoc.locationText;
       a.geography = docLoc.locationText;
@@ -368,8 +377,8 @@ async function processMessage(
         senderEmail,
         receivedAt: received,
         snippet: clampText(text.replace(/\s+/g, " "), LIMITS.snippet),
-        // plain text only (HTML is converted, attachments are never stored) — non-deal mail and re-sent copies keep headers + snippet only
-        bodyText: keepDetail ? clampText(text, LIMITS.bodyText) : null,
+        // the message as received, as plain text: never the stripped version, and for every email, so it can be processed again if the rules change
+        bodyText: clampText(text, LIMITS.bodyText),
         attachments: attachments.length ? JSON.stringify(attachments.slice(0, 20)) : null,
         isDeal: a.isDeal,
         flagReason: flag.slice(0, 500),
@@ -410,5 +419,5 @@ async function processMessage(
     await prisma.emailDeal.update({ where: { id: original.id }, data: { repeatCount: { increment: 1 }, lastRepeatAt: latest } });
   }
   if (!created) return null;
-  return { isDeal: a.isDeal && !original, relevant: a.isDeal && a.fitScore !== "Low Fit" && !inCimTracker && !original };
+  return { isDeal: a.isDeal && !original, relevant: a.isDeal && a.fitScore !== "Low Fit" && !inCimTracker && !original, ignored: clean.ignored };
 }

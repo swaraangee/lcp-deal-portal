@@ -2,10 +2,11 @@
  * Email → deal signals. Pure (no I/O): decides whether a message is a deal teaser, extracts the listing
  * fields with the same parser as Quick Import, and scores it against the active mandate.
  */
+import { cleanEmail, htmlToText } from "./email-clean";
 import { LOCATION_TAG, tagLocation } from "./extractors/location";
 import { detectMarketplace, hasFinancialAlertTerms } from "./marketplaces";
 import { classifySector, scoreDeal, type ScoreResult } from "./criteria";
-import { extractFinancials, extractLocation, parseListingText, type KnownFirm, type ParsedListing } from "./parse";
+import { extractContacts, extractFinancials, extractLocation, parseListingText, type KnownFirm, type ParsedListing } from "./parse";
 
 export type EmailFit = "Strong Fit" | "Partial Fit" | "Low Fit";
 
@@ -15,6 +16,8 @@ export interface EmailInput {
   senderEmail: string | null;
   text: string;
   attachments: string[];
+  /** `text` without signatures, threads and footers (email-clean.ts); worked out here when the caller hasn't */
+  clean?: { text: string; signature: string };
 }
 
 export interface EmailAnalysis {
@@ -60,23 +63,6 @@ const NOISE: [RegExp, string][] = [
 const HARD_SKIP = /^(automatic reply|auto(matic)?[- ]?reply|out of (the )?office|undeliverable|delivery status notification|mail delivery (failed|subsystem)|returned mail|accepted:|declined:|tentative:)/i;
 
 const TEASER_FILE = /teaser|cim|memorandum|blind[- ]?profile|executive[- ]?summary|offering|listing|one[- ]?pager|deal[- ]?sheet/i;
-
-/** Plain text from HTML when a message has no text/plain part. */
-export function htmlToText(html: string): string {
-  return html
-    .replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, " ")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|tr|li|h[1-6]|table|section)>/gi, "\n")
-    .replace(/<li[^>]*>/gi, "• ")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
-}
 
 /** Readable body: no tracking-pixel noise, long link soup or runs of blank lines. */
 export function cleanBody(text: string, max = 20_000): string {
@@ -256,8 +242,11 @@ const toFit = (s: ScoreResult): EmailFit => (s.fitBadge === "Out of Box" ? "Low 
 
 export function analyzeEmail(e: EmailInput, opts: { knownFirms?: KnownFirm[]; drive?: { driveMinutes: number | null; driveMiles: number | null } } = {}): EmailAnalysis {
   const subject = e.subject.trim();
-  const body = e.text;
+  // every listing field comes from the cleaned text; the signature only fills in the broker's own contact details
+  const { text: body, signature } = e.clean ?? cleanEmail(e);
   const parsed = parseListingText(`Subject: ${subject}\n\n${body}`, { knownFirms: opts.knownFirms });
+  const broker = extractContacts(signature, opts.knownFirms);
+  for (const k of ["contactName", "email", "workPhone", "directPhone"] as const) parsed[k] ??= broker[k];
   const internal = isInternalEmail(e);
 
   // ── deal-signal detector ──
@@ -265,7 +254,7 @@ export function analyzeEmail(e: EmailInput, opts: { knownFirms?: KnownFirm[]; dr
   const terms = DEAL_TERMS.filter(([rx]) => rx.test(subject) || rx.test(body)).map(([, l]) => l);
   const noise = NOISE.filter(([rx]) => rx.test(subject) || rx.test(body.slice(0, 1500))).map(([, l]) => l);
   const teaserFiles = e.attachments.filter((a) => /\.(pdf|docx?|pptx?)$/i.test(a) && TEASER_FILE.test(a));
-  const unsubscribe = /\bunsubscribe\b|\bmanage (your )?(email )?preferences\b/i.test(body);
+  const unsubscribe = /\bunsubscribe\b|\bmanage (your )?(email )?preferences\b/i.test(e.text);
 
   // ── type: dealbook / newsletter / single deal ──
   const subjectCount = subjectListingCount(subject);
@@ -305,7 +294,7 @@ export function analyzeEmail(e: EmailInput, opts: { knownFirms?: KnownFirm[]; dr
   // ── broker / sender ──
   const senderDomain = domainOfEmail(e.senderEmail);
   const firmByDomain = senderDomain ? opts.knownFirms?.find((f) => f.domain && (senderDomain === f.domain || senderDomain.endsWith(`.${f.domain}`)))?.name : undefined;
-  const brokerFirm = parsed.brokerFirm ?? firmByDomain ?? feed?.name ?? null;
+  const brokerFirm = parsed.brokerFirm ?? firmByDomain ?? broker.brokerFirm ?? feed?.name ?? null;
 
   // ── fit: a dealbook scores as its best listing; anything else on the email's own figures ──
   const s: ScoreResult = scoreDeal({ ...parsed, driveMinutes: opts.drive?.driveMinutes ?? null, driveMiles: opts.drive?.driveMiles ?? null });

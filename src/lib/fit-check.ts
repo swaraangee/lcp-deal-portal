@@ -4,6 +4,7 @@
  * the excluded categories) are caught here too. Every result starts with a one-line `fitReason`. Pure.
  */
 import { classifySector, exclusionEvidence, scoreDeal, sectorEvidence, type FitBadge, type FitWeight, type Pillar, type ScoreInput, type ScoreResult, type SectorEvidence } from "./criteria";
+import { stripEmail } from "./email-clean";
 import { flagLine, type FinFlag } from "./financials";
 
 // ── Listing text ─────────────────────────────────────────────────────────────
@@ -24,6 +25,7 @@ export const hasReadDescription = (rawText?: string | null) => (rawText ?? "").i
 /** The text to judge a stored deal on. Emails, imports and samples are the full write-up; website cards are not. */
 export function listingText(d: { origin?: string | null; rawText?: string | null; summary?: string | null }): { card: string; description: string } {
   const raw = d.rawText ?? "";
+  if (d.origin === "email" && raw) return { card: "", description: stripEmail(raw).text };
   if (d.origin !== "scrape") return { card: "", description: raw || d.summary || "" };
   const [card, second, ...rest] = raw.split(PART);
   if (second?.startsWith(DESCRIPTION_MARK)) return { card, description: second.slice(DESCRIPTION_MARK.length) };

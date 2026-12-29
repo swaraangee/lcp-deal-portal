@@ -1,7 +1,7 @@
 /** Server-only: pull location text out of attached PDFs and linked listing pages when the body itself has none. */
 import { inflateSync } from "node:zlib";
 import { extractLocation } from "../parse";
-import { htmlToText } from "../email-analyze";
+import { htmlToText } from "../email-clean";
 import { tagLocation } from "./location";
 
 const FETCH_TIMEOUT_MS = 5_000;

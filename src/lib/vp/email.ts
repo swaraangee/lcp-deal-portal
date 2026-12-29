@@ -9,7 +9,8 @@ import { ImapFlow, type FetchMessageObject } from "imapflow";
 import { simpleParser } from "mailparser";
 import { prisma } from "@/lib/db";
 import { bestBodyText } from "@/lib/email-analyze";
-import { sanitizeText } from "@/lib/limits";
+import { ADDRESS_HISTORY_KEY, cleanEmail, trimHistory, type AddressHistory, type IgnoredAddress } from "@/lib/email-clean";
+import { LIMITS, sanitizeText } from "@/lib/limits";
 import { extractCreFacts } from "./extract";
 import { scoreVpDeal } from "./scoring";
 import { readVpMeta, writeVpMeta } from "./meta";
@@ -39,6 +40,8 @@ export interface VpInboxResult {
   imported: number;
   deals: number;
   accounts: string[];
+  /** Broker office addresses kept out of the property field */
+  ignored: IgnoredAddress[];
 }
 
 const DEAL_SUBJECT = /\b(offering memorandum|\bom\b|for sale|new listing|just listed|exclusive|investment sale|price (reduction|improvement)|asking|off[- ]market|units?|cap rate|noi|portfolio|mixed[- ]use|multifamily|industrial|retail)\b/i;
@@ -47,9 +50,10 @@ const NOT_DEAL = /\b(unsubscribe from (this|our) newsletter|webinar|market repor
 /** Scans each configured mailbox for new mail since its cursor (first run: last 7 days). Never throws. */
 export async function scanVpInbox(deadline: number): Promise<VpInboxResult> {
   const accounts = vpImapAccounts();
-  const res: VpInboxResult = { ok: true, configured: accounts.length > 0, processed: 0, imported: 0, deals: 0, accounts: accounts.map((a) => a.user) };
+  const res: VpInboxResult = { ok: true, configured: accounts.length > 0, processed: 0, imported: 0, deals: 0, accounts: accounts.map((a) => a.user), ignored: [] };
   if (!accounts.length) return { ...res, ok: false, error: VP_INBOX_HINT };
   const errors: string[] = [];
+  const history = (await readVpMeta<AddressHistory>(ADDRESS_HISTORY_KEY)) ?? {};
   for (const acc of accounts) {
     if (Date.now() > deadline - 5_000) break;
     const client = new ImapFlow({ host: acc.host, port: acc.port, secure: acc.secure, auth: { user: acc.user, pass: acc.pass }, logger: false, connectionTimeout: 12_000, greetingTimeout: 8_000, socketTimeout: 30_000 });
@@ -71,16 +75,17 @@ export async function scanVpInbox(deadline: number): Promise<VpInboxResult> {
           if (Date.now() > deadline - 3_000) break;
           const m = await client.fetchOne(String(uid), { uid: true, envelope: true, internalDate: true, source: { maxLength: 400_000 } }, { uid: true });
           if (m) {
-            const r = await storeMessage(m, `${acc.user}/${acc.mailbox}`).catch(() => null);
+            const r = await storeMessage(m, `${acc.user}/${acc.mailbox}`, history).catch(() => null);
             if (r) {
               res.imported++;
               if (r.isDeal) res.deals++;
+              res.ignored.push(...r.ignored);
             }
           }
           high = Math.max(high, uid);
           res.processed++;
         }
-        await writeVpMeta(key, { uidValidity, high });
+        await Promise.all([writeVpMeta(key, { uidValidity, high }), writeVpMeta(ADDRESS_HISTORY_KEY, trimHistory(history))]);
       } finally {
         lock.release();
       }
@@ -95,7 +100,7 @@ export async function scanVpInbox(deadline: number): Promise<VpInboxResult> {
   return res;
 }
 
-async function storeMessage(m: FetchMessageObject, mailbox: string): Promise<{ isDeal: boolean } | null> {
+async function storeMessage(m: FetchMessageObject, mailbox: string, history: AddressHistory): Promise<{ isDeal: boolean; ignored: IgnoredAddress[] } | null> {
   const messageId = sanitizeText(m.envelope?.messageId?.trim() || "") || `${mailbox}:${m.uid}`;
   if (await prisma.vpEmailDeal.findUnique({ where: { messageId }, select: { id: true } })) return null;
   let subject = m.envelope?.subject ?? "";
@@ -112,23 +117,24 @@ async function storeMessage(m: FetchMessageObject, mailbox: string): Promise<{ i
     attachments = (p.attachments ?? []).map((a) => a.filename).filter((f): f is string => Boolean(f));
   }
   subject = sanitizeText(subject).slice(0, 500);
-  text = sanitizeText(text).slice(0, 30_000);
-  const facts = extractCreFacts(text.slice(0, 8_000), subject);
+  text = sanitizeText(text).slice(0, LIMITS.bodyText);
+  const clean = cleanEmail({ subject, senderName, senderEmail, text }, history); // `text` itself is stored untouched
+  const facts = extractCreFacts(clean.text.slice(0, 8_000), subject);
   const signal = Boolean(facts.property && (facts.askPrice || facts.unitsOrSf || facts.capAtAsk || DEAL_SUBJECT.test(subject))) || (DEAL_SUBJECT.test(subject) && Boolean(facts.askPrice));
   const isDeal = signal && !NOT_DEAL.test(`${subject}\n${text.slice(0, 600)}`);
-  const score = scoreVpDeal({ ...facts, text: `${subject}\n${text.slice(0, 4_000)}` });
+  const score = scoreVpDeal({ ...facts, text: `${subject}\n${clean.text.slice(0, 4_000)}` });
   const domain = senderEmail?.split("@")[1] ?? null;
   const firm = senderName && /(realty|real estate|advisors|properties|capital|group|partners|associates|brokerage|commercial)/i.test(senderName) ? senderName : domain?.split(".").slice(-2, -1)[0] ?? null;
   await prisma.vpEmailDeal.create({
     data: {
       messageId, subject: subject || "(no subject)", senderName, senderEmail,
       receivedAt: new Date(m.envelope?.date ?? m.internalDate ?? Date.now()),
-      snippet: text.slice(0, 300), bodyText: isDeal ? text : text.slice(0, 2_000), attachments: attachments.length ? JSON.stringify(attachments.slice(0, 20)) : null,
-      isDeal, flagReason: isDeal ? null : facts.property ? "No price / size / cap signal" : "No property address found",
+      snippet: text.slice(0, 300), bodyText: text, attachments: attachments.length ? JSON.stringify(attachments.slice(0, 20)) : null,
+      isDeal, flagReason: isDeal ? null : facts.property ? "No price / size / cap signal" : clean.ignored.length ? "No property address found (only the broker's office address)" : "No property address found",
       extractedProperty: facts.property, brokerFirm: firm, asset: facts.asset, region: facts.region,
       unitsOrSf: facts.unitsOrSf, askPrice: facts.askPrice, noi: facts.noi, capAtAsk: facts.capAtAsk,
       mandateFit: score.fit, gateReason: score.gateReason, mailbox,
     },
   });
-  return { isDeal };
+  return { isDeal, ignored: clean.ignored };
 }

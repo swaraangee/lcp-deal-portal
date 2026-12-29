@@ -343,6 +343,16 @@ export function EmailDealflow({ initial, taxonomy }: { initial: EmailDealflowDat
                 )}
               </>
             )}
+            {status?.ignoredAddresses && status.ignoredAddresses.count > 0 && (
+              <details className="w-full">
+                <summary className="num cursor-pointer select-none text-faint hover:text-ink-2">{status.ignoredAddresses.count} broker signature {status.ignoredAddresses.count === 1 ? "address" : "addresses"} ignored in the last scan</summary>
+                <ul className="mt-1 max-h-48 space-y-0.5 overflow-y-auto text-[11.5px]">
+                  {status.ignoredAddresses.samples.map((x, i) => (
+                    <li key={i}><span className="text-ink-2">{x.address}</span> · {x.sender}{x.why === "repeated" ? " · repeated in this sender's emails" : ""} · “{x.subject}”</li>
+                  ))}
+                </ul>
+              </details>
+            )}
             {status && !status.ok && status.error && <span className="w-full text-neg">{status.error}</span>}
           </span>
         }
@@ -1064,7 +1074,7 @@ function Preview({ e, busy, onClose, onReview, onPromote, onDismiss, onRestore }
               ) : (
                 <>
                   {bodyText ?? e.snippet ?? <span className="text-faint">No readable text in this email.</span>}
-                  {!bodyText && e.snippet && <div className="mt-3 text-[11.5px] text-faint">Only a snippet is kept for non-deal emails.</div>}
+                  {!bodyText && e.snippet && <div className="mt-3 text-[11.5px] text-faint">Only a snippet was kept for this email.</div>}
                 </>
               )}
             </div>

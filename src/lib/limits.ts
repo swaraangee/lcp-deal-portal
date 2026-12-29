@@ -6,7 +6,7 @@ export const LIMITS = {
   title: 300,
   summary: 2_000,
   rawText: 8_000, // Deal.rawText: listing card + top of the detail page (website) or the email body (promoted)
-  bodyText: 12_000, // EmailDeal.bodyText
+  bodyText: 20_000, // EmailDeal.bodyText / VpEmailDeal.bodyText: the whole message as text, before any footer stripping
   snippet: 300,
   parsedJson: 8_000,
   digestJson: 8_000, // EmailDeal.digestJson: a dealbook's itemized listings

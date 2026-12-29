@@ -69,6 +69,7 @@ export function VpEmailDealflow({ initial, accounts, lastScan }: { initial: VpEm
           <span className="num">
             VP acquisitions inbox{connected ? ` · ${accounts.join(", ")}` : ""} · scored with the VP playbook · promote a deal into the <Link href="/vp/deals" className="text-accent-deep hover:underline">Deal Pipeline</Link>
             {lastScan && <> · last scan {fmtDateTime(lastScan.at)} ({lastScan.status})</>}
+            {lastScan?.notes && / signature address(es)? ignored: /.test(lastScan.notes) && <span className="block text-faint">{lastScan.notes.slice(lastScan.notes.search(/\d+ signature address/))}</span>}
           </span>
         }
         right={

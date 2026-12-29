@@ -11,6 +11,7 @@ import { prisma } from "@/lib/db";
 import { robotsAllows } from "@/lib/robots";
 import { ScrapeContext, isBotWall, loadPage } from "@/lib/scrapers";
 import { redactSecrets } from "@/lib/source-health";
+import { ignoredNote } from "@/lib/email-clean";
 import { addressKey, extractCreFacts, type CreFacts } from "./extract";
 import { haversineMiles, scoreVpDeal, VP_HQ } from "./scoring";
 import { ensureVpSources, nextDealCode } from "./data";
@@ -113,7 +114,7 @@ export async function runVpRefresh(trigger: "cron" | "manual", opts: { budgetMs?
         const budget = parts.includes("web") ? Math.min(deadline, Date.now() + 90_000) : deadline; // leave room for the web scan
         const r = await scanVpInbox(budget);
         const status = r.ok ? "success" : r.imported ? "partial" : "failed";
-        await prisma.vpRefreshLog.update({ where: { id: log.id }, data: { status, finishedAt: new Date(), emailsImported: r.imported, listingsFound: r.deals, errors: r.error ?? null, notes: `${r.processed} messages checked in ${r.accounts.join(", ")} · ${r.deals} deal emails` } });
+        await prisma.vpRefreshLog.update({ where: { id: log.id }, data: { status, finishedAt: new Date(), emailsImported: r.imported, listingsFound: r.deals, errors: r.error ?? null, notes: `${r.processed} messages checked in ${r.accounts.join(", ")} · ${r.deals} deal emails${ignoredNote(r.ignored)}` } });
         out.email = { logId: log.id, status, imported: r.imported, deals: r.deals, error: r.error };
       }
     }
