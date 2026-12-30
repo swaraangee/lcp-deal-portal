@@ -6,11 +6,10 @@
  */
 import { writeFileSync } from "node:fs";
 import { prisma } from "../src/lib/db";
-import { setActiveMandate } from "../src/lib/criteria";
 import { assessDeal } from "../src/lib/deals";
 import { checkFinancials } from "../src/lib/financials";
-import { proposeRepair, repairContext, type Change, type RepairField } from "../src/lib/repair";
-import { domainOf, platformName } from "../src/lib/sources";
+import type { Change, RepairField } from "../src/lib/repair";
+import { loadRepairs } from "../src/lib/repair-load";
 
 const show = (v: Change["from"]) => (v == null ? "blank" : typeof v === "number" ? `$${v.toLocaleString("en-US")}` : v);
 const cell = (v: unknown) => {
@@ -20,23 +19,7 @@ const cell = (v: unknown) => {
 };
 
 async function main() {
-  const { deals, sources, rules } = await prisma.$transaction(
-    async (tx) => {
-      await tx.$executeRawUnsafe("SET TRANSACTION READ ONLY");
-      return {
-        deals: await tx.deal.findMany({ where: { origin: "scrape", movedToCimTracker: false }, include: { _count: { select: { activity: true } } } }),
-        sources: await tx.source.findMany({ select: { name: true, url: true } }),
-        rules: await tx.mandateRule.findMany({ where: { active: true }, orderBy: [{ position: "asc" }, { createdAt: "asc" }] }),
-      };
-    },
-    { timeout: 50_000, maxWait: 15_000 },
-  );
-  setActiveMandate(rules);
-  const ctx = repairContext(deals, sources.map((s) => ({ name: platformName(s.name), domain: domainOf(s.url) })));
-  const all = deals.map((d) => ({ ...proposeRepair(d, ctx), worked: d.status !== "New" || Boolean(d.notes) || Boolean(d.assignedTo) || d._count.activity > 0 }));
-  // deals a teammate has worked are listed for them to correct, never proposed
-  const repairs = all.filter((r) => !r.worked && r.changes.length);
-  const byHand = all.filter((r) => r.check.length || (r.worked && r.changes.length));
+  const { deals, repairs, byHand } = await loadRepairs();
 
   const badge = (d: (typeof deals)[number]) => assessDeal({ ...d, ...checkFinancials(d).fin, sector: null }).fitBadge;
   const count = (list: string[]) => list.reduce<Record<string, number>>((n, k) => ({ ...n, [k]: (n[k] ?? 0) + 1 }), {});

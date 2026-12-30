@@ -13,6 +13,7 @@
     "db:reset": "prisma db push --force-reset && prisma db seed",
     "db:rescore": "tsx prisma/rescore.ts",
     "db:repair-preview": "tsx prisma/repair-preview.ts",
+    "db:repair": "tsx prisma/repair.ts",
     "refresh:local": "tsx scripts/refresh-local.ts",
     "postinstall": "prisma generate"
   },
