@@ -5,11 +5,12 @@ import { assessDeal, dedupeKey, fitFields, prepareDeal } from "./deals";
 import { checkFinancials, mergeFlags, savedFlags } from "./financials";
 import { hasReadDescription, joinRawText } from "./fit-check";
 import { LIMITS } from "./limits";
+import { choosePlace } from "./listing-place";
 import { findWebsiteDuplicate, purgeJunkWebsiteDeals, purgeStaleWebsiteDeals, WEBSITE_ORIGIN, websiteIdentity } from "./website-deals";
 import { mergeFigures, summarize } from "./parse";
 import { robotsAllows } from "./robots";
 import { fetchLinkedText, locationFromDocs } from "./extractors/location-deep";
-import { isBotWall, isMarketingTagline, isNonDealListing, parseDetailPage, extractListingLinks, extractListings, listingFromDetailPage, loadPage, SCRAPERS, unblockerConfigured, ScrapeContext, type ScrapedListing, type ScraperConfig } from "./scrapers";
+import { isBotWall, isMarketingTagline, isNonDealListing, parseDetailPage, extractListingLinks, extractListings, listingFromDetailPage, loadPage, looksLikePersonName, SCRAPERS, unblockerConfigured, ScrapeContext, type ScrapedListing, type ScraperConfig } from "./scrapers";
 import { isBareHomepage, isValidDealDetailUrl } from "./deal-url";
 import { domainOf, platformName } from "./sources";
 import { ensureConfig, loadMandate } from "./mandate";
@@ -182,6 +183,9 @@ function stateFromSearchUrl(url: string): string | null {
   return hits.size === 1 ? [...hits][0] : null;
 }
 
+/** Listed as marketplaces in the Source Directory, but the firm is the broker on every listing. */
+const OWN_BROKER = /(^|\.)quietlight\.com$/i;
+
 /**
  * Sources added from the Source Directory have no tuned config: scan their URL with the generic
  * repeated-listing-card extractor (headless fallback where available).
@@ -190,7 +194,7 @@ function genericConfig(src: { name: string; url: string | null; type: string }):
   if (!src.url) return undefined;
   // BizBuySell / BizQuest (Cloudflare-protected): detail pages are /Business-Opportunity/<slug>/<id>/; cards carry Asking Price, Cash Flow, Revenue, EBITDA and "City, ST"
   const bbs = /(^|\.)(bizbuysell|bizquest)\.com$/i.test(domainOf(src.url) ?? "") ? { linkPattern: /\/Business-Opportunity\/[^/]+\/\d+\/?/i } : {};
-  return { key: "generic", firm: platformName(src.name), url: src.url, marketplace: src.type !== "Broker Firm", playwright: "fallback", maxDetails: 6, ...bbs };
+  return { key: "generic", firm: platformName(src.name), url: src.url, marketplace: src.type !== "Broker Firm" && !OWN_BROKER.test(domainOf(src.url) ?? ""), playwright: "fallback", maxDetails: 6, ...bbs };
 }
 
 async function runSource(
@@ -200,7 +204,7 @@ async function runSource(
   hardDeadline: number,
 ): Promise<SourceRunResult & { incomplete?: boolean }> {
   const cfg = src.scraperKey ? SCRAPERS[src.scraperKey] : genericConfig(src);
-  const urls = rotatePages(cfg?.urls ?? [cfg?.url ?? src.url].filter((u): u is string => Boolean(u)), cfg?.pagesPerRun);
+  const urls = rotatePages(cfg?.urls ?? [cfg?.url ?? src.url].filter((u): u is string => Boolean(u)), cfg?.pagesPerRun, cfg?.rotateStart);
   const r: SourceRunResult = { source: src.name, url: urls[0] ?? "", ok: false, method: "skipped", listingsFound: 0, newDeals: 0, duplicates: 0, newTitles: [] };
   if (!cfg || !urls.length) {
     r.error = !cfg ? `No scraper registered for key "${src.scraperKey}"` : "Source has no URL";
@@ -234,7 +238,7 @@ async function runSource(
       const firmGuess = cfg.marketplace ? l.brokerFirm : cfg.firm;
       const dupe = await findWebsiteDuplicate(src.id, identity, { ...l, brokerFirm: firmGuess });
       if (dupe) {
-        if (dupe.kind === "existing" && !l.syntheticUrl) known.set(dupe.id, l);
+        if (dupe.kind === "existing" && !dupe.otherSource && !l.syntheticUrl) known.set(dupe.id, l);
         if (!slogan) r.duplicates++;
         continue;
       }
@@ -449,7 +453,12 @@ const DETAIL_TIMEOUT_MS = 15_000;
 const DETAIL_ENRICH_PER_RUN = 15;
 
 /** A slice of a long page list, rotating by day, so every page is covered across consecutive runs. */
-function rotatePages(urls: string[], perRun?: number): string[] {
+function rotatePages(urls: string[], perRun?: number, rotateStart = false): string[] {
+  if (rotateStart) {
+    // by hour, so repeat runs on one day differ too (24 h moves a 5-page list on by 4)
+    const start = Math.floor(Date.now() / 3_600_000) % urls.length;
+    return [...urls.slice(start), ...urls.slice(0, start)];
+  }
   if (!perRun || urls.length <= perRun) return urls;
   const start = (Math.floor(Date.now() / 86_400_000) * perRun) % urls.length;
   return Array.from({ length: perRun }, (_, i) => urls[(start + i) % urls.length]);
@@ -474,10 +483,12 @@ async function enrichFromDetail(ctx: ScrapeContext, cfg: ScraperConfig, l: Scrap
     const detail = parseDetailPage(page.html, finalUrl, sourceUrl, knownFirms);
     if (!detail.url) return l; // landed on a directory / soft-block page: trust the card, not this page
     const { text, parsed: d } = detail;
-    const title = detail.title && !isMarketingTagline(detail.title) ? detail.title : l.title; // some sites put their slogan in the h1
+    // some sites put their slogan, or their advisor's name, in the h1
+    const cardHasHeadline = l.title.split(/\s+/).length >= 3 && l.title !== "Untitled listing";
+    const title = detail.title && !isMarketingTagline(detail.title) && !(cardHasHeadline && looksLikePersonName(detail.title)) ? detail.title : l.title;
     const pick = <T,>(a: T | null, b: T | null) => (a ?? b) as T | null;
     // location fields travel together so a card city is never paired with a detail-page state
-    const place = d.state || d.locationText ? d : l;
+    const place = choosePlace(l, d, title);
     const fin = mergeFigures(l, d, title);
     return {
       ...l,

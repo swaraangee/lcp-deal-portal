@@ -196,6 +196,19 @@ export function PageHeader({ title, subtitle, right }: { title: string; subtitle
   );
 }
 
+/** New York time wherever it is rendered: Vercel's servers run on UTC. */
+const fmtEastern = (iso: string) => `${new Date(iso).toLocaleString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} ET`;
+
+/** Header line shown when the daily 8 AM run didn't start. */
+export function MissedRunNote({ missed }: { missed?: { due: string; lastRun: string | null } | null }) {
+  if (!missed) return null;
+  return (
+    <span className="mt-0.5 block font-medium text-neg" role="status">
+      Scheduled run missed: the {fmtEastern(missed.due)} refresh didn’t start. {missed.lastRun ? `Last scheduled run: ${fmtEastern(missed.lastRun)}.` : "No scheduled run is on record yet."}
+    </span>
+  );
+}
+
 /** Segmented control whose active pill glides between options. */
 export function Segmented<T extends string>({ value, onChange, options, className }: { value: T; onChange: (v: T) => void; options: [T, React.ReactNode][]; className?: string }) {
   const wrap = useRef<HTMLDivElement>(null);

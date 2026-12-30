@@ -3,13 +3,13 @@ import { listActiveDeals, toDTO } from "@/lib/deals";
 import { Pipeline } from "@/components/pipeline/Pipeline";
 import { currentUser } from "@/lib/session";
 import { loadMandate } from "@/lib/mandate";
-import { getLastAutoRun } from "@/lib/daily-refresh";
+import { getLastAutoRun, getMissedRun } from "@/lib/daily-refresh";
 
 export const dynamic = "force-dynamic";
 
 export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
-  const [taxonomy, deals, sources, meta, contacts, user, lastAuto] = await Promise.all([
+  const [taxonomy, deals, sources, meta, contacts, user, lastAuto, missed] = await Promise.all([
     loadMandate(),
     // legacy "Moved to CIM Tracker" ticks predate auto-discard — keep them out of the pipeline
     listActiveDeals(),
@@ -18,6 +18,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
     prisma.brokerContact.findMany({ select: { id: true, name: true, firm: true, existingRelationship: true }, orderBy: { name: "asc" } }),
     currentUser(),
     getLastAutoRun().catch(() => null),
+    getMissedRun(),
   ]);
   return (
     <Pipeline
@@ -26,6 +27,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
       contacts={contacts}
       lastRefreshed={meta?.value ?? null}
       lastAutoRun={lastAuto ? { startedAt: lastAuto.startedAt, status: lastAuto.status } : null}
+      missedRun={missed}
       initialQuery={sp.q ?? ""}
       initialImportSource={sp.import ?? null}
       initialOpenId={sp.deal ?? null}

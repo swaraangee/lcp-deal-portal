@@ -285,6 +285,8 @@ export function extractLocation(text: string): Pick<ParsedListing, "address" | "
   const labeled = text.match(/(?:^|[\s|•·(])(?:location\s*[:\-–]|(?<!\b(?:back[- ]office|offshore|development cent(?:er|re))\b[^.\n]{0,30})located in|based in|headquartered in|region\s*[:\-–]|area\s*:)\s*([^\n|•·]{3,60})/i);
   if (labeled) {
     out.locationText = labeled[1].replace(/([a-z]{4}|\b[A-Z]{2})[.;]\s+[A-Z].*$/, "$1").replace(/\s+(listing id|industry|price|cash flow|revenue|asking|business for sale|state:|city:|serving|with|and).*$/i, "").trim().replace(/[.,;]+$/, "") || null;
+    // "Business Location: Leased" is about the premises
+    if (/^(?:leased|owned|rented|lease|own|undisclosed|not disclosed|confidential|(?:business )?can be moved|relocatable|n\/?a)$/i.test(out.locationText ?? "")) out.locationText = null;
   }
 
   // "City, ST 12345" / "City, ST"
@@ -426,7 +428,7 @@ export function extractContacts(text: string, knownFirms: KnownFirm[] = []) {
 
   // Broker firm
   let brokerFirm: string | null = null;
-  const firmLabel = text.match(/\b(?:firm|brokerage|broker firm|intermediary firm|investment bank|advisory firm)\s*[:\-–]\s*([^\n,|]{3,60})/i);
+  const firmLabel = text.match(/(?:^|[\n|,;•])[ \t]*(?:(?:listing|selling|business|m&a) )?(?:firm|brokerage(?: firm)?|broker firm|intermediary firm|investment bank|advisory firm)\s*[:\-–]\s*([^\n,|]{3,60})/i);
   if (firmLabel) brokerFirm = firmLabel[1].trim();
   if (!brokerFirm) {
     for (const line of text.split(/\n/)) {

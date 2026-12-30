@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { Archive, Check, ExternalLink, Loader2, Mail, Sparkles } from "lucide-react";
 import type { DealDTO } from "@/lib/types";
 import { cx, fmtDateTime, fmtMoney } from "@/lib/format";
-import { Chip, PageHeader, Segmented, toast } from "@/components/ui";
+import { Chip, MissedRunNote, PageHeader, Segmented, toast } from "@/components/ui";
 import { FRESH_BADGE_EVENT } from "@/components/Sidebar";
 
 /** Strong → Partial → Needs Financial Review (Partial, financials undisclosed) → Out of Box. */
@@ -51,7 +51,7 @@ function batches(deals: DealDTO[], lastAutoRun: { startedAt: string } | null): B
   return groups.filter((g) => g.deals.length);
 }
 
-export function FreshDealflow({ initial, sources, emailWaiting, lastAutoRun }: { initial: DealDTO[]; sources: SourceInfo; emailWaiting: number; lastAutoRun: { startedAt: string; status: string } | null }) {
+export function FreshDealflow({ initial, sources, emailWaiting, lastAutoRun, missedRun }: { missedRun?: { due: string; lastRun: string | null } | null; initial: DealDTO[]; sources: SourceInfo; emailWaiting: number; lastAutoRun: { startedAt: string; status: string } | null }) {
   const [deals, setDeals] = useState(initial);
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const router = useRouter();
@@ -115,6 +115,7 @@ export function FreshDealflow({ initial, sources, emailWaiting, lastAutoRun }: {
             {lastAutoRun && <> · last auto-run {fmtDateTime(lastAutoRun.startedAt)} ({lastAutoRun.status})</>}
             <br />
             Reviewed and passed deals stay in <Link href="/" className="text-accent-deep hover:underline">Deal Pipeline</Link>, the master list.
+            <MissedRunNote missed={missedRun} />
           </span>
         }
         right={
@@ -234,7 +235,7 @@ export function FreshDealflow({ initial, sources, emailWaiting, lastAutoRun }: {
                       <span>{[d.subVertical ?? d.sector, d.locationText ?? [d.city, d.state].filter(Boolean).join(", ")].filter(Boolean).join(" · ") || "—"}</span>
                       {d.revenue != null && <span>Rev {fmtMoney(d.revenue)}</span>}
                       {d.ebitda != null && <span>EBITDA {fmtMoney(d.ebitda)}</span>}
-                      {d.ebitda == null && d.cashFlow != null && <span>Cash flow {fmtMoney(d.cashFlow)}</span>}
+                      {d.ebitda == null && d.cashFlow != null && <span>SDE {fmtMoney(d.cashFlow)}</span>}
                       {d.askingPrice != null && <span>Ask {fmtMoney(d.askingPrice)}</span>}
                       <span className="text-faint">{d.sourcePlatform ?? d.brokerFirm ?? d.origin} · {fmtDateTime(d.dateAdded)}</span>
                     </div>

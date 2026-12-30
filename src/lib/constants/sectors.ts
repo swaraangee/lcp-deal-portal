@@ -21,7 +21,7 @@ export const INCLUDED_SECTOR_PILLARS: SectorGroup[] = [
 export const EXCLUDED_SECTOR_CATEGORIES: SectorGroup[] = [
   { name: "Retail & Consumer Storefronts", keywords: ["retail", "boutique", "convenience store", "liquor store", "grocery", "supermarket", "auto dealership", "gas station"] },
   { name: "Food, Beverage & Hospitality", keywords: ["restaurant", "bar", "cafe", "bakery", "catering", "food truck", "hotel", "motel", "nightclub", "event venue"] },
-  { name: "Cannabis, Vice & Restricted Goods", keywords: ["cannabis", "dispensary", "vape", "smoke shop", "gambling", "adult entertainment", "firearms"] },
+  { name: "Cannabis, Vice & Restricted Goods", keywords: ["cannabis", "marijuana", "dispensary", "vape", "smoke shop", "gambling", "adult entertainment", "firearms"] },
   { name: "Oil, Gas & Upstream Energy", keywords: ["oil and gas", "drilling", "mining", "upstream energy", "commodities trading"] },
   { name: "Pure E-Commerce & Digital Consumer", keywords: ["dropshipping", "Amazon FBA", "D2C consumer", "affiliate blog", "mobile gaming"] },
   { name: "Personal & Consumer Lifestyle Services", keywords: ["hair salon", "nail salon", "barbershop", "spa", "gym", "fitness studio", "dry cleaner", "laundromat", "pet grooming"] },

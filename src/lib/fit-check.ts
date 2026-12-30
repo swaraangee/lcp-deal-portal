@@ -65,8 +65,26 @@ const FRANCHISE = [
   /\b(?:national|established|leading|existing|popular|well[- ]known|recognized|turn-?key) (?:\w+ )?franchise\b(?! (?:locations|accounts|clients|customers|chains|operators|owners)\b)/i,
   /\bfranchised (?:location|business|unit|territory)\b/i,
   /\broyalt(?:y|ies)\b/i,
+  /\bfranchise id\b/i,
+  /\blicen[sc]e fee\s*:?\s*\$\s?\d/i,
+  /\b(?:our|new|current|existing|for|join(?:ing)?(?: \w+)?) franchisees\b/i,
 ];
+/** "/franchises/best-energy": the site itself files the listing under franchises. */
+const FRANCHISE_URL = /\/franchises?(?:-opportunit(?:y|ies)|-for-sale)?\//i;
 const NOT_FRANCHISE = /\b(?:not a|non-?|no|isn't a) ?franchise|\bindependent(?:ly owned)?, not\b|\bfranchise (?:potential|model could)|\b(?:could|can) be franchised\b/i;
+
+const CANNABIS = [/\bcannabis\b/i, /\bmarijuana\b/i, /\bdispensar(?:y|ies)\b/i, /\bhemp\b/i, /\bcbd (?:products?|oils?|stores?|shops?|brands?|business)\b/i];
+/** In a headline or card one mention is enough; in a long description a passing mention isn't. */
+function cannabis(title: string, card: string, description: string): string[] {
+  const top = found(CANNABIS, operatingText(`${title}\n${card}`));
+  if (top.length) return top;
+  const ops = operatingText(description);
+  const hits = CANNABIS.reduce((n, rx) => n + (ops.match(new RegExp(rx.source, "gi")) ?? []).length, 0);
+  return hits >= 2 ? found(CANNABIS, ops) : [];
+}
+
+/** At or below this asking price a business is too small for the mandate, whatever its sector. */
+export const MIN_ASKING_PRICE = 300_000;
 
 const OWNER_STRONG = [
   /\bsolo(?:preneur| operator| practitioner| owner)\b/i,
@@ -100,13 +118,16 @@ function ownerDependency(t: string): string[] {
   return strong.length * 2 + weak.length - (countered ? 2 : 0) >= 2 ? [...strong, ...weak] : [];
 }
 
+/** "AI Beauty Technology & Salon SaaS Platform": the headline alone says the software is for consumers' looks. */
+const PERSONAL_CARE = /\b(?:beauty|salons?|hair|skin ?care|make-?up|cosmetics?|barber(?:shop)?s?|nail|fashion)\b/i;
+
 function consumerSoftware(title: string, card: string, description: string, sector: string | null): string[] {
   const all = `${title}\n${card}\n${description}`;
   const software = found(SOFTWARE, all);
   if (!software.length || !(sector == null || /\bIT\b/.test(sector) || found(SOFTWARE, title).length || software.length >= 2)) return [];
   // an MSP that happens to serve online stores: its description has to say so, a "Managed IT" headline is what we're checking
   if (found(IT_SERVICES, operatingText(description)).length >= 2) return [];
-  const signature = found(CONSUMER_SIGNATURE, all);
+  const signature = [...found(CONSUMER_SIGNATURE, all), ...(found(SOFTWARE, title).length ? found([PERSONAL_CARE], title) : [])];
   const consumer = found(CONSUMER, all);
   return signature.length || consumer.length >= 2 ? [...signature, ...consumer] : [];
 }
@@ -118,6 +139,8 @@ export interface FitInput extends ScoreInput {
   description?: string | null;
   /** Sector picked by a person (Quick Import): kept, and needs no confirmation. Mismatches still apply. */
   sectorChosen?: boolean;
+  listingUrl?: string | null;
+  askingPrice?: number | null;
   finFlags?: FinFlag[];
 }
 export interface FitCheck extends Omit<ScoreResult, "fitBadge"> {
@@ -168,8 +191,12 @@ export function evaluateFit(d: FitInput): FitCheck {
   const consumer = consumerSoftware(title, d.card ?? "", description, best?.sector ?? hintSector);
   const franchise = NOT_FRANCHISE.test(everything) ? [] : found(FRANCHISE, operatingText(everything));
   if (/\bfranchise\b/i.test(title) && !NOT_FRANCHISE.test(everything) && !franchise.length) franchise.push("franchise");
+  if (!franchise.length && FRANCHISE_URL.test(d.listingUrl ?? "") && !NOT_FRANCHISE.test(everything)) franchise.push("listed under franchises");
+  const weed = cannabis(title, d.card ?? "", description);
   const owner = ownerDependency(everything);
-  if (consumer.length) mismatch = { why: `consumer / e-commerce software (${quote(consumer)}), not a B2B or IT services business`, other: "Pure E-Commerce & Digital Consumer" };
+  if (d.askingPrice != null && d.askingPrice > 0 && d.askingPrice <= MIN_ASKING_PRICE) mismatch = { why: `asking price $${Math.round(d.askingPrice).toLocaleString("en-US")} is at or below the $${MIN_ASKING_PRICE.toLocaleString("en-US")} minimum` };
+  else if (weed.length) mismatch = { why: `excluded category: Cannabis, Vice & Restricted Goods (${quote(weed)})`, other: "Cannabis, Vice & Restricted Goods" };
+  else if (consumer.length) mismatch = { why: `consumer / e-commerce software (${quote(consumer)}), not a B2B or IT services business`, other: "Pure E-Commerce & Digital Consumer" };
   else if (hint.excluded?.startsWith("Real Estate")) mismatch = { why: `excluded category: ${hint.excluded}`, other: hint.excluded };
   else if (exTitle && !d.sectorChosen && !inTitle.size && (best?.terms.length ?? 0) < 3) mismatch = { why: `excluded category: ${exTitle.label} (${quote(exTitle.terms)})`, other: exTitle.label };
   else if (excluded && excluded.hits >= 2 && !d.sectorChosen && !inTitle.size && excluded.hits > (best?.terms.length ?? 0)) mismatch = { why: `excluded category: ${excluded.label} (${quote(excluded.terms)})`, other: excluded.label };
@@ -184,7 +211,8 @@ export function evaluateFit(d: FitInput): FitCheck {
   const sector = d.sectorChosen ? d.sector ?? null : mismatch?.other ? "Other" : best?.sector ?? hintSector;
   const subVertical = d.sectorChosen ? d.subVertical ?? null : mismatch?.other ?? (best ? best.subVertical ?? (hint.sector === best.sector ? hint.subVertical : null) : hint.excluded ? null : hint.subVertical);
   let sectorWeight = d.sectorChosen ? d.sectorWeight ?? null : best?.weight ?? hint.weight;
-  const confirmed = Boolean(d.sectorChosen && sector) || Boolean(best);
+  // no sector, no Strong or Partial: the deal waits in Needs Review
+  const confirmed = Boolean(sector) && sector !== "Other" && (Boolean(d.sectorChosen) || Boolean(best));
   if (best && /\bIT\b/.test(best.sector) && best.terms.every((t) => /saas|software/.test(t))) {
     sectorWeight = "Partial Fit";
     caution ??= "software product rather than an IT services provider";

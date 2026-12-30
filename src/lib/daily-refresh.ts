@@ -5,10 +5,14 @@ import { prisma } from "./db";
 import { authMode, SESSION_COOKIE, sessionEmail } from "./auth";
 import { isCronAuth } from "./cron-refresh";
 import { scanInbox } from "./email-scan";
+import { withDbRetry } from "./db-retry";
+import { missedRun, type MissedRun } from "./schedule";
 import { runStep, startRefresh, type RefreshSnapshot } from "./refresh";
 
 export const DAILY_SCHEDULE_LABEL = "Daily at 8:00 AM EST";
 const LAST_KEY = "lastAutoRun";
+/** Start time of the last run the schedule itself triggered (LAST_KEY also holds manual runs) */
+const LAST_SCHEDULED_KEY = "lastScheduledRun";
 const runKey = (logId: string) => `dailyRun:${logId}`;
 const MAX_EMAIL_HOPS = 3;
 const MAX_WEB_HOPS = 40;
@@ -44,6 +48,16 @@ async function save(s: DailyRunSummary) {
 }
 
 export const getLastAutoRun = () => readJson<DailyRunSummary>(LAST_KEY);
+
+/** Set when the latest 8 AM run never started. Null when it did, or when that can't be checked right now. */
+export async function getMissedRun(): Promise<MissedRun | null> {
+  try {
+    const row = await prisma.appMeta.findUnique({ where: { key: LAST_SCHEDULED_KEY } });
+    return missedRun(row?.value ?? null);
+  } catch {
+    return null;
+  }
+}
 
 /** Email summaries of daily runs, keyed by RefreshLog id (for the Refresh Logs page). */
 export async function dailyRunsFor(logIds: string[]): Promise<Map<string, DailyRunSummary>> {
@@ -104,12 +118,17 @@ export async function handleDailyRefresh(req: Request): Promise<Response> {
 
   let summary: DailyRunSummary;
   if (phase === "email") {
-    const prev = hop > 0 ? await getLastAutoRun() : null;
+    const prev = hop > 0 ? await withDbRetry(getLastAutoRun) : null;
     summary = prev?.status === "running" ? prev : {
       logId: null, trigger, status: "running", startedAt: new Date().toISOString(), finishedAt: null,
       emailsProcessed: 0, emailsImported: 0, emailDeals: 0, emailError: null, sourcesScanned: 0, newDeals: 0, duplicates: 0, errors: 0,
     };
-    await save(summary);
+    // first write of the day: the database may still be waking up
+    await withDbRetry(() => save(summary));
+    if (trigger === "cron" && hop === 0) {
+      const value = summary.startedAt;
+      await withDbRetry(() => prisma.appMeta.upsert({ where: { key: LAST_SCHEDULED_KEY }, create: { key: LAST_SCHEDULED_KEY, value }, update: { value } }));
+    }
     try {
       const s = await scanInbox(trigger);
       summary.emailsProcessed += s.processed;

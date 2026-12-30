@@ -8,6 +8,7 @@ import type { Prisma } from "@prisma/client";
 import { isNonDealListing, SCRAPERS } from "./scrapers";
 import { prisma } from "./db";
 import { dedupeKey } from "./deals";
+import { sameListing, type ListingFacts } from "./same-listing";
 import { isShallowDealUrl, isTracking } from "./deal-url";
 
 export const WEBSITE_ORIGIN = "scrape";
@@ -86,17 +87,18 @@ export const tombstoneKeys = (sourceId: string | null, id: WebsiteIdentity) => [
   ...(sourceId && id.brokerListingId ? [`id|${sourceId}|${id.brokerListingId}`] : []),
 ];
 
-export type WebsiteDuplicate = { kind: "existing"; id: string } | { kind: "purged" };
+export type WebsiteDuplicate = { kind: "existing"; id: string; otherSource?: boolean } | { kind: "purged" };
 
 /**
  * Is this listing already a Website Deal (or one purged by retention)? Matches only origin "scrape" rows:
- * broker listing id within the same source → canonical URL → legacy un-keyed URL → broker + financials + city.
+ * broker listing id within the same source → canonical URL → legacy un-keyed URL → broker + financials + city
+ * → the same business on another source (see sameListing).
  * A match is stamped lastSeenAt so the team can tell which listings are still live.
  */
 export async function findWebsiteDuplicate(
   sourceId: string,
   id: WebsiteIdentity,
-  fingerprint: Parameters<typeof dedupeKey>[0] & { listingUrl?: string | null },
+  fingerprint: Parameters<typeof dedupeKey>[0] & ListingFacts & { listingUrl?: string | null },
 ): Promise<WebsiteDuplicate | null> {
   const keys = tombstoneKeys(sourceId, id);
   if (keys.length && (await prisma.purgedListing.findFirst({ where: { key: { in: keys } }, select: { key: true } }))) return { kind: "purged" };
@@ -110,9 +112,25 @@ export async function findWebsiteDuplicate(
       const key = dedupeKey(fingerprint);
       return key ? prisma.deal.findFirst({ where: { ...where, dedupeKey: key }, select: { id: true } }) : null;
     })());
-  if (!hit) return null;
+  if (!hit) {
+    const copy = await findOnOtherSource(sourceId, fingerprint);
+    if (!copy) return null;
+    await prisma.deal.update({ where: { id: copy }, data: { lastSeenAt: new Date() } }).catch(() => undefined);
+    return { kind: "existing", id: copy, otherSource: true };
+  }
   await prisma.deal.update({ where: { id: hit.id }, data: { lastSeenAt: new Date() } }).catch(() => undefined);
   return { kind: "existing", id: hit.id };
+}
+
+/** Oldest Website Deal from a different source that advertises this same business at the same asking price. */
+async function findOnOtherSource(sourceId: string, l: ListingFacts): Promise<string | null> {
+  if (!l.askingPrice) return null;
+  const rows = await prisma.deal.findMany({
+    where: { origin: WEBSITE_ORIGIN, askingPrice: l.askingPrice, sourceId: { not: sourceId } },
+    select: { id: true, title: true, rawText: true, state: true, revenue: true, cashFlow: true, askingPrice: true },
+    orderBy: { createdAt: "asc" },
+  });
+  return rows.find((r) => sameListing(l, r))?.id ?? null;
 }
 
 /**

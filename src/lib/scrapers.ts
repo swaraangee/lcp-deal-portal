@@ -35,6 +35,8 @@ export interface ScraperConfig {
   titleFromLink?: boolean;
   /** Many index pages (e.g. one per state): scan this many per run, rotating daily, so one run stays inside the time limit. */
   pagesPerRun?: number;
+  /** All pages are wanted, but slow ones can use up the time: start from a different page each run. */
+  rotateStart?: boolean;
 }
 
 /** Northeast / Tri-State search pages: NY, NJ, CT, PA, MA, NH, RI, ME, VT. */
@@ -65,6 +67,7 @@ export const SCRAPERS: Record<string, ScraperConfig> = {
     key: "synergy-states",
     firm: "Synergy Business Brokers",
     urls: ["new-york", "new-jersey", "connecticut", "pennsylvania", "massachusetts"].map((s) => `https://synergybb.com/businesses-for-sale-2/${s}/`),
+    rotateStart: true,
   },
   lisiten: { key: "lisiten", firm: "Lisiten Associates", url: "https://lisitenassociates.com/exclusive-listings/" },
   ecbb: { key: "ecbb", firm: "East Coast Business Brokers", url: "https://www.eastcoastbusinessbrokers.com/" },
@@ -368,7 +371,7 @@ function findCards($: cheerio.CheerioAPI): Element[] {
 const STATE_WORDS = new RegExp(`^(${[...STATE_NAME_LIST, ...STATE_CODES].join("|")}|usa|united states|latin america|canada|mexico)$`, "i");
 /** "NYC, New York", "Midland County, Texas", "New Jersey" — location tags, not titles. */
 function looksLikeLocation(t: string): boolean {
-  const parts = t.split(",").map((x) => x.trim());
+  const parts = t.replace(/,\s*(?:US|USA|United States)$/i, "").split(",").map((x) => x.trim());
   if (parts.length === 1) return STATE_WORDS.test(parts[0]);
   return parts.length <= 3 && t.split(/\s+/).length <= 6 && STATE_WORDS.test(parts[parts.length - 1]);
 }
@@ -444,7 +447,9 @@ function segmentByLinks($: cheerio.CheerioAPI, base: string, pattern: RegExp): {
 }
 
 const STATUS_PREFIX = /^(?:(?:new|under contract|under loi|sold|pending|active|reduced)\s*[-–:]?\s*)+/i;
-function cleanTitle(t: string) {
+const decodeEntities = (t: string) => (/&(?:#\d+|#x[\da-f]+|[a-z]+);/i.test(t) ? cheerio.load("<p></p>", null, false)("p").html(t.replace(/</g, "&lt;")).text() : t);
+function cleanTitle(raw: string) {
+  const t = decodeEntities(raw).replace(/\s+/g, " ").trim();
   let out = t.replace(STATUS_PREFIX, "").trim() || t;
   // "Industry: Service Businesses – Premier Electrical Contractor" → "Premier Electrical Contractor"
   out = out.replace(/^(industry|category|sector|type)\s*:\s*[^–—|]{2,40}\s+[–—|-]\s+/i, "").trim() || out;
@@ -452,6 +457,16 @@ function cleanTitle(t: string) {
   if (out.length > 90) out = out.split(/\$\d[\d,]{4,}(?!\s*[kKmM]\b)/)[0].replace(/^[A-Z]{1,3}-?\d{1,5}(?=[A-Z])/, "").trim();
   if (out.length > 120) out = `${out.slice(0, 117).replace(/\s+\S*$/, "")}…`;
   return out || t;
+}
+
+/** "Chiropractic Practice for Sale in Fairbanks, Alaska| BizTrader" → without the site's own name. */
+function stripSiteName(title: string, pageUrl: string): string {
+  const squash = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const m = title.match(/^(.{8,}?)\s*(?:\||\s[–—-]\s)\s*([^|]{3,40})$/);
+  if (!m) return title;
+  const site = squash(new URL(pageUrl).hostname.replace(/^www\./, "").split(".").slice(0, -1).join(""));
+  const tail = squash(m[2].replace(/\.(?:com|net|org)$/i, ""));
+  return tail.length >= 4 && (site === tail || site.startsWith(tail) || tail.startsWith(site)) ? m[1].trim() : title;
 }
 
 /** Category tags, status badges and labels that cards sometimes put where a headline would be. */
@@ -483,6 +498,17 @@ export function isNonDealListing(l: { title?: string | null; askingPrice?: numbe
 const JUNK_PREFIX = /^(call (now|us|today)|click|view (listing|details)|request (info|cim)|contact (us|broker))\b|^[A-Za-z*/ .]{2,30}:\s*(\$|-|\d)/i;
 export const JUNK_TITLE = /^(any business|business for sale|businesses for sale|featured( listing| deal)?|active|pending|sold|asking price|price|franchise opportunity|hot listing|new listing|call now|call us|start your|view (details|listing)|learn more|\w+( \/ \w+)?)$/i;
 
+/** Field labels and sign-up prompts a page can carry where its headline should be ("Annual Revenue", "Unlock this listing …"). */
+const LABEL_TITLE = /^(?:first made money|monetization|net profit)$|^(?:(?:annual|gross|total|net|yearly|asking|sale|listing|business) )*(?:revenues?|sales|profit|income|cash flow|earnings|ebitda|sde|price|location|description|overview|details|summary|financials)\s*:?$|^(?:unlock|sign (?:in|up)|log ?in|register|subscribe|join)\b.*\blistings?\b/i;
+const isLabelTitle = (t: string) => LABEL_TITLE.test(t.trim());
+
+const PERSON_NAME = /^[A-Z][a-z]+(?: [A-Z]\.?)? [A-Z][a-zA-Z'’-]+$/;
+/** "Ethan Alexander": reads like a person, not a business. */
+export const looksLikePersonName = (t?: string | null) => Boolean(t) && PERSON_NAME.test(t!.trim()) && !BUSINESS_NOUN.test(t!);
+/** The page introduces this name as its advisor or broker. */
+const isAdvisorName = (t: string, text: string) =>
+  looksLikePersonName(t) && new RegExp(`\\b(?:advisor|adviser|broker|agent|listed by|contact|presented by)\\b[^\\n]{0,30}\\n?\\s*${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i").test(text);
+
 /** No headline on the card: build one from its category tag + location ("Wholesale Business — Kings County, NY"). */
 function composedTitle(text: string): string | null {
   const lines = text.split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean);
@@ -511,7 +537,7 @@ function headlineFromText(text: string, banned: Set<string> = new Set()): string
   for (const raw of text.split("\n")) {
     let l = raw.replace(/\s+/g, " ").trim();
     if (l.length > 160) l = cleanTitle(l); // glued card text → its headline
-    if (JUNK_PREFIX.test(l) || NON_DEAL_TITLE.test(l) || banned.has(l.toLowerCase())) continue;
+    if (JUNK_PREFIX.test(l) || isLabelTitle(l) || NON_DEAL_TITLE.test(l) || banned.has(l.toLowerCase())) continue;
     const words = l.split(" ").length;
     if (l.length < 12 || l.length > 160 || words < 3) continue;
     if (JUNK_TITLE.test(l) || looksLikeLocation(l) || /^(revenue|sales|cash flow|ebitda|sde|price|asking|location|listing|industry|state|city|county)\b/i.test(l) || /^\$/.test(l)) continue;
@@ -560,7 +586,7 @@ export function extractListings(html: string, pageUrl: string, cfg: ScraperConfi
   const out: ScrapedListing[] = [];
   const seen = new Set<string>();
   for (const r of raw) {
-    const fromCard = r.title && !repeated.has(r.title.trim().toLowerCase()) && !JUNK_TITLE.test(r.title.trim()) && !JUNK_PREFIX.test(r.title) && !NON_DEAL_TITLE.test(r.title) && !looksLikeLocation(r.title) ? r.title : null;
+    const fromCard = r.title && !repeated.has(r.title.trim().toLowerCase()) && !JUNK_TITLE.test(r.title.trim()) && !isLabelTitle(r.title) && !JUNK_PREFIX.test(r.title) && !NON_DEAL_TITLE.test(r.title) && !looksLikeLocation(r.title) ? r.title : null;
     let title =
       (cfg.titleFromLink && r.url ? titleFromHref(r.url) : null) ??
       fromCard ??
@@ -615,15 +641,35 @@ export function listingFromDetailPage(html: string, url: string, knownFirms: Kno
   return { ...p, title, listingUrl: url, rawText: joinRawText(text.slice(0, 1000), extractDescription(html), text), syntheticUrl: false };
 }
 
+/** Headings over boxes of other listings: "Listings You May Also Like", "Similar Businesses". */
+const OTHER_LISTINGS = "(?:(?:related|similar|other|more|featured|recommended) (?:listings|businesses|opportunities|deals)\\b|(?:(?:other |more )?(?:listings|businesses|opportunities|deals) )?(?:that )?you (?:may|might) (?:also )?(?:like|be interested))";
+const OTHER_LISTINGS_HEADING = new RegExp(`^${OTHER_LISTINGS}`, "i");
+const OTHER_LISTINGS_SPLIT = new RegExp(`\\n\\s*${OTHER_LISTINGS}`, "i");
+/** The start of another listing's card: a status badge directly above a price. */
+const STATUS_CARD = /\n\s*(?:ACTIVE|PENDING|SOLD|UNDER CONTRACT)\s*\n(?:\s*Price Reduced\s*\n)?\s*\$[\d,]{4,}/;
+/** Drops other listings' cards, and an "also like" heading with everything after it. */
+function dropOtherListings($: cheerio.CheerioAPI): void {
+  // a listing's own page has no list entry with a price and a link: those are cards for other listings
+  $('[itemprop=itemListElement],[itemtype$="/ListItem"]').filter((_, el) => /\$\s?\d/.test($(el).text()) && $(el).find("a[href]").length > 0).remove();
+  const head = $("h1,h2,h3,h4,h5,h6").filter((_, el) => /\byou (?:may|might)\b/i.test($(el).text()) && OTHER_LISTINGS_HEADING.test($(el).text().replace(/\s+/g, " ").trim())).first();
+  for (let node = head; node.length && !node.is("body"); ) {
+    const parent = node.parent();
+    node.nextAll().remove();
+    if (node.is(head)) node.remove();
+    node = parent as typeof head;
+  }
+}
+
 export function extractDetail(html: string, knownFirms: KnownFirm[]): { text: string; parsed: ParsedListing } {
   const $ = cheerio.load(html);
   $("script,style,noscript,svg,select,option,nav,footer,header,aside,form,[role=navigation]").remove();
   // other listings' numbers must not leak into this one
   $("div,section,ul").filter("[class*=related],[class*=similar],[id*=related],[id*=similar]").remove();
+  dropOtherListings($);
   const root = $("main,article,.entry-content,#content,.content").first();
   const el = (root.length ? root : $("body")).get(0);
   const full = el ? blockText($, el) : "";
-  const text = full.split(/\n\s*(?:(?:related|similar|other|more|featured|recommended) (?:listings|businesses|opportunities|deals)\b|you (?:may|might) also (?:like|be interested))/i)[0].slice(0, 20_000);
+  const text = full.split(OTHER_LISTINGS_SPLIT)[0].split(STATUS_CARD)[0].slice(0, 20_000);
   return { text, parsed: parseListingText(text, { knownFirms }) };
 }
 
@@ -641,9 +687,10 @@ export function extractDescription(html: string): string | null {
   const meta = ($('meta[property="og:description"]').attr("content") ?? $('meta[name="description"]').attr("content"))?.trim();
   $("script,style,noscript,svg,select,option,nav,footer,header,aside,form,button,[role=navigation]").remove();
   $("div,section,ul").filter("[class*=related],[class*=similar],[id*=related],[id*=similar],[class*=disclaimer]").remove();
+  dropOtherListings($);
   const tidy = (t: string) => {
     const lines = t.split("\n").map((l) => l.trim()).filter(Boolean);
-    const end = lines.findIndex((l, i) => i > 0 && DESCRIPTION_END.test(l));
+    const end = lines.findIndex((l, i) => i > 0 && (DESCRIPTION_END.test(l) || OTHER_LISTINGS_HEADING.test(l)));
     return (end > 0 ? lines.slice(0, end) : lines).join("\n");
   };
   const found: string[] = structured ? [structured] : [];
@@ -731,11 +778,11 @@ export function parseDetailPage(html: string, finalUrl: string, sourceUrl: strin
       ? canonical
       : final && isValidDealDetailUrl(final, sourceUrl) ? final : null;
   const firms = new Set(knownFirms.map((f) => f.name.trim().toLowerCase()));
+  const { text, parsed } = extractDetail(html, knownFirms);
   const title =
     [ld.name, $("h1").first().text(), meta('meta[property="og:title"]')?.split(/\s[|–]\s/)[0]]
-      .map((t) => cleanTitle((t ?? "").replace(/\s+/g, " ").trim()))
-      .find((t) => t.length >= 8 && !firms.has(t.toLowerCase()) && !JUNK_TITLE.test(t) && !NON_DEAL_TITLE.test(t) && !looksLikeLocation(t)) ?? null;
-  const { text, parsed } = extractDetail(html, knownFirms);
+      .map((t) => stripSiteName(cleanTitle((t ?? "").replace(/\s+/g, " ").trim()), finalUrl))
+      .find((t) => t.length >= 8 && !firms.has(t.toLowerCase()) && !JUNK_TITLE.test(t) && !isLabelTitle(t) && !isAdvisorName(t, text) && !NON_DEAL_TITLE.test(t) && !looksLikeLocation(t)) ?? null;
   if (ld.price) Object.assign(parsed, { askingPrice: ld.price, priceUnlabeled: false });
   const state = ld.state?.toUpperCase();
   if (state && STATE_CODES.has(state)) {

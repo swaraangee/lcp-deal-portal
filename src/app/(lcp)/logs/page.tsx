@@ -1,8 +1,8 @@
 import { prisma } from "@/lib/db";
-import { PageHeader, Chip } from "@/components/ui";
+import { PageHeader, Chip, MissedRunNote } from "@/components/ui";
 import { cx, fmtDateTime } from "@/lib/format";
 import type { SourceRunResult } from "@/lib/types";
-import { DAILY_SCHEDULE_LABEL, dailyRunsFor, getLastAutoRun } from "@/lib/daily-refresh";
+import { DAILY_SCHEDULE_LABEL, dailyRunsFor, getLastAutoRun, getMissedRun } from "@/lib/daily-refresh";
 import { RunDailyButton } from "./RunDailyButton";
 
 export const dynamic = "force-dynamic";
@@ -14,7 +14,7 @@ function duration(a: Date, b: Date | null) {
 }
 
 export default async function LogsPage() {
-  const [logs, meta, lastAuto] = await Promise.all([prisma.refreshLog.findMany({ orderBy: { startedAt: "desc" }, take: 50 }), prisma.appMeta.findUnique({ where: { key: "lastRefreshed" } }), getLastAutoRun()]);
+  const [logs, meta, lastAuto, missed] = await Promise.all([prisma.refreshLog.findMany({ orderBy: { startedAt: "desc" }, take: 50 }), prisma.appMeta.findUnique({ where: { key: "lastRefreshed" } }), getLastAutoRun(), getMissedRun()]);
   const daily = await dailyRunsFor(logs.map((l) => l.id));
   return (
     <div>
@@ -32,6 +32,7 @@ export default async function LogsPage() {
             ) : (
               <b className="font-medium text-ink-2">not yet run</b>
             )}
+            <MissedRunNote missed={missed} />
           </span>
         }
         right={<RunDailyButton />}

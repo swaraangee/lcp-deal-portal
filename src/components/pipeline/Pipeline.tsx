@@ -5,7 +5,7 @@ import { ArrowDown, ArrowUp, Check, ChevronDown, ClipboardPaste, ExternalLink, M
 import type { DealDTO } from "@/lib/types";
 import { CIM_STATUS, CORE_STATES, EBITDA_MAX, EBITDA_MIN, ebitdaMargin, FEED_TIERS, LISTING_STATUSES, MARGIN_TARGET, SPOKEN_FOR, type Taxonomy, STATUSES, withinRadius } from "@/lib/criteria";
 import { cx, fmtDate, fmtDateTime, fmtDrive, fmtMoney, fmtMultiple, fmtPct, multiple, relativeDay } from "@/lib/format";
-import { Button, FitBadge, LocationText, MultiSelect, PageHeader, Segmented, Toggle, toast, useClickOutside, type Option } from "../ui";
+import { Button, FitBadge, LocationText, MultiSelect, PageHeader, Segmented, Toggle, toast, useClickOutside, type Option, MissedRunNote } from "../ui";
 import { DealDrawer } from "./DealDrawer";
 import { QuickImport } from "./QuickImport";
 import { RefreshButton } from "./RefreshButton";
@@ -48,6 +48,7 @@ export function Pipeline(props: {
   contacts: ContactLite[];
   lastRefreshed: string | null;
   lastAutoRun?: { startedAt: string; status: string } | null;
+  missedRun?: { due: string; lastRun: string | null } | null;
   initialQuery: string;
   initialImportSource: string | null;
   initialOpenId: string | null;
@@ -170,7 +171,7 @@ export function Pipeline(props: {
   const filtered = useMemo(() => {
     const needle = dq.trim().toLowerCase();
     return dateFiltered.filter((d) => {
-      if (fitView === "priority" && d.fitBadge === "Out of Box") return false;
+      if (fitView === "priority" && d.fitBadge !== "Strong Fit" && d.fitBadge !== "Partial Fit") return false;
       if (fitView === "strong" && d.fitBadge !== "Strong Fit") return false;
       if (fitView === "partial" && d.fitBadge !== "Partial Fit") return false;
       if (exclude.length && isExcluded(exclude, d)) return false;
@@ -208,7 +209,7 @@ export function Pipeline(props: {
         case "deal": return d.title.trim().toLowerCase() || null;
         case "broker": return (d.brokerFirm ?? d.sourcePlatform)?.trim().toLowerCase() || null;
         case "revenue": return d.revenue;
-        case "ebitda": return d.ebitda;
+        case "ebitda": return d.ebitda ?? d.cashFlow; // as shown
         case "asking": return d.askingPrice;
         case "drive": return drive(d).minutes;
         case "status": return STATUSES.indexOf(d.status as (typeof STATUSES)[number]);
@@ -239,6 +240,7 @@ export function Pipeline(props: {
       reviewed: visible.filter((d) => d.status === "Reviewed").length,
       within60: visible.filter((d) => (drive(d).minutes ?? Infinity) <= 60).length,
       hidden: dateFiltered.filter((d) => d.fitBadge === "Out of Box").length,
+      review: dateFiltered.filter((d) => d.fitBadge === "Needs Review").length,
       spoken: dateFiltered.filter((d) => SPOKEN_FOR.includes(d.listingStatus) && (fitView === "all" || d.fitBadge !== "Out of Box")).length,
     };
   }, [sorted, leaving, dateFiltered, fitView, drive]);
@@ -357,6 +359,7 @@ export function Pipeline(props: {
                 {" "}· Last auto-run <span className="font-medium text-ink-2">{fmtDateTime(props.lastAutoRun.startedAt)} ({props.lastAutoRun.status})</span>
               </>
             )}
+            <MissedRunNote missed={props.missedRun} />
           </span>
         }
         right={
@@ -524,7 +527,7 @@ export function Pipeline(props: {
                 <Th {...sortProps("drive", 1)} className="w-[150px]">Location &amp; Drive</Th>
                 <Th {...sortProps("broker", 1)} className="w-[150px]">Broker / Source</Th>
                 <Th {...sortProps("revenue")} right className="w-[88px]">Revenue</Th>
-                <Th {...sortProps("ebitda")} right className="w-[88px]">EBITDA</Th>
+                <Th {...sortProps("ebitda")} right className="w-[88px]" title="EBITDA, or the listing's cash flow (marked SDE) when no EBITDA is stated">EBITDA</Th>
                 <Th {...sortProps("asking")} right className="w-[88px]">Asking</Th>
                 <Th {...sortProps("status", 1)} className="w-[132px]">Status</Th>
               </tr>
@@ -554,6 +557,12 @@ export function Pipeline(props: {
         <div className="num mt-3 flex flex-col gap-1 text-[11px] text-faint lg:flex-row lg:justify-between">
           <span>
             Showing {stats.inView} of {deals.length} deals
+            {fitView === "priority" && stats.review > 0 && (
+              <>
+                {" "}· {stats.review} waiting in{" "}
+                <button className="text-muted underline underline-offset-2 hover:text-ink" onClick={() => setFitView("review")}>Needs Review</button>
+              </>
+            )}
             {fitView === "priority" && stats.hidden > 0 && (
               <>
                 {" "}· {stats.hidden} Out of Box hidden ·{" "}
@@ -692,6 +701,9 @@ function Broker({ d }: { d: DealDTO }) {
   );
 }
 
+/** No EBITDA stated: the listing's cash flow is shown instead, labelled SDE. */
+const showsSde = (d: DealDTO) => d.ebitda == null && d.cashFlow != null;
+
 /** Revenue · EBITDA (+ margin) · Asking (+ multiple) — shared by the table's Deal Info cell and the mobile card. */
 function Financials({ d, className }: { d: DealDTO; className?: string }) {
   const margin = ebitdaMargin(d.revenue, d.ebitda);
@@ -699,7 +711,7 @@ function Financials({ d, className }: { d: DealDTO; className?: string }) {
   return (
     <dl className={cx("num grid grid-cols-3 gap-3", className)}>
       <Mini label="Revenue" value={fmtMoney(d.revenue)} />
-      <Mini label="EBITDA" value={fmtMoney(d.ebitda)} sub={margin != null ? fmtPct(margin) : undefined} good={margin != null ? margin >= MARGIN_TARGET : undefined} />
+      <Mini label={showsSde(d) ? "SDE" : "EBITDA"} value={fmtMoney(d.ebitda ?? d.cashFlow)} sub={margin != null ? fmtPct(margin) : undefined} good={margin != null ? margin >= MARGIN_TARGET : undefined} />
       <Mini label="Asking" value={fmtMoney(d.askingPrice)} sub={mult != null ? fmtMultiple(mult) : undefined} />
     </dl>
   );
@@ -791,7 +803,7 @@ function DealRow({ d, i, drive, customOrigin, selected, leaving, onOpen, onStatu
         )}
       </td>
       <Num value={d.revenue} />
-      <Num value={d.ebitda} sub={margin != null ? fmtPct(margin) : undefined} good={margin != null ? margin >= MARGIN_TARGET : undefined} />
+      <Num value={d.ebitda ?? d.cashFlow} sub={showsSde(d) ? "SDE" : margin != null ? fmtPct(margin) : undefined} good={margin != null ? margin >= MARGIN_TARGET : undefined} />
       <Num value={d.askingPrice} sub={mult != null ? fmtMultiple(mult) : undefined} />
       <td className="px-3 py-3 align-middle" onClick={stop}>
         <StatusSelect value={d.status} onChange={onStatus} />
