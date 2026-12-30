@@ -200,10 +200,12 @@ function genericConfig(src: { name: string; url: string | null; type: string }):
 async function runSource(
   ctx: ScrapeContext,
   src: { id: string; name: string; url: string | null; scraperKey: string | null; type: string },
-  knownFirms: KnownFirms,
+  allFirms: KnownFirms,
   hardDeadline: number,
 ): Promise<SourceRunResult & { incomplete?: boolean }> {
   const cfg = src.scraperKey ? SCRAPERS[src.scraperKey] : genericConfig(src);
+  // a marketplace mentions itself on every page, but it is not the broker
+  const knownFirms = cfg?.marketplace ? allFirms.filter((f) => f.name !== platformName(src.name)) : allFirms;
   const urls = rotatePages(cfg?.urls ?? [cfg?.url ?? src.url].filter((u): u is string => Boolean(u)), cfg?.pagesPerRun, cfg?.rotateStart);
   const r: SourceRunResult = { source: src.name, url: urls[0] ?? "", ok: false, method: "skipped", listingsFound: 0, newDeals: 0, duplicates: 0, newTitles: [] };
   if (!cfg || !urls.length) {

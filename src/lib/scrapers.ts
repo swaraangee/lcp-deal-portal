@@ -371,6 +371,7 @@ function findCards($: cheerio.CheerioAPI): Element[] {
 const STATE_WORDS = new RegExp(`^(${[...STATE_NAME_LIST, ...STATE_CODES].join("|")}|usa|united states|latin america|canada|mexico)$`, "i");
 /** "NYC, New York", "Midland County, Texas", "New Jersey" — location tags, not titles. */
 function looksLikeLocation(t: string): boolean {
+  if (/\b(?:in|for sale)\s/i.test(t) && BUSINESS_NOUN.test(t)) return false; // "Insurance Agency In Coventry, Rhode Island"
   const parts = t.replace(/,\s*(?:US|USA|United States)$/i, "").split(",").map((x) => x.trim());
   if (parts.length === 1) return STATE_WORDS.test(parts[0]);
   return parts.length <= 3 && t.split(/\s+/).length <= 6 && STATE_WORDS.test(parts[parts.length - 1]);
@@ -446,11 +447,18 @@ function segmentByLinks($: cheerio.CheerioAPI, base: string, pattern: RegExp): {
   }));
 }
 
-const STATUS_PREFIX = /^(?:(?:new|under contract|under loi|sold|pending|active|reduced)\s*[-–:]?\s*)+/i;
+// "New York …" and "New Hampshire …" are places, not a "new" badge
+const STATUS_PREFIX = /^(?:(?:new(?!\s+(?:york|jersey|hampshire|england|mexico|orleans|haven|london|britain|rochelle|bedford|brunswick|canaan|milford|city|hyde|paltz|windsor|hope|castle)\b)|under contract|under loi|sold|pending|active|reduced)\s*[-–:]?\s*)+/i;
 const decodeEntities = (t: string) => (/&(?:#\d+|#x[\da-f]+|[a-z]+);/i.test(t) ? cheerio.load("<p></p>", null, false)("p").html(t.replace(/</g, "&lt;")).text() : t);
+/** Drops "New", "Active", … badges, also when glued to the headline ("ActiveTropicana Route"), but not from "Newsletter". */
+function stripStatus(t: string): string {
+  const badge = t.match(STATUS_PREFIX)?.[0] ?? "";
+  const rest = t.slice(badge.length);
+  return /^[a-z]/.test(rest) && /[a-z]$/i.test(badge) ? t : rest;
+}
 function cleanTitle(raw: string) {
   const t = decodeEntities(raw).replace(/\s+/g, " ").trim();
-  let out = t.replace(STATUS_PREFIX, "").trim() || t;
+  let out = stripStatus(t).trim() || t;
   // "Industry: Service Businesses – Premier Electrical Contractor" → "Premier Electrical Contractor"
   out = out.replace(/^(industry|category|sector|type)\s*:\s*[^–—|]{2,40}\s+[–—|-]\s+/i, "").trim() || out;
   // glued card text ("F-05Tropicana Route - Net $120k Ask $375k$375000$375000…") → keep the headline
@@ -495,7 +503,7 @@ export function isNonDealListing(l: { title?: string | null; askingPrice?: numbe
   return false;
 }
 
-const JUNK_PREFIX = /^(call (now|us|today)|click|view (listing|details)|request (info|cim)|contact (us|broker))\b|^[A-Za-z*/ .]{2,30}:\s*(\$|-|\d)/i;
+const JUNK_PREFIX = /^(call (now|us|today)|click|view (listing|details)|request (info|cim)|contact (us|broker))\b|^(?:[A-Za-z*/ .]{0,20}\b)?(?:price|revenue|sales|cash ?flow|ebitda|sde|profit|income|benefit|payment|rent|asking|inventory|date|id|number|phone)[A-Za-z*/ .]{0,12}:\s*(\$|-|\d)|^[A-Za-z*/ .]{2,30}:\s*(?:-|\$?\s?[\d.,]+\s*[kKmM]*)\s*$/i;
 export const JUNK_TITLE = /^(any business|business for sale|businesses for sale|featured( listing| deal)?|active|pending|sold|asking price|price|franchise opportunity|hot listing|new listing|call now|call us|start your|view (details|listing)|learn more|\w+( \/ \w+)?)$/i;
 
 /** Field labels and sign-up prompts a page can carry where its headline should be ("Annual Revenue", "Unlock this listing …"). */
@@ -545,6 +553,20 @@ function headlineFromText(text: string, banned: Set<string> = new Set()): string
   }
   return null;
 }
+
+/** A saved title that isn't the listing's headline. Null when the title is fine; otherwise says why. */
+export function titleProblem(title: string): string | null {
+  if (isLabelTitle(title)) return "a label from the page, not a headline";
+  if (looksLikeLocation(title) && !/ — /.test(title)) return "a location, not a headline";
+  if (looksLikePersonName(title)) return "the advisor's name";
+  return null;
+}
+/** The headline on a saved listing card. */
+export const headlineFromCard = (card: string): string | null => {
+  const h = headlineFromText(card, new Set(["with real estate", "business for sale"]));
+  return h && cleanTitle(h.replace(/\s*(?:\.{3}|…)?\s*read more$/i, "…"));
+};
+export const tidyTitle = (title: string, pageUrl: string) => stripSiteName(cleanTitle(title), pageUrl);
 
 function titleFromHref(href: string): string | null {
   try {
@@ -647,6 +669,8 @@ const OTHER_LISTINGS_HEADING = new RegExp(`^${OTHER_LISTINGS}`, "i");
 const OTHER_LISTINGS_SPLIT = new RegExp(`\\n\\s*${OTHER_LISTINGS}`, "i");
 /** The start of another listing's card: a status badge directly above a price. */
 const STATUS_CARD = /\n\s*(?:ACTIVE|PENDING|SOLD|UNDER CONTRACT)\s*\n(?:\s*Price Reduced\s*\n)?\s*\$[\d,]{4,}/;
+/** The part of a page's text that is about the listing itself. */
+export const ownListingText = (text: string) => text.split(OTHER_LISTINGS_SPLIT)[0].split(STATUS_CARD)[0];
 /** Drops other listings' cards, and an "also like" heading with everything after it. */
 function dropOtherListings($: cheerio.CheerioAPI): void {
   // a listing's own page has no list entry with a price and a link: those are cards for other listings
@@ -669,7 +693,7 @@ export function extractDetail(html: string, knownFirms: KnownFirm[]): { text: st
   const root = $("main,article,.entry-content,#content,.content").first();
   const el = (root.length ? root : $("body")).get(0);
   const full = el ? blockText($, el) : "";
-  const text = full.split(OTHER_LISTINGS_SPLIT)[0].split(STATUS_CARD)[0].slice(0, 20_000);
+  const text = ownListingText(full).slice(0, 20_000);
   return { text, parsed: parseListingText(text, { knownFirms }) };
 }
 
@@ -729,7 +753,7 @@ function listingJsonLd($: cheerio.CheerioAPI) {
     if (!n || typeof n !== "object" || depth > 6) return;
     if (Array.isArray(n)) return n.forEach((x) => walk(x, depth + 1));
     const o = n as Record<string, unknown>;
-    if ([o["@type"]].flat().some((t) => typeof t === "string" && LISTING_TYPES.test(t))) {
+    if ([o["@type"]].flat().some((t) => typeof t === "string" && LISTING_TYPES.test(t)) && !isLabelTitle(str(o.name) ?? "")) { // BusinessBroker.net: {"@type":"Offer","name":"Annual Revenue","price":605436}
       out.name ??= str(o.name);
       out.description ??= str(o.description);
       const offer = [o.offers ?? o].flat()[0] as Record<string, unknown> | undefined;

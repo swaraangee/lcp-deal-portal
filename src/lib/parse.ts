@@ -296,7 +296,7 @@ export function extractLocation(text: string): Pick<ParsedListing, "address" | "
       text.match(new RegExp(String.raw`\b([A-Z][a-zA-Z.']+(?:[ -][A-Z][a-zA-Z.']+){0,3}),\s*${stateAlt}\s+(\d{5})\b`)) ??
       text.match(new RegExp(String.raw`\b([A-Z][a-zA-Z.']+(?:[ -][A-Z][a-zA-Z.']+){0,3}),\s*${stateAlt}\b(?:\s+(\d{5}))?`));
     if (cs) {
-      out.city = cs[1].replace(/^(in|of|near|serving)\s+/i, "").trim();
+      out.city = cs[1].replace(/^(?:.*\s)?(in|of|near|serving)\s+/i, "").trim();
       out.state = cs[2];
       out.zip = cs[3] ?? null;
     }
@@ -308,13 +308,14 @@ export function extractLocation(text: string): Pick<ParsedListing, "address" | "
       const mt = text.match(rx);
       if (mt) {
         const county = mt[1].match(/((?:(?:New|St\.?|Saint|Palm|Prince|Los|San|Santa|El|La) )?[A-Z][a-z]+ County)$/)?.[1];
-        out.city = county ? null : mt[1];
+        out.city = county ? null : mt[1].replace(/^.*\s[Ii]n\s+/, "");
         if (county) out.locationText = out.locationText ?? `${county}, ${name}`;
         out.state = stateFromName(name) ?? null;
         break;
       }
     }
   }
+  if (/^(?:not disclosed|undisclosed|confidential)$/i.test(out.city ?? "")) out.city = null;
   if (!out.zip) {
     const z = text.match(new RegExp(String.raw`\b${stateAlt}\s+(\d{5})(?:-\d{4})?\b`));
     if (z) {
@@ -447,9 +448,9 @@ export function extractContacts(text: string, knownFirms: KnownFirm[] = []) {
   if (!brokerFirm) {
     const lower = text.toLowerCase();
     const hit = knownFirms
-      .filter((f) => f.name.length > 4)
+      .filter((f) => f.name.length > 4 && !/^business(?:es)? for sale\b/i.test(f.name)) // a source's name, but also what every listing says
       .sort((a, b) => b.name.length - a.name.length)
-      .find((f) => lower.includes(f.name.toLowerCase().replace(/\s*\(.*\)$/, "")));
+      .find((f) => lower.replaceAll(`${f.name.toLowerCase()} alternative`, "").includes(f.name.toLowerCase().replace(/\s*\(.*\)$/, ""))); // "Empire Flippers Alternative" is a footer link
     if (hit) brokerFirm = hit.name.replace(/\s*\(.*\)$/, "");
   }
   return { email, workPhone, directPhone, contactName, brokerFirm };
